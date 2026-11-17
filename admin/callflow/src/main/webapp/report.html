@@ -5,6 +5,10 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>SIP Call Trace Report</title>
 	<script src="trace-model.js"></script>
+	<script src="trace-route.js"></script>
+	<script src="/blade/portal/lib/vendor/d3.min.js"></script>
+	<script src="/blade/portal/lib/vendor/topojson-client.min.js"></script>
+	<script src="/blade/portal/lib/blade-map.js"></script>
 	<style>
 		/* Print-first document styling — deliberately self-contained (no CDN,
 		   no bootstrap, no brand.css): the report must render identically on
@@ -22,6 +26,8 @@
 			--vorpal-slate-600: #777;
 			--vorpal-surface: #fff;
 			--vorpal-surface-alt: #f2f2f5;
+			--vorpal-divider: #c8c8cf;
+			--vorpal-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 		}
 		* { box-sizing: border-box; }
 		body { margin: 0; background: var(--vorpal-slate-200); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--vorpal-ink-900); }
@@ -75,6 +81,31 @@
 		.tr-ml { display: block; padding-left: 4ch; text-indent: -4ch; }
 		.tr-hn { font-weight: 700; }
 		.tr-ml-part { font-weight: 700; }
+
+		/* Route: the map in ink, a square for this domain's servers, a circle for
+		   any other site, a triangle for an address located by geo-IP; each line
+		   numbered in the order the call took it. */
+		.rt-map svg { display: block; width: 100%; height: auto; max-height: 420px; }
+		.net-land { fill: var(--vorpal-surface-alt); stroke: var(--vorpal-divider); stroke-width: .6; }
+		.net-borders { fill: none; stroke: var(--vorpal-divider); stroke-width: .7; }
+		.rt-cluster { fill: var(--vorpal-surface); fill-opacity: .75; stroke: var(--vorpal-slate-600); stroke-width: 1.5; }
+		.rt-line { fill: none; stroke: var(--vorpal-ink-700); stroke-width: 2.5; stroke-linecap: round; }
+		.rt-arrowhead { fill: var(--vorpal-ink-700); }
+		.rt-num rect { fill: var(--vorpal-surface); stroke: var(--vorpal-ink-700); stroke-width: 1.5; }
+		.rt-num text { fill: var(--vorpal-ink-900); font: 600 13px var(--vorpal-font-sans); text-anchor: middle; }
+		.rt-site { fill: var(--vorpal-surface); stroke: var(--vorpal-ink-900); stroke-width: 2.5; }
+		.rt-site--home { fill: var(--vorpal-ink-900); }
+		.rt-hit { fill: none; }
+		.rt-name { fill: var(--vorpal-ink-900); font: 600 15px var(--vorpal-font-sans); text-anchor: middle;
+			paint-order: stroke; stroke: var(--vorpal-surface); stroke-width: 3px; }
+		.rt-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--vorpal-ink-700); margin: 4px 0 8px; }
+		.rt-legend span { display: inline-flex; align-items: center; gap: 4px; }
+		.rt-legend .rt-site { stroke-width: 1.5; }
+		.rt-rows { margin: 6px 0; }
+		.rt-row { display: grid; grid-template-columns: 2.2rem 1fr; gap: 0 8px; padding: 4px 0; border-top: 1px solid var(--vorpal-slate-200); page-break-inside: avoid; }
+		.rt-row .n { font-weight: 700; text-align: center; }
+		.rt-row .hop { font: 12px SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-line; }
+		.rt-row .sub { grid-column: 2; font-size: 11.5px; color: var(--vorpal-ink-700); }
 
 		.rpt-foot { margin-top: 36px; border-top: 1px solid var(--vorpal-slate-300); padding-top: 8px; font-size: 11.5px; color: var(--vorpal-ink-700); display: flex; justify-content: space-between; }
 
@@ -137,10 +168,14 @@
 
 		document.getElementById('rpt-ts').textContent = new Date().toLocaleString();
 		var want = new URLSearchParams(location.search).get('session');
-		// ?saved=1: the call saved on the server under that id, not the live buffer
+		// ?saved=1: the call saved on the server under that id; ?recorded=1: the
+		// flight recorder's copy; else the live buffer
 		var saved = new URLSearchParams(location.search).get('saved') === '1' && want;
+		var recorded = new URLSearchParams(location.search).get('recorded') === '1' && want;
+		var from = saved ? 'saved' : recorded ? 'recorded' : 'live';
 
-		fetch(saved ? 'api/traces/saved/' + encodeURIComponent(want) : 'api/traces',
+		fetch(saved ? 'api/traces/saved/' + encodeURIComponent(want)
+				: recorded ? 'api/traces/recorded?call=' + encodeURIComponent(want) : 'api/traces',
 				{ headers: { Accept: 'application/json' } })
 			.then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
 			.then(function (data) { render(aggregate(data.sources)); })
@@ -203,6 +238,8 @@
 
 			h += '<h2>Sequence Diagram</h2><div class="ladder-wrap">' + ladderSvg(call, -1) + '</div>';
 
+			h += '<h2>Route</h2><div id="rpt-route" class="unavail">Placing the route&hellip;</div>';
+
 			h += '<h2>Message Detail</h2>';
 			steps.forEach(function (s, i) {
 				var dirWord = s.direction === 'in' ? 'received by' : 'sent by';
@@ -222,6 +259,58 @@
 
 			var el = document.getElementById('rpt-body');
 			el.className = ''; el.innerHTML = h;
+			renderRoute(call);
+		}
+
+		// The call's route, as the server builds it for this viewer
+		// (trace-route.js draws it): the map, its key, then every leg in the
+		// order the call went.
+		function renderRoute(call) {
+			var el = document.getElementById('rpt-route');
+			fetch('api/traces/route?call=' + encodeURIComponent(call.sessionId) + '&from=' + from, { headers: { Accept: 'application/json' } })
+				.then(function (r) { if (!r.ok) { return r.text().then(function (t) { throw new Error((t || 'HTTP ' + r.status).split('\n')[0]); }); } return r.json(); })
+				.then(function (d) {
+					var m = routeModel(d);
+					if (!(d.legs || []).length) { el.textContent = 'No addresses in this call\'s messages to place.'; return; }
+					el.className = '';
+					el.innerHTML = '';
+					if (m.places.length && window.BladeMap && window.d3 && window.topojson) {
+						var stage = document.createElement('div');
+						stage.className = 'rt-map';
+						el.appendChild(stage);
+						var legend = document.createElement('div');
+						legend.className = 'rt-legend';
+						legend.innerHTML = routeLegendHtml();
+						el.appendChild(legend);
+						BladeMap.atlases().then(function (atlases) { drawRouteMap(stage, atlases, call, m.places, m.lines, {}); },
+							function (e) { stage.textContent = 'The map could not be drawn: ' + (e.message || e); });
+					}
+					var rows = document.createElement('div');
+					rows.className = 'rt-rows';
+					m.items.forEach(function (it) {
+						var t = routeItemText(m, it, call);
+						var row = document.createElement('div');
+						row.className = 'rt-row';
+						row.innerHTML = '<span class="n"></span><span class="hop"></span><span class="sub"></span>';
+						row.querySelector('.n').textContent = t.n || '';
+						row.querySelector('.hop').textContent = t.hop;
+						row.querySelector('.sub').textContent = t.sub;
+						rows.appendChild(row);
+					});
+					el.appendChild(rows);
+					var notes = [];
+					if (m.unplaced.length && m.configured) { notes.push('On no site: ' + m.unplaced.join(', ') + '.'); }
+					if (call.steps.some(function (s) { return s.contentHidden; })) {
+						notes.push('Some of this call\'s messages are hidden from you, so the hops and the voice path they name are missing.');
+					}
+					if (m.dbip) { notes.push('IP geolocation by DB-IP (db-ip.com).'); }
+					if (notes.length) {
+						var p = document.createElement('p');
+						p.className = 'muted';
+						p.textContent = notes.join(' ');
+						el.appendChild(p);
+					}
+				}).catch(function (e) { el.textContent = 'The route could not be placed: ' + e.message; });
 		}
 	</script>
 </body>

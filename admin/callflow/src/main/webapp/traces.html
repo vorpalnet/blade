@@ -39,44 +39,45 @@
 	<main class="vorpal-main">
 		<div class="tr-page">
 
-			<!-- Arming strip: which calls get recorded -->
+			<!-- The top bar: which calls to look at, and arming (which calls get recorded) -->
 			<section class="tr-armbar vorpal-panel" aria-label="Trace arming">
+				<div class="tr-source vorpal-seg" role="group" aria-label="Which calls">
+					<button id="tr-src-live" type="button" aria-pressed="true"
+						title="Calls a rule caught, as they happen. The list updates every 5 seconds.">Live</button>
+					<button id="tr-src-recorded" type="button" aria-pressed="false"
+						title="Calls the flight recorder wrote out because they went wrong, from the analytics database. Find one by its Vorpal-ID here.">Recorded</button>
+					<button id="tr-src-saved" type="button" aria-pressed="false"
+						title="Calls saved on the server with Save Call, filed by Vorpal-ID.">Saved</button>
+				</div>
 				<form id="tr-arm-form" class="tr-arm-form">
 					<label class="vorpal-field"><span class="vorpal-label">Match</span>
 						<select id="tr-attribute" class="vorpal-input">
 							<option value="From" selected>From</option>
 							<option value="To">To</option>
-							<option value="Request-URI">Request-URI</option>
-							<option value="Call-ID">Call-ID</option>
-							<option value="Origin-IP">Origin-IP</option>
-							<option value="__other__">other header…</option>
 						</select>
 					</label>
-					<input id="tr-attribute-other" class="vorpal-input" type="text" placeholder="header name" hidden>
-					<label class="vorpal-field"><span class="vorpal-label">Pattern</span>
-						<input id="tr-pattern" class="vorpal-input vorpal-mono" type="text" placeholder=".*5551234.*" required>
+					<label class="vorpal-field"><span class="vorpal-label">Number</span>
+						<input id="tr-pattern" class="vorpal-input vorpal-mono" type="text" placeholder="5551234" required
+							title="The number, or part of it: digits match anywhere in the header. A regular expression works too.">
 					</label>
-					<label class="vorpal-field"><span class="vorpal-label">Max calls</span>
-						<input id="tr-max" class="vorpal-input" type="number" value="5" min="0" step="1">
+					<label class="vorpal-field"><span class="vorpal-label">For</span>
+						<select id="tr-minutes" class="vorpal-input" title="The rule stops catching new calls after this; calls it caught stay in the list.">
+							<option value="1">1 minute</option>
+							<option value="5" selected>5 minutes</option>
+							<option value="15">15 minutes</option>
+							<option value="60">60 minutes</option>
+						</select>
 					</label>
 					<label class="vorpal-field"><span class="vorpal-label">Label</span>
 						<input id="tr-label" class="vorpal-input" type="text" placeholder="optional note">
 					</label>
 					<button type="submit" class="tr-btn vorpal-btn">Arm</button>
 				</form>
-				<div class="tr-arm-actions vorpal-toolbar">
-					<button id="tr-disarm" type="button" class="tr-btn vorpal-btn vorpal-btn-danger vorpal-btn-sm">Disarm All</button>
-					<button id="tr-clear" type="button" class="tr-btn vorpal-btn vorpal-btn-danger vorpal-btn-sm">Clear Buffer</button>
-					<button id="tr-save" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" title="Download the captured calls as one self-contained HTML file anyone can open — no OCCAS or login needed.">Save Snapshot</button>
-					<button id="tr-load" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" title="View a previously saved snapshot file. Refresh returns to live data.">Load Snapshot</button>
-					<button id="tr-report" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" title="Open the selected call as a printable report — sequence diagram plus every SIP message.">Print Report</button>
-					<input id="tr-file" type="file" accept=".html,.json" hidden>
-					<button id="tr-recorded" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" title="Calls the flight recorder wrote out because they went wrong, from the analytics database. Press again for live captures.">Recorded Calls</button>
-					<button id="tr-saved" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" title="Calls saved on the server with Save Call, to reopen or delete. Press again for live captures.">Saved Calls</button>
-					<button id="tr-refresh" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm">Refresh</button>
-					<label class="tr-auto"><input id="tr-auto" type="checkbox"> auto-refresh</label>
+				<div id="tr-armed" class="tr-armed" hidden>
+					<span id="tr-armed-text" class="tr-armed-text"></span>
+					<button id="tr-disarm" type="button" class="tr-btn vorpal-btn vorpal-btn-danger vorpal-btn-sm">Disarm</button>
 				</div>
-				<span id="tr-rules" class="tr-rules">No rules armed.</span>
+				<span id="tr-rules" class="tr-rules"></span>
 				<span id="tr-access" class="tr-rules" hidden></span>
 			</section>
 
@@ -134,8 +135,15 @@
 							<button id="tr-rf-clear" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm">Clear</button>
 						</div>
 					</form>
-					<div class="cf-group-label vorpal-label">Captured calls</div>
-					<div id="tr-calls" class="vorpal-list"><p class="cf-muted vorpal-empty">Nothing captured yet. Arm a rule, then place a matching call.</p></div>
+					<div class="tr-list-head">
+						<div class="cf-group-label vorpal-label">Captured calls</div>
+						<span class="tr-list-actions">
+							<button id="tr-clear" type="button" class="tr-link" title="Empty the capture buffer on every server.">Clear</button>
+							<button id="tr-load" type="button" class="tr-link" title="View a snapshot file someone saved with Download.">Open file</button>
+						</span>
+					</div>
+					<input id="tr-file" type="file" accept=".html,.json" hidden>
+					<div id="tr-calls" class="vorpal-list"><p class="cf-muted vorpal-empty">Nothing captured yet. Arm a number, then place a call from or to it.</p></div>
 					<button id="tr-rf-more" type="button" class="tr-btn tr-rf-more vorpal-btn vorpal-btn-secondary vorpal-btn-sm vorpal-btn-block" hidden
 						title="The next older page of recorded calls that match.">Load older</button>
 					<div class="cf-group-label vorpal-label">Timeline</div>
@@ -153,11 +161,15 @@
 						</p>
 						<div id="tr-source-path" class="cf-source-path" hidden></div>
 						<button id="tr-like" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
-							title="Fill in a rule that captures the next call from the same address. You press Arm.">Trace the next call like this</button>
+							title="Fill in a rule that catches the next call from the same number. You press Arm.">Trace the next call like this</button>
 						<button id="tr-keep" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
 							title="Keep this call on the server under its Vorpal-ID, with the source behind each step, to reopen from Saved Calls.">Save Call</button>
 						<button id="tr-forget" type="button" class="tr-btn vorpal-btn vorpal-btn-danger vorpal-btn-sm" hidden
 							title="Delete this saved call from the server.">Delete Saved Call</button>
+						<button id="tr-report" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
+							title="This call as a printable report: summary, sequence diagram, route and every message.">Print</button>
+						<button id="tr-save" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
+							title="Every call in the list as one HTML file anyone can open, with no server or sign-in: timeline, messages, source and route.">Download</button>
 						<button id="tr-copy" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
 							title="The verdict, every step and what surrounded the call, as plain text: for a ticket or a carrier.">Copy as text</button>
 						<section id="tr-around" class="tr-around" hidden></section>
@@ -199,6 +211,7 @@
 <script src="/blade/portal/lib/vendor/topojson-client.min.js"></script>
 <script src="/blade/portal/lib/blade-map.js"></script>
 <script src="trace-model.js"></script>
+<script src="trace-route.js"></script>
 <script src="traces.js"></script>
 </body>
 </html>

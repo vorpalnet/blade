@@ -44,6 +44,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// B2BUA only its own leg is visible, yet every traced BLADE app adds its own
 /// legs, so the chain joins at this domain's servers.
 ///
+/// **The voice** goes where the SDP says, often not where the signalling
+/// went. Each SDP offer (a request's body: INVITE, ACK, UPDATE, PRACK) and the
+/// answer to it (a 1xx or 2xx response's body on the same Call-ID) names the
+/// two media addresses (`c=`) of one call leg; that pair is a `media` leg
+/// between two `media` hops. An SDP whose address is `0.0.0.0` (hold) names
+/// none. A viewer who may not read a step's text gets no media from it.
+///
 /// A hop is placed on the site that claims it: a server by
 /// [NetworkSite#getServers], any other address by
 /// [SiteAddresses#matches]. Nothing here looks an address up: only the sites'
@@ -56,6 +63,8 @@ final class TraceRoute {
 	private static final Pattern VIA_SENT_BY = Pattern.compile("^SIP\\s*/\\s*2\\.0\\s*/\\s*\\w+\\s+(?:\\[([^\\]]+)\\]|([^\\s;:]+))",
 			Pattern.CASE_INSENSITIVE);
 	private static final Pattern RECEIVED = Pattern.compile(";\\s*received\\s*=\\s*\\[?([^\\];\\s,]+)", Pattern.CASE_INSENSITIVE);
+	private static final Pattern SDP_CONNECTION = Pattern.compile("^c=IN\\s+IP[46]\\s+(\\S+)", Pattern.MULTILINE);
+	private static final Pattern STATUS_LINE = Pattern.compile("^SIP/2\\.0\\s+(\\d{3})");
 
 	private TraceRoute() {
 	}
@@ -78,14 +87,15 @@ final class TraceRoute {
 	///
 	/// ```
 	/// { "configured": true,
-	///   "hops":  [{"address","kind":"server|sip|http","site"}],
-	///   "legs":  [{"n","from","to","step"}],
+	///   "hops":  [{"address","kind":"server|sip|http|media","site"}],
+	///   "legs":  [{"n","from","to","step","media"}],
 	///   "sites": [{"name","city","lat","lon","roles"}] }
 	/// ```
 	///
 	/// `from` and `to` index `hops`; `step` indexes `steps`; `n` numbers the
 	/// legs in the order the call first used them. A leg is listed once, by
-	/// its first use, whichever way it was crossed. `sites` holds the sites the
+	/// its first use, whichever way it was crossed. `media` is true on a leg
+	/// the voice took (the SDP's addresses), absent on a signalling leg. `sites` holds the sites the
 	/// hops are on, placed or not; `site` is null for a hop no site claims.
 	static ObjectNode of(JsonNode steps, List<NetworkSite> sites, ObjectMapper mapper) {
 		Map<String, Hop> hops = new LinkedHashMap<>();
@@ -94,6 +104,7 @@ final class TraceRoute {
 		Set<String> seen = new HashSet<>();
 		Map<String, String> seenBy = new HashMap<>();
 		Map<String, Long> seenAt = new HashMap<>();
+		Map<String, String> offers = new HashMap<>();
 		int i = 0;
 		for (JsonNode s : steps == null ? mapper.createArrayNode() : steps) {
 			List<Hop> chain = chain(s);
@@ -105,9 +116,19 @@ final class TraceRoute {
 				int a = index(chain.get(k), hops, order), b = index(chain.get(k + 1), hops, order);
 				if (a == b) continue;
 				String key = Math.min(a, b) + "-" + Math.max(a, b);
-				if (seen.add(key)) legs.add(new int[] { a, b, i });
+				if (seen.add(key)) legs.add(new int[] { a, b, i, 0 });
 			}
 			if (chain.size() == 1) index(chain.get(0), hops, order);
+			String[] media = media(s, offers);
+			if (media != null) {
+				Hop x = new Hop(media[0], false, "media"), y = new Hop(media[1], false, "media");
+				for (Hop h : new Hop[] { x, y }) {
+					if (text(s, "server") != null) seenBy.putIfAbsent(h.address, text(s, "server"));
+					if (s.hasNonNull("epochMillis")) seenAt.putIfAbsent(h.address, s.get("epochMillis").asLong());
+				}
+				int a = index(x, hops, order), b = index(y, hops, order);
+				if (a != b && seen.add("media " + Math.min(a, b) + "-" + Math.max(a, b))) legs.add(new int[] { a, b, i, 1 });
+			}
 			i++;
 		}
 
@@ -133,7 +154,8 @@ final class TraceRoute {
 		ArrayNode legsOut = out.putArray("legs");
 		int n = 1;
 		for (int[] l : legs) {
-			legsOut.addObject().put("n", n++).put("from", l[0]).put("to", l[1]).put("step", l[2]);
+			ObjectNode leg = legsOut.addObject().put("n", n++).put("from", l[0]).put("to", l[1]).put("step", l[2]);
+			if (l[3] == 1) leg.put("media", true);
 		}
 		ArrayNode sitesOut = out.putArray("sites");
 		for (NetworkSite s : used.values()) {
@@ -154,7 +176,8 @@ final class TraceRoute {
 		List<NetworkAddresses.Seen> out = new ArrayList<>();
 		for (JsonNode h : route.path("hops")) {
 			if (h.path("site").isNull() && !"server".equals(h.path("kind").asText())) {
-				out.add(new NetworkAddresses.Seen(h.path("address").asText(), "hop", h.path("seenBy").asText(null),
+				out.add(new NetworkAddresses.Seen(h.path("address").asText(),
+						"media".equals(h.path("kind").asText()) ? "media" : "hop", h.path("seenBy").asText(null),
 						h.hasNonNull("seenAt") ? h.get("seenAt").asLong() : null));
 			}
 		}
@@ -217,8 +240,41 @@ final class TraceRoute {
 		}
 	}
 
+	/// The media leg a step completes, `{offer address, answer address}`, or
+	/// null: a request's SDP is remembered as its Call-ID's offer, and a 1xx or
+	/// 2xx response's SDP on that Call-ID answers it.
+	static String[] media(JsonNode s, Map<String, String> offers) {
+		String message = text(s, "message");
+		if (message == null) return null;
+		String address = sdpAddress(message);
+		if (address == null) return null;
+		String callId = first(headers(message, "call-id", "i"));
+		if (callId == null) return null;
+		String kind = String.valueOf(text(s, "kind"));
+		if ("request".equals(kind)) {
+			offers.put(callId, address);
+			return null;
+		}
+		Matcher status = STATUS_LINE.matcher(message);
+		if (!"response".equals(kind) || !status.find() || status.group(1).charAt(0) > '2') return null;
+		String offer = offers.get(callId);
+		return offer == null || offer.equals(address) ? null : new String[] { offer, address };
+	}
+
+	/// The media address an SDP body names: its session `c=` line, else its
+	/// first media's; null with no SDP, or for `0.0.0.0` (hold).
+	static String sdpAddress(String message) {
+		int body = message.indexOf("\r\n\r\n");
+		body = body >= 0 ? body + 4 : message.indexOf("\n\n") >= 0 ? message.indexOf("\n\n") + 2 : -1;
+		if (body < 0) return null;
+		Matcher c = SDP_CONNECTION.matcher(message.substring(body).replace("\r", ""));
+		if (!c.find()) return null;
+		String address = c.group(1).toLowerCase(Locale.ROOT).replaceAll("/\\d+$", "");
+		return address.equals("0.0.0.0") || address.equals("::") ? null : address;
+	}
+
 	private static int index(Hop h, Map<String, Hop> hops, List<String> order) {
-		String key = (h.server ? "server:" : "") + h.address;
+		String key = (h.server ? "server:" : "media".equals(h.kind) ? "media:" : "") + h.address;
 		if (!hops.containsKey(key)) {
 			hops.put(key, h);
 			order.add(key);

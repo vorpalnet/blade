@@ -26,11 +26,12 @@ import org.vorpal.blade.framework.v3.CallStep;
 ///   can't grow memory. Read and cleared over JMX by [Trace].
 /// - **The arming policy.** A [Diagnostics] holding the live [TraceRule]s,
 ///   edited over JMX ([Trace#arm]/[Trace#disarm]). `v3.Callflow` consults it
-///   once per `SipApplicationSession`, at the session's first trace event
-///   (usually the receive of its initial request), and arms the session on a
-///   match. In-memory only, deliberately: a trace session is
-///   "arm, reproduce, disarm" — rules vanish on redeploy/restart, which is the
-///   safe default for a debugging tool.
+///   once per `SipApplicationSession`, at the session's first trace event (the
+///   receive of its initial request, or for a call a REST request started, the
+///   send of it), and arms the session on a match. Each rule expires on its
+///   own, so an arm a tester forgets ends by itself; a session already armed
+///   keeps recording until its call ends. In memory only, deliberately: rules
+///   vanish on redeploy or restart, the safe default for a debugging tool.
 public final class TraceLog {
 
 	/// Max buffered steps per app per node. Armed calls only, so this is many
@@ -72,13 +73,16 @@ public final class TraceLog {
 		size.set(0);
 	}
 
-	/// Add an arming rule and enable tracing. `pattern` is a full-match regex
-	/// against the chosen attribute (`From`, `To`, `Request-URI`, `Origin-IP`,
-	/// `Content`, or any header name), e.g. `.*5551234.*`.
-	public static void arm(String label, String attribute, String pattern, int maxCaptures) {
+	/// Add an arming rule and enable tracing until `expiresAt` (epoch ms).
+	/// `pattern` is a full-match regex against the chosen attribute (`From`,
+	/// `To`, or any header name), e.g. `.*5551234.*`. Expired rules are dropped
+	/// here, so a day of arming does not pile them up.
+	public static void arm(String label, String attribute, String pattern, long expiresAt) {
 		Selector selector = new Selector(label, attribute, pattern, "$0");
 		synchronized (diagnostics) {
-			diagnostics.getRules().add(new TraceRule(label, selector, maxCaptures));
+			long now = System.currentTimeMillis();
+			diagnostics.getRules().removeIf(r -> r == null || r.isExpired(now));
+			diagnostics.getRules().add(new TraceRule(label, selector, expiresAt));
 			diagnostics.setEnabled(true);
 		}
 	}

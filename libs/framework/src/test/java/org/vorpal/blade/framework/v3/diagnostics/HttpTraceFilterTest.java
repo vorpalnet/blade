@@ -40,7 +40,7 @@ class HttpTraceFilterTest {
 
 	@AfterEach
 	void reset() {
-		TraceLog.diagnostics().setEnabled(false);
+		TraceLog.disarm();
 		TraceLog.clear();
 	}
 
@@ -59,14 +59,14 @@ class HttpTraceFilterTest {
 
 	@Test
 	void savesNothingWhenNoTracedCallClaimsTheRequest() throws Exception {
-		TraceLog.diagnostics().setEnabled(true);
+		TraceLog.arm("test", "From", ".*", System.currentTimeMillis() + 60_000);
 		new HttpTraceFilter().doFilter(request(), response(new ByteArrayOutputStream()), (req, res) -> readAll(req));
 		assertTrue(TraceLog.snapshot().isEmpty());
 	}
 
 	@Test
 	void aClaimedRequestAndItsResponseJoinTheCall() throws Exception {
-		TraceLog.diagnostics().setEnabled(true);
+		TraceLog.arm("test", "From", ".*", System.currentTimeMillis() + 60_000);
 		ByteArrayOutputStream wire = new ByteArrayOutputStream();
 		new HttpTraceFilter().doFilter(request(), response(wire), (req, res) -> {
 			assertEquals(BODY, readAll(req));
@@ -101,7 +101,7 @@ class HttpTraceFilterTest {
 
 	@Test
 	void theThreadIsLeftCleanWhenTheChainThrows() {
-		TraceLog.diagnostics().setEnabled(true);
+		TraceLog.arm("test", "From", ".*", System.currentTimeMillis() + 60_000);
 		assertThrows(ServletException.class, () -> new HttpTraceFilter().doFilter(request(),
 				response(new ByteArrayOutputStream()), (req, res) -> {
 					throw new ServletException("resource failed");
@@ -112,7 +112,7 @@ class HttpTraceFilterTest {
 
 	@Test
 	void aLongBodyIsCapped() throws Exception {
-		TraceLog.diagnostics().setEnabled(true);
+		TraceLog.arm("test", "From", ".*", System.currentTimeMillis() + 60_000);
 		byte[] big = new byte[org.vorpal.blade.framework.v3.Callflow.MESSAGE_MAX_CHARS * 2];
 		java.util.Arrays.fill(big, (byte) 'x');
 		ByteArrayOutputStream wire = new ByteArrayOutputStream();

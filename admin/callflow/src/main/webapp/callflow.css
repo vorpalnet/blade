@@ -72,8 +72,25 @@
 	gap: 10px;
 	flex-wrap: wrap;
 }
-.tr-arm-form #tr-pattern { min-width: 220px; }
-.tr-arm-form #tr-max { width: 70px; }
+.tr-arm-form #tr-pattern { min-width: 180px; }
+.tr-arm-form[hidden], .tr-armed[hidden] { display: none; }
+
+/* Which calls the list shows: Live, Recorded or Saved, the tab style the
+ * detail views use; the one shown carries the tab's active weight and
+ * aria-pressed, never colour alone. */
+.tr-source { align-self: flex-end; }
+/* While armed, the form gives way to what is armed and how long it has left. */
+.tr-armed { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.tr-armed-text { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tr-arm-form { margin-left: auto; }
+
+/* The list's own actions, small and beside its heading. */
+.tr-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.tr-list-actions { display: flex; gap: 12px; }
+.tr-link { background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px; color: var(--vorpal-slate-600);
+	text-decoration: underline; cursor: pointer; }
+.tr-link:hover { color: var(--vorpal-ink-900); }
+.tr-link[hidden] { display: none; }
 
 /* Recorded mode: the filter over the flight recorder's calls, at the top of
  * the left column. Labels as the arm form's; two fields a row. */
@@ -86,16 +103,12 @@
 .tr-rf-actions { display: flex; gap: 8px; align-items: flex-end; }
 .tr-rf-more { margin: 6px 0 10px; }
 
-.tr-arm-actions {
-	margin-left: auto; /* push actions to the right, same row as the form */
-}
 .tr-rules {
 	flex-basis: 100%; /* thin status line under the controls */
 	margin: 0;
 	font-size: 12px;
 	color: var(--vorpal-slate-600);
 }
-.tr-auto { font-size: 12.5px; color: var(--vorpal-slate-600); display: flex; align-items: center; gap: 5px; }
 
 /* ---- Two-pane layout: calls+timeline left, source right ---- */
 .tr-layout {

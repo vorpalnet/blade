@@ -61,9 +61,8 @@ public class Trace implements TraceMXBean {
 			json.append("{\"label\":").append(quote(r.getLabel()))
 					.append(",\"attribute\":").append(quote(attribute))
 					.append(",\"pattern\":").append(quote(pattern))
-					.append(",\"maxCaptures\":").append(r.getMaxCaptures())
-					.append(",\"captured\":").append(r.getCaptured())
-					.append(",\"exhausted\":").append(r.isExhausted())
+					.append(",\"expiresAt\":").append(r.getExpiresAt())
+					.append(",\"expired\":").append(r.isExpired(System.currentTimeMillis()))
 					.append('}');
 		}
 		json.append("]}");
@@ -71,8 +70,8 @@ public class Trace implements TraceMXBean {
 	}
 
 	@Override
-	public void arm(String label, String attribute, String pattern, int maxCaptures) {
-		TraceLog.arm(label, attribute, pattern, maxCaptures);
+	public void arm(String label, String attribute, String pattern, int minutes) {
+		TraceLog.arm(label, attribute, pattern, System.currentTimeMillis() + Math.max(1, minutes) * 60_000L);
 	}
 
 	@Override

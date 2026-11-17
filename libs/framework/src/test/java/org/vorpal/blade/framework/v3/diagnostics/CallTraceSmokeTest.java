@@ -73,16 +73,12 @@ public final class CallTraceSmokeTest {
 	}
 
 	private static void testCaptureCap() {
-		TraceRule rule = new TraceRule("debug", null, 3);
-		check("consume 1", rule.tryConsume());
-		check("consume 2", rule.tryConsume());
-		check("consume 3", rule.tryConsume());
-		check("4th is refused (cap hit)", !rule.tryConsume());
-		check("rule now exhausted", rule.isExhausted());
-
-		TraceRule unlimited = new TraceRule("forever", null, 0);
-		check("unlimited never refuses", unlimited.tryConsume() && unlimited.tryConsume());
-		check("unlimited never exhausted", !unlimited.isExhausted());
+		long now = System.currentTimeMillis();
+		TraceRule rule = new TraceRule("debug", null, now + 60_000);
+		check("an armed rule has time left", !rule.isExpired(now));
+		check("at its deadline it expires", rule.isExpired(now + 60_000));
+		TraceRule forever = new TraceRule("forever", null, 0);
+		check("0 never expires", !forever.isExpired(Long.MAX_VALUE));
 	}
 
 	private static void check(String name, boolean ok) {

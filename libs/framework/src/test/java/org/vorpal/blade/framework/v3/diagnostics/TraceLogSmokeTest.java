@@ -71,7 +71,8 @@ public class TraceLogSmokeTest {
 				s0.path("message").asText().equals(
 						"INVITE sip:x SIP/2.0\r\nFrom: \"quo\\ted\" <sip:a@b>\r\n\r\nv=0\r\n"));
 
-		mbean.arm("watch alice", "From", ".*alice.*", 3);
+		long before = System.currentTimeMillis();
+		mbean.arm("watch alice", "From", ".*alice.*", 5);
 		JsonNode rules = mapper.readTree(mbean.getRulesJson());
 		check("rules json parses", rules.path("enabled").asBoolean()
 				&& rules.path("rules").size() == 1);
@@ -79,9 +80,8 @@ public class TraceLogSmokeTest {
 		check("rule fields survive round-trip", r0.path("label").asText().equals("watch alice")
 				&& r0.path("attribute").asText().equals("From")
 				&& r0.path("pattern").asText().equals(".*alice.*")
-				&& r0.path("maxCaptures").asInt() == 3
-				&& r0.path("captured").asInt() == 0
-				&& !r0.path("exhausted").asBoolean());
+				&& r0.path("expiresAt").asLong() >= before + 300_000
+				&& !r0.path("expired").asBoolean());
 
 		mbean.clearSteps();
 		mbean.disarm();

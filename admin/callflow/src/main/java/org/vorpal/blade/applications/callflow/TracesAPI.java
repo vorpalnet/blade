@@ -116,6 +116,17 @@ public class TracesAPI {
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Collect buffered trace steps from every app on every node.")
 	public Response traces() {
+		try {
+			ObjectNode out = liveSources();
+			viewer().apply(out);
+			return Response.ok(out.toString()).build();
+		} catch (Exception e) {
+			return error(e);
+		}
+	}
+
+	/// Every node's buffered steps, before [TraceAccess] narrows them.
+	private ObjectNode liveSources() throws Exception {
 		try (CloseableContext ctx = new CloseableContext()) {
 			MBeanServer mbs = (MBeanServer) ctx.lookup(JMX_DOMAIN_RUNTIME);
 			ObjectNode out = mapper.createObjectNode();
@@ -131,10 +142,7 @@ public class TracesAPI {
 					log.log(Level.FINE, "steps read failed for " + on + ": " + ex.getMessage());
 				}
 			}
-			viewer().apply(out);
-			return Response.ok(out.toString()).build();
-		} catch (Exception e) {
-			return error(e);
+			return out;
 		}
 	}
 
@@ -200,39 +208,107 @@ public class TracesAPI {
 	}
 
 	/// One call's route through the network, placed on the dashboard's sites
-	/// ([TraceRoute], [DashboardSites]). The body is the call's steps as the
-	/// page holds them, `{"steps":[{"server","direction","kind","message","peer"}]}`,
-	/// in time order: whatever the call's source (live, recorded, saved or a
-	/// snapshot), and only the text this viewer was already given.
-	@POST
+	/// ([TraceRoute], [DashboardSites]): call `call` (its Vorpal-ID) from
+	/// `from`, the live capture buffer (`live`, the default), the flight
+	/// recorder (`recorded`) or the saved calls (`saved`).
+	///
+	/// **Built from this server's own copy of the call**, never from text a page
+	/// sends, so no one can place a hop the call did not have.
+	///
+	/// **Shown as the viewer may see it.** The route is built from the steps
+	/// [TraceAccess] leaves this viewer: a step whose text they may not read
+	/// adds only its far end (`peer`), which the timeline already shows them,
+	/// so the route reveals nothing the call's own page does not. The voice's
+	/// path comes from SDP, which is message text, and is drawn only for
+	/// steps they may read.
+	///
+	/// **Reading it records sightings, once.** The addresses the full call
+	/// names that no site claims are recorded for the dashboard to locate
+	/// ([#located]), at the time the call saw them: reading the same call again
+	/// changes nothing. It is a GET, so a read-only Monitor may open it.
+	@GET
 	@javax.ws.rs.Path("/route")
-	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
 	@Operation(summary = "Place one call's route on the dashboard's network sites.")
-	public Response route(String body) {
+	public Response route(@QueryParam("call") String call, @QueryParam("from") String from) {
+		String vorpalId = SavedCalls.vorpalId(call);
+		if (vorpalId == null) {
+			return bad("'call' is a Vorpal-ID: hexadecimal digits");
+		}
+		String source = isBlank(from) ? "live" : from.trim();
 		try {
-			JsonNode steps = mapper.readTree(body == null || body.isEmpty() ? "{}" : body).get("steps");
-			if (steps != null && !steps.isArray()) {
-				return bad("steps is a list");
+			TraceAccess viewer = viewer();
+			ObjectNode raw;
+			switch (source) {
+			case "live":
+				raw = liveSources();
+				break;
+			case "recorded": {
+				RecordedCalls.Filter filter = new RecordedCalls.Filter();
+				filter.vorpalId = vorpalId;
+				filter.access = viewer.seesAllCalls() ? null : viewer;
+				CallflowSettings settings = CallflowStartup.settings();
+				raw = RecordedCalls.read(settings != null ? settings.getAnalyticsDataSource() : "jdbc/BladeAnalytics", filter, 50);
+				break;
 			}
+			case "saved": {
+				String trace = SavedCalls.read(savedDirectory(), vorpalId);
+				raw = trace == null ? mapper.createObjectNode() : (ObjectNode) mapper.readTree(trace);
+				break;
+			}
+			default:
+				return bad("'from' is live, recorded or saved");
+			}
+			ObjectNode shown = raw.deepCopy();
+			viewer.apply(shown);
+			ArrayNode steps = stepsOf(shown, vorpalId);
+			if (steps.size() == 0) {
+				return Response.status(Response.Status.NOT_FOUND).type(MediaType.TEXT_PLAIN)
+						.entity("No call " + vorpalId + " in the " + source + " calls you may see").build();
+			}
+			accessed("read:trace", "call", vorpalId);
 			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.read();
 			ObjectNode route = TraceRoute.of(steps, sites, mapper);
-			located(route, sites);
+			located(TraceRoute.of(stepsOf(raw, vorpalId), sites, mapper), route, sites);
 			return Response.ok(route.toString()).build();
-		} catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-			return bad("The body is not JSON: " + e.getOriginalMessage());
 		} catch (Exception e) {
 			return error(e);
 		}
 	}
 
-	/// Record the route's hops no site claims in the analytics database, and
-	/// place those the dashboard has located ([TraceRoute#placeLocated]). A
-	/// hop seen here for the first time is located on the dashboard's next
-	/// pass. A database without the table yet (upgrade.sh not run) places
-	/// nothing more, and the route is still shown.
-	private void located(ObjectNode route, java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites) {
-		List<org.vorpal.blade.framework.v3.net.NetworkAddresses.Seen> hops = TraceRoute.unplaced(route);
+	/// One call's steps from `sources`, each with its source's `server` and
+	/// `app`, in the order the page shows them: by time, then each app's own
+	/// order (`aggregate` in trace-model.js). A leg's `step` indexes this list,
+	/// which is the page's.
+	private ArrayNode stepsOf(ObjectNode sources, String vorpalId) {
+		List<ObjectNode> out = new ArrayList<>();
+		for (JsonNode src : sources.path("sources")) {
+			for (JsonNode step : src.path("steps")) {
+				if (vorpalId.equalsIgnoreCase(step.path("sessionId").asText(""))) {
+					ObjectNode copy = ((ObjectNode) step).deepCopy();
+					copy.put("server", src.path("server").asText(null));
+					copy.put("app", src.path("app").asText(null));
+					out.add(copy);
+				}
+			}
+		}
+		out.sort((a, b) -> {
+			int t = Long.compare(a.path("epochMillis").asLong(), b.path("epochMillis").asLong());
+			return t != 0 ? t : Long.compare(a.path("order").asLong(), b.path("order").asLong());
+		});
+		ArrayNode arr = mapper.createArrayNode();
+		out.forEach(arr::add);
+		return arr;
+	}
+
+	/// Record the hops no site claims in `full` (the whole call) in the
+	/// analytics database, and place those of `route` (the viewer's) the
+	/// dashboard has located ([TraceRoute#placeLocated]). A hop seen here for
+	/// the first time is located on the dashboard's next pass. A database
+	/// without the table yet (upgrade.sh not run) places nothing more, and the
+	/// route is still shown.
+	private void located(ObjectNode full, ObjectNode route, java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites) {
+		List<org.vorpal.blade.framework.v3.net.NetworkAddresses.Seen> hops = TraceRoute.unplaced(full);
 		if (hops.isEmpty()) {
 			return;
 		}
@@ -242,7 +318,7 @@ public class TracesAPI {
 					.lookup(settings == null ? "jdbc/BladeAnalytics" : settings.getAnalyticsDataSource());
 			org.vorpal.blade.framework.v3.net.NetworkAddresses.seen(ds, hops);
 			List<String> addresses = new ArrayList<>();
-			hops.forEach(h -> addresses.add(h.address));
+			TraceRoute.unplaced(route).forEach(h -> addresses.add(h.address));
 			TraceRoute.placeLocated(route, org.vorpal.blade.framework.v3.net.NetworkAddresses.located(ds, addresses), sites);
 		} catch (Exception e) {
 			log.log(Level.FINE, "locating route hops failed", e);
@@ -420,35 +496,57 @@ public class TracesAPI {
 		}
 	}
 
-	/// Arm a rule on EVERY app in the domain — one action arms the whole chain.
+	/// Arm a rule on every app in the domain, one deadline for all of them.
+	///
+	/// `attribute` is `From` or `To`; `pattern` is the number (digits match
+	/// anywhere in it, `5551234` meaning `.*5551234.*`) or a full regex.
+	/// `minutes` (default 5, at most 60) is how long the rule matches new
+	/// calls: an arm a tester forgets ends by itself, and the calls it caught
+	/// stay in the buffer. An app built before rules expired reads the minutes
+	/// as a call count instead, until it is redeployed. A pattern that would
+	/// match every call is refused: on a busy domain it would trace everything
+	/// for the whole window.
 	@POST
 	@javax.ws.rs.Path("/arm")
 	@Produces(MediaType.APPLICATION_JSON)
-	@Operation(summary = "Arm a trace rule on every app in the domain.")
+	@Operation(summary = "Arm a trace rule on every app in the domain, for a few minutes.")
 	public Response arm(@QueryParam("label") String label,
 			@QueryParam("attribute") String attribute,
 			@QueryParam("pattern") String pattern,
-			@QueryParam("maxCaptures") Integer maxCaptures) {
+			@QueryParam("minutes") Integer minutes) {
 		if (!Operators.is(security)) {
 			return Operators.refused("Arming a trace rule");
 		}
-		if (isBlank(attribute) || isBlank(pattern)) {
-			return bad("Missing 'attribute' or 'pattern' parameter");
+		String match = isBlank(attribute) ? null : attribute.trim();
+		if (!"From".equals(match) && !"To".equals(match)) {
+			return bad("'attribute' is From or To");
 		}
+		if (isBlank(pattern)) {
+			return bad("Missing 'pattern': the number to trace, or part of it");
+		}
+		String regex = armPattern(pattern);
 		try {
-			// validate ONCE here, so a typo'd regex is a clean 400 instead of a
-			// per-node failure buried in each MBean invoke
-			Pattern.compile(pattern);
+			Pattern compiled = Pattern.compile(regex);
+			if (compiled.matcher("").matches() && compiled.matcher("sip:someone@example.com").matches()) {
+				return bad("That pattern matches every call. Give the number, or part of it, to trace");
+			}
 		} catch (Exception e) {
-			return bad("Bad regex pattern: " + e.getMessage());
+			return bad("Bad pattern: " + e.getMessage());
 		}
-		int cap = maxCaptures != null ? maxCaptures : 5;
-		String ruleLabel = isBlank(label) ? attribute + " ~ " + pattern : label.trim();
+		int window = (minutes == null || minutes < 1) ? 5 : Math.min(minutes, 60);
+		String ruleLabel = isBlank(label) ? match + " ~ " + pattern.trim() : label.trim();
 		// Arming decides whose calls are captured, message by message.
-		accessed("admin:trace", "traceRule", attribute.trim() + " ~ " + pattern);
+		accessed("admin:trace", "traceRule", match + " ~ " + regex);
 		return fanOut("arm",
-				new Object[] { ruleLabel, attribute.trim(), pattern, cap },
+				new Object[] { ruleLabel, match, regex, window },
 				new String[] { String.class.getName(), String.class.getName(), String.class.getName(), "int" });
+	}
+
+	/// The regex a tester's pattern stands for: plain digits (with an optional
+	/// leading `+`) match anywhere in the header; anything else is a regex.
+	static String armPattern(String pattern) {
+		String p = pattern.trim();
+		return p.matches("\\+?[0-9]+") ? ".*" + Pattern.quote(p.replaceFirst("^\\+", "")) + ".*" : p;
 	}
 
 	/// Drop all rules everywhere (already-armed calls finish recording).
@@ -481,12 +579,14 @@ public class TracesAPI {
 		try (CloseableContext ctx = new CloseableContext()) {
 			MBeanServer mbs = (MBeanServer) ctx.lookup(JMX_DOMAIN_RUNTIME);
 			int ok = 0, failed = 0;
+			ArrayNode missed = mapper.createArrayNode();
 			for (ObjectName on : traceMBeans(mbs)) {
 				try {
 					mbs.invoke(on, operation, args, signature);
 					ok++;
 				} catch (Exception ex) {
 					failed++;
+					missed.add(on.getKeyProperty("Name") + " on " + location(on));
 					log.log(Level.FINE, operation + " failed for " + on + ": " + ex.getMessage());
 				}
 			}
@@ -494,6 +594,7 @@ public class TracesAPI {
 			out.put("operation", operation);
 			out.put("ok", ok);
 			out.put("failed", failed);
+			out.set("missed", missed);
 			return Response.ok(out.toString()).build();
 		} catch (Exception e) {
 			return error(e);

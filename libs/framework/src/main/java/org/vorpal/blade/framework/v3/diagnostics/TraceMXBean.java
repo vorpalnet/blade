@@ -20,13 +20,16 @@ public interface TraceMXBean {
 	String getStepsJson();
 
 	/// The live arming policy:
-	/// `{"enabled":bool,"rules":[{"label","attribute","pattern","maxCaptures","captured","exhausted"},...]}`.
+	/// `{"enabled":bool,"rules":[{"label","attribute","pattern","expiresAt","expired"},...]}`;
+	/// `enabled` is false once every rule has expired.
 	String getRulesJson();
 
-	/// Add an arming rule and enable tracing. `pattern` is a full-match regex
-	/// against `attribute` (`From`, `To`, `Request-URI`, `Origin-IP`,
-	/// `Content`, or any header name). `maxCaptures <= 0` = unlimited.
-	void arm(String label, String attribute, String pattern, int maxCaptures);
+	/// Add an arming rule and enable tracing for `minutes` from now. `pattern`
+	/// is a full-match regex against `attribute` (`From`, `To`, or any header
+	/// name). The fourth argument was a call count before rules expired; an
+	/// application built then still reads it that way, so it stops after that
+	/// many calls instead, until it is redeployed.
+	void arm(String label, String attribute, String pattern, int minutes);
 
 	/// Drop all rules and disable tracing (already-armed calls finish
 	/// recording).

@@ -55,19 +55,20 @@
 		rules: document.getElementById('tr-rules'),
 		armForm: document.getElementById('tr-arm-form'),
 		attribute: document.getElementById('tr-attribute'),
-		attributeOther: document.getElementById('tr-attribute-other'),
 		pattern: document.getElementById('tr-pattern'),
-		max: document.getElementById('tr-max'),
+		minutes: document.getElementById('tr-minutes'),
+		armed: document.getElementById('tr-armed'),
+		armedText: document.getElementById('tr-armed-text'),
+		srcLive: document.getElementById('tr-src-live'),
+		srcRecorded: document.getElementById('tr-src-recorded'),
+		srcSaved: document.getElementById('tr-src-saved'),
 		label: document.getElementById('tr-label'),
 		disarm: document.getElementById('tr-disarm'),
 		clear: document.getElementById('tr-clear'),
-		refresh: document.getElementById('tr-refresh'),
-		auto: document.getElementById('tr-auto'),
 		save: document.getElementById('tr-save'),
 		load: document.getElementById('tr-load'),
 		file: document.getElementById('tr-file'),
 		report: document.getElementById('tr-report'),
-		recorded: document.getElementById('tr-recorded'),
 		rfilter: document.getElementById('tr-rfilter'),
 		rfWindow: document.getElementById('tr-rf-window'),
 		rfFinding: document.getElementById('tr-rf-finding'),
@@ -81,7 +82,6 @@
 		access: document.getElementById('tr-access'),
 		rfClear: document.getElementById('tr-rf-clear'),
 		rfMore: document.getElementById('tr-rf-more'),
-		saved: document.getElementById('tr-saved'),
 		keep: document.getElementById('tr-keep'),
 		forget: document.getElementById('tr-forget'),
 		like: document.getElementById('tr-like'),
@@ -100,7 +100,7 @@
 	var ladderCall = null;     // call currently drawn in the ladder (delegated clicks)
 	var activeTab = 'seq';     // which detail panel shows: seq | msg | src | route
 	var sourceCache = {};      // "app|className" → source text
-	var autoTimer = null;
+	var armedUntil = []; // the armed rules, [{text, expiresAt}], for the countdown
 
 	// Recorded mode reads calls the framework's flight recorder wrote out
 	// (api/traces/recorded) instead of the live armed buffers. A link such as
@@ -215,9 +215,10 @@
 			.then(function (a) {
 				viewerContent = a.content !== false;
 				viewerOperator = a.operator !== false;
-				[els.armForm, els.disarm, els.clear, els.rules].forEach(function (e) {
+				[els.armForm, els.armed, els.clear, els.rules].forEach(function (e) {
 					if (e) { e.hidden = !viewerOperator; }
 				});
+				if (viewerOperator) { refreshRules(); }
 				callButtons();
 				if (els.rfNumberLabel) { els.rfNumberLabel.hidden = !viewerContent; }
 				if (!viewerContent && els.rfNumber) { els.rfNumber.value = ''; }
@@ -354,10 +355,10 @@
 	function refresh() {
 		if (snapshot) {
 			applyData(snapshot.sources, (snapshotName || 'snapshot') + ' · ');
+			paintSource();
 			return;
 		}
-		if (els.recorded) { els.recorded.textContent = recordedMode ? 'Live Captures' : 'Recorded Calls'; }
-		if (els.saved) { els.saved.textContent = savedMode ? 'Live Captures' : 'Saved Calls'; }
+		paintSource();
 		if (savedMode) {
 			refreshSaved();
 			refreshRules();
@@ -460,6 +461,8 @@
 		var readable = !!call && callReadable(call);
 		if (els.keep) { els.keep.hidden = !call || savedMode || !!snapshot || !readable || !viewerOperator; }
 		if (els.forget) { els.forget.hidden = !call || !savedMode || !readable || !viewerOperator; }
+		if (els.report) { els.report.hidden = !call || !!snapshot; }
+		if (els.save) { els.save.hidden = !calls.length; }
 	}
 
 	// Keep the selected call on the server: its steps from every app, and the
@@ -507,35 +510,55 @@
 			.catch(function (err) { setStatus('Could not delete saved call ' + id + ': ' + err.message); });
 	}
 
+	// The armed rules, domain-wide (any app's copy describes them): while one
+	// has time left the form gives way to "Armed · From ~ 5551234 · 4:12
+	// left [Disarm]", counted down here from the deadline every app shares.
 	function refreshRules() {
-		if (!viewerOperator) { return; }
+		if (!viewerOperator || !els.armForm) { return; }
 		fetch(API + '/traces/rules', { headers: { Accept: 'application/json' } })
 			.then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
 			.then(function (data) {
-				if (snapshot) { return; } // a snapshot was loaded mid-flight; leave its note up
-				// rules are armed domain-wide; any app's copy describes them.
-				// captured counts differ per app/node, so show the max seen.
-				var byLabel = {};
-				var apps = 0;
+				var byLabel = {}, now = Date.now();
 				(data.sources || []).forEach(function (src) {
-					if (src.enabled) { apps++; }
 					(src.rules || []).forEach(function (r) {
-						var cur = byLabel[r.label];
-						if (!cur || (r.captured || 0) > cur.captured) { byLabel[r.label] = r; }
+						if (r.expiresAt > now && !byLabel[r.label]) { byLabel[r.label] = r; }
 					});
 				});
-				var labels = Object.keys(byLabel);
-				if (!labels.length) {
-					els.rules.textContent = 'No rules armed.';
-					return;
-				}
-				els.rules.textContent = labels.map(function (l) {
+				armedUntil = Object.keys(byLabel).map(function (l) {
 					var r = byLabel[l];
-					var cap = r.maxCaptures > 0 ? r.captured + ' of ' + r.maxCaptures : r.captured + ' captured';
-					return l + ' [' + cap + (r.exhausted ? ', done' : '') + ']';
-				}).join('  ·  ') + '  —  armed on ' + apps + ' apps';
+					var plain = (r.pattern || '').replace(/^\.\*(.*)\.\*$/, '$1').replace(/\\Q|\\E/g, '');
+					var text = l === r.attribute + ' ~ ' + plain || l === r.attribute + ' ~ ' + r.pattern ? r.attribute + ' ~ ' + plain : l;
+					return { text: text, expiresAt: r.expiresAt };
+				});
+				paintArmed();
 			})
-			.catch(function () { /* rules strip is advisory */ });
+			.catch(function () { /* the strip is advisory */ });
+	}
+
+	function paintArmed() {
+		if (!els.armForm || !viewerOperator) { return; }
+		var now = Date.now();
+		armedUntil = armedUntil.filter(function (r) { return r.expiresAt > now; });
+		var on = armedUntil.length > 0;
+		els.armed.hidden = !on;
+		els.armForm.hidden = on;
+		if (!on) { return; }
+		els.armedText.textContent = 'Armed · ' + armedUntil.map(function (r) {
+			var left = Math.ceil((r.expiresAt - now) / 1000);
+			return r.text + ' · ' + Math.floor(left / 60) + ':' + pad(left % 60) + ' left';
+		}).join('  ·  ');
+	}
+
+	// Which calls the list shows, in the top bar's switch: Live, Recorded or
+	// Saved (none while a snapshot file is open).
+	function paintSource() {
+		[[els.srcLive, !snapshot && !recordedMode && !savedMode], [els.srcRecorded, !snapshot && recordedMode],
+			[els.srcSaved, !snapshot && savedMode]].forEach(function (b) {
+			if (!b[0]) { return; }
+			b[0].classList.toggle('cf-active', b[1]);
+			b[0].setAttribute('aria-pressed', b[1] ? 'true' : 'false');
+		});
+		if (els.clear) { els.clear.hidden = !!snapshot || recordedMode || savedMode || !viewerOperator; }
 	}
 
 	// ---- rendering ----
@@ -681,18 +704,28 @@
 	}
 
 	// ---- route map ----
-	// Where the call went: the places its messages passed through, read from
-	// their headers and placed on the dashboard's network sites by the server
-	// (api/traces/route, TraceRoute). Sent the steps this page holds, so it
-	// works the same for live, recorded and saved calls, with only the text
-	// this viewer was given. Fetched again when the call or its number of
-	// steps changes (a live call growing); selecting a step redraws from
-	// what was fetched. The legs are numbered in the order the call first
-	// took them, so order reads by number, and the selected step's leg is
-	// drawn heavier with its number bold: never by colour alone.
+	// Where the call went: the places its messages passed through, placed on
+	// the dashboard's network sites by the server (GET api/traces/route,
+	// TraceRoute), which builds it from its own copy of the call (live,
+	// recorded or saved), as this viewer may see it. A snapshot carries each
+	// call's route as the server built it when the snapshot was saved. Fetched
+	// again when the call or its number of steps changes (a live call
+	// growing); selecting a step redraws from what was fetched. The model and
+	// the drawing are trace-route.js, shared with the report and snapshots.
 	var route = { key: null, data: null, error: null, pending: null };
 
 	function routeKey(call) { return call.sessionId + '|' + call.steps.length; }
+
+	// Where this page's calls come from, as the route endpoint names it.
+	function routeFrom() { return recordedMode ? 'recorded' : savedMode ? 'saved' : 'live'; }
+
+	function fetchRoute(sessionId, from) {
+		return fetch(API + '/traces/route?call=' + encodeURIComponent(sessionId) + '&from=' + from,
+			{ headers: { Accept: 'application/json' } }).then(function (r) {
+			if (!r.ok) { return r.text().then(function (t) { throw new Error((t || '').split('\n')[0] || 'HTTP ' + r.status); }); }
+			return r.json();
+		});
+	}
 
 	function renderRoute(call) {
 		var panel = els.route;
@@ -702,22 +735,20 @@
 			return;
 		}
 		var key = routeKey(call);
+		if (snapshot) {
+			var carried = snapshot.routes && snapshot.routes[call.sessionId];
+			route = carried ? { key: key, data: carried, error: null, pending: null }
+				: { key: key, data: null, error: 'this snapshot was saved without its route', pending: null };
+			drawRoute(call);
+			return;
+		}
 		if (route.key === key && !route.pending) { drawRoute(call); return; }
 		if (route.pending === key) { return; }
 		if (!route.key || route.key.split('|')[0] !== call.sessionId) {
 			panel.innerHTML = '<p class="cf-muted vorpal-empty">Placing the route…</p>';
 		}
 		route.pending = key;
-		var body = { steps: call.steps.map(function (s) {
-			return { server: s.server, direction: s.direction, kind: s.kind, message: s.message || null, peer: s.peer || null,
-				epochMillis: s.epochMillis };
-		}) };
-		fetch(API + '/traces/route', {
-			method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body)
-		}).then(function (r) {
-			if (!r.ok) { return r.text().then(function (t) { throw new Error((t || '').split('\n')[0] || 'HTTP ' + r.status); }); }
-			return r.json();
-		}).then(function (d) {
+		fetchRoute(call.sessionId, routeFrom()).then(function (d) {
 			route = { key: key, data: d, error: null, pending: null };
 		}, function (e) {
 			route = { key: key, data: null, error: e.message || String(e), pending: null };
@@ -727,28 +758,6 @@
 		});
 	}
 
-	// "#3 b2bua → HTTP POST /call": a leg's first step, as the timeline names it.
-	function routeStepText(call, i) {
-		var s = call.steps[i];
-		if (!s) { return ''; }
-		return '#' + (i + 1) + ' ' + s.app + ' ' + (s.direction === 'in' ? '←' : '→') + ' ' + (isHttp(s) ? 'HTTP ' : '') + s.label;
-	}
-
-	// Every site the route touches is its own place, even one next door to
-	// another: a carrier's edge in the datacenter's own metro is a hop worth
-	// seeing. Marks that would sit on top of each other are spread in a ring
-	// when drawn (drawRouteMap). A located place is named for its city.
-	function routePlaces(sites, home) {
-		var places = [], of = {};
-		sites.filter(function (s) { return s.lat != null && s.lon != null; }).forEach(function (s) {
-			var p = { name: s.name, lat: s.lat, lon: s.lon, sites: [s], home: !!home[s.name], located: !!s.located,
-				label: s.name };
-			places.push(p);
-			of[s.name] = p;
-		});
-		return { list: places, of: of };
-	}
-
 	function drawRoute(call) {
 		var panel = els.route, d = route.data;
 		panel.innerHTML = '';
@@ -756,52 +765,13 @@
 			panel.innerHTML = '<p class="vorpal-error" role="alert">The route could not be placed: ' + escapeHtml(route.error) + '</p>';
 			return;
 		}
-		var hops = d.hops || [], legs = d.legs || [], sites = d.sites || [];
 		var hidden = (call.steps || []).some(function (s) { return s.contentHidden; });
-		if (!legs.length) {
+		var m = routeModel(d);
+		if (!(d.legs || []).length) {
 			panel.innerHTML = '<p class="cf-muted vorpal-empty">No addresses in this call\'s messages to place.'
 				+ (hidden ? ' Some of its messages are hidden from you.' : '') + '</p>';
 			return;
 		}
-		var home = {};
-		hops.forEach(function (h) { if (h.kind === 'server' && h.site) { home[h.site] = true; } });
-		var places = routePlaces(sites, home);
-		// A located place is named for what is there: its address (two at
-		// most), and the city it was located in.
-		places.list.forEach(function (p) {
-			if (!p.located) { return; }
-			var here = hops.filter(function (h) { return h.site === p.name; });
-			var at = here.map(function (h) { return h.address; });
-			var nets = here.map(function (h) { return h.detail && h.detail.asName; })
-				.filter(function (n, i, all) { return n && all.indexOf(n) === i; });
-			var city = p.name.replace(/ \(located\)$/, '');
-			p.label = (nets.length === 1 ? nets[0] : at.length && at.length <= 2 ? at.join(', ') : at.length + ' addresses') + ' · ' + city;
-			p.mapLabel = city;
-		});
-		var placeOf = function (h) { return h.site ? places.of[h.site] || null : null; };
-
-		// Three kinds of leg: between two places (numbered, drawn), inside one
-		// place, and to or from an address placed nowhere.
-		var between = [], inside = [], loose = [];
-		legs.forEach(function (l) {
-			var a = placeOf(hops[l.from]), b = placeOf(hops[l.to]);
-			if (a && b && a !== b) { between.push({ leg: l, from: a, to: b }); }
-			else if (a && b) { inside.push({ leg: l, place: a }); }
-			else { loose.push({ leg: l }); }
-		});
-		// One line per pair of places, numbered in the order the call first
-		// took it, pointing the way it went; it carries every leg between the
-		// two (a server named by its host name in one message and by its
-		// address in the next is one hop, not two). A line any HTTP leg took
-		// says HTTP, so a REST request reads apart from SIP in words.
-		var lines = [], byPair = {};
-		between.forEach(function (x) {
-			var k = x.from.name < x.to.name ? x.from.name + '\u0000' + x.to.name : x.to.name + '\u0000' + x.from.name;
-			if (!byPair[k]) { byPair[k] = { from: x.from, to: x.to, legs: [], n: lines.length + 1 }; lines.push(byPair[k]); }
-			byPair[k].legs.push(x);
-			if (hops[x.leg.from].kind === 'http' || hops[x.leg.to].kind === 'http') { byPair[k].http = true; }
-		});
-
 		var wrap = document.createElement('div');
 		wrap.className = 'tr-route-wrap';
 		panel.appendChild(wrap);
@@ -812,15 +782,16 @@
 		wrap.appendChild(left);
 		wrap.appendChild(right);
 
-		if (places.list.length && window.BladeMap && window.d3 && window.topojson) {
+		if (m.places.length && window.BladeMap && window.d3 && window.topojson) {
 			var stage = document.createElement('div');
 			stage.className = 'tr-route-map net__stage';
 			left.appendChild(stage);
 			BladeMap.atlases().then(function (atlases) {
 				if (stage.isConnected) {
-					drawRouteMap(stage, atlases, call, places.list, lines, function (p) {
-						selectedPlace = selectedPlace === p.name ? null : p.name;
-						drawRoute(call);
+					drawRouteMap(stage, atlases, call, m.places, m.lines, {
+						selectedStep: selectedStep, selectedPlace: selectedPlace,
+						onPlace: function (p) { selectedPlace = selectedPlace === p.name ? null : p.name; drawRoute(call); },
+						onLine: function (step) { selectStep(call, step); }
 					});
 				}
 			}, function (e) {
@@ -828,82 +799,43 @@
 			});
 			var legend = document.createElement('div');
 			legend.className = 'tr-route-legend';
-			legend.innerHTML = '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><rect class="rt-site rt-site--home" x="-5" y="-5" width="10" height="10"></rect></svg>'
-				+ 'this domain\'s servers</span>'
-				+ '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><circle class="rt-site" r="5"></circle></svg>a configured site</span>'
-				+ '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><path class="rt-site" d="M0,-6 L6,5 L-6,5 Z"></path></svg>'
-				+ 'located from its address</span>'
-				+ '<span>1, 2, 3: the order the call went between places</span>';
+			legend.innerHTML = routeLegendHtml();
 			left.appendChild(legend);
-		} else if (!d.configured) {
+		} else if (!m.configured) {
 			left.appendChild(note('The dashboard has no network sites, so nothing can be put on a map. '
 				+ 'Sites are set in the dashboard\'s settings (sites); the hops are listed here.'));
 		} else {
 			left.appendChild(note('None of these hops is on a site with a location.'));
 		}
 
-		var head = function (text) {
-			var h = document.createElement('div');
-			h.className = 'cf-group-label vorpal-label';
-			h.textContent = text;
-			return h;
-		};
-		var row = function (l, n, sub, text) {
-			var a = hops[l.from], b = hops[l.to];
-			var btn = document.createElement('button');
-			btn.type = 'button';
-			btn.className = 'vorpal-list-item tr-route-leg' + (n ? '' : ' tr-route-leg--plain') + (l.step === selectedStep ? ' cf-active' : '');
-			if (l.step === selectedStep) { btn.setAttribute('aria-current', 'true'); }
-			btn.innerHTML = (n ? '<span class="tr-route-n"></span>' : '') + '<span class="tr-route-hop"></span><span class="vorpal-list-sub"></span>';
-			if (n) { btn.querySelector('.tr-route-n').textContent = n; }
-			btn.querySelector('.tr-route-hop').textContent = text || a.address + '  →  ' + b.address;
-			btn.querySelector('.vorpal-list-sub').textContent = sub + '  ·  first in ' + routeStepText(call, l.step);
-			btn.addEventListener('click', function () { selectStep(call, l.step); });
-			return btn;
-		};
-		var shown = selectedPlace && places.list.filter(function (p) { return p.name === selectedPlace; })[0];
-		if (shown) { right.appendChild(placeCard(shown, hops, sites)); }
-		else if (places.list.length) { right.appendChild(note('Click a place on the map for its details.')); }
+		var shown = selectedPlace && m.places.filter(function (p) { return p.name === selectedPlace; })[0];
+		if (shown) { right.appendChild(placeCard(shown, m.hops, m.sites)); }
+		else if (m.places.length) { right.appendChild(note('Click a place on the map for its details.')); }
 
-		// One list, in the order the call went: a line between two places at
-		// its first leg, numbered as on the map; a leg inside one place or to an
-		// address on no site where it happened, unnumbered.
-		var items = lines.map(function (line) { return { step: line.legs[0].leg.step, line: line }; })
-			.concat(inside.map(function (x) { return { step: x.leg.step, inside: x }; }))
-			.concat(loose.map(function (x) { return { step: x.leg.step, loose: x }; }));
-		items.forEach(function (it, i) { it.i = i; });
-		items.sort(function (a, b) { return a.step - b.step || a.i - b.i; });
 		var list = document.createElement('div');
 		list.className = 'tr-route-legs vorpal-list';
-		items.forEach(function (it) {
-			if (it.line) {
-				var line = it.line;
-				var pairs = line.legs.map(function (x) { return hops[x.leg.from].address + '  →  ' + hops[x.leg.to].address; })
-					.filter(function (t, i, all) { return all.indexOf(t) === i; });
-				var notes = line.legs.map(function (x) { return whereNote(hops[x.leg.from], hops[x.leg.to]); })
-					.filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join('');
-				list.appendChild(row(line.legs[0].leg, line.n, (line.http ? 'HTTP  ·  ' : '') + line.from.label + '  →  ' + line.to.label + notes,
-					pairs.join('\n')));
-			} else if (it.inside) {
-				list.appendChild(row(it.inside.leg, null, 'inside ' + it.inside.place.label));
-			} else {
-				var a = hops[it.loose.leg.from], b = hops[it.loose.leg.to];
-				list.appendChild(row(it.loose.leg, null, (placeOf(a) ? placeOf(a).label : 'on no site') + '  →  '
-					+ (placeOf(b) ? placeOf(b).label : 'on no site') + whereNote(a, b)));
-			}
+		m.items.forEach(function (it) {
+			var t = routeItemText(m, it, call);
+			var btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'vorpal-list-item tr-route-leg' + (t.n ? '' : ' tr-route-leg--plain') + (t.leg.step === selectedStep ? ' cf-active' : '');
+			if (t.leg.step === selectedStep) { btn.setAttribute('aria-current', 'true'); }
+			btn.innerHTML = (t.n ? '<span class="tr-route-n"></span>' : '') + '<span class="tr-route-hop"></span><span class="vorpal-list-sub"></span>';
+			if (t.n) { btn.querySelector('.tr-route-n').textContent = t.n; }
+			btn.querySelector('.tr-route-hop').textContent = t.hop;
+			btn.querySelector('.vorpal-list-sub').textContent = t.sub;
+			btn.addEventListener('click', function () { selectStep(call, t.leg.step); });
+			list.appendChild(btn);
 		});
 		right.appendChild(list);
 
-		var unplaced = hops.filter(function (h) { return !h.site; }).map(function (h) { return h.address; });
-		if (unplaced.length && d.configured) {
-			right.appendChild(note('On no site: ' + unplaced.join(', ') + '. Each is placed once the dashboard '
+		if (m.unplaced.length && m.configured) {
+			right.appendChild(note('On no site: ' + m.unplaced.join(', ') + '. Each is placed once the dashboard '
 				+ 'locates it; adding an address to one of the dashboard\'s sites places it now.'));
 		}
 		// DB-IP's licence (CC BY 4.0) asks for this wherever its data is shown.
-		if (hops.some(function (h) { return /^db-ip/.test(h.located || ''); })) {
-			right.appendChild(note('IP geolocation by DB-IP (db-ip.com)'));
-		}
-		if (hidden) { right.appendChild(note('Some of this call\'s messages are hidden from you, so hops they name are missing.')); }
+		if (m.dbip) { right.appendChild(note('IP geolocation by DB-IP (db-ip.com)')); }
+		if (hidden) { right.appendChild(note('Some of this call\'s messages are hidden from you, so the hops and the voice path they name are missing.')); }
 	}
 
 	var selectedPlace = null; // the place whose details the Route tab shows
@@ -971,16 +903,6 @@
 		return card;
 	}
 
-	// How a leg's located ends were placed, when either was: ", Kansas City
-	// located by db-ip 2026-11".
-	function whereNote(a, b) {
-		var out = [a, b].filter(function (h) { return h.located; }).map(function (h) {
-			return /^site /.test(h.located) ? h.address + ' is a private address at its server\'s site'
-				: h.address + ' located by ' + h.located;
-		});
-		return out.length ? '  (' + out.join('; ') + ')' : '';
-	}
-
 	function note(text) {
 		var p = document.createElement('p');
 		p.className = 'cf-muted tr-route-note';
@@ -988,88 +910,10 @@
 		return p;
 	}
 
-	function drawRouteMap(stage, atlases, call, places, lines, onPlace) {
-		var base = BladeMap.canvas(stage, atlases, places, 'Route map');
-		var layer = base.layer;
-		// Marks closer than NEAR share a centre and are spread around it, the
-		// site of this domain first; each name sits outside the ring.
-		var NEAR = 24, at = {};
-		var groups = [];
-		places.forEach(function (p) {
-			var c = base.project(p) || [0, 0];
-			var g = groups.filter(function (q) { return Math.hypot(q.x - c[0], q.y - c[1]) < NEAR; })[0];
-			if (!g) { g = { x: c[0], y: c[1], members: [] }; groups.push(g); }
-			g.members.push(p);
-		});
-		groups.forEach(function (g) {
-			g.members.sort(function (a, b) { return (b.home ? 1 : 0) - (a.home ? 1 : 0); });
-			// wide enough that a numbered line between two of them reads
-			var ring = 30 + 18 * g.members.length;
-			if (g.members.length > 1) {
-				layer.append('circle').attr('class', 'rt-cluster').attr('cx', g.x.toFixed(1)).attr('cy', g.y.toFixed(1))
-					.attr('r', ring + 16).append('title').text('These sites share one spot on the map; they are spread out to be read.');
-			}
-			g.members.forEach(function (p, i) {
-				if (g.members.length === 1) { at[p.name] = { x: g.x, y: g.y, angle: -Math.PI / 2 }; return; }
-				var angle = -Math.PI / 2 + 2 * Math.PI * i / g.members.length;
-				at[p.name] = { x: g.x + ring * Math.cos(angle), y: g.y + ring * Math.sin(angle), angle: angle, ring: true };
-			});
-		});
-		var xy = function (p) { var a = at[p.name]; return a ? [a.x, a.y] : [0, 0]; };
-		base.svg.insert('defs', ':first-child').append('marker').attr('id', 'rt-arrow')
-			.attr('viewBox', '0 0 10 10').attr('refX', 8).attr('refY', 5).attr('markerWidth', 6).attr('markerHeight', 6)
-			.attr('orient', 'auto').append('path').attr('class', 'rt-arrowhead').attr('d', 'M0,0 L10,5 L0,10 z');
-		var r = 13; // a line stops short of the marks it joins, so its arrow shows
-		lines.forEach(function (line) {
-			var a = xy(line.from), b = xy(line.to);
-			var dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
-			var x1 = a[0] + dx / len * r, y1 = a[1] + dy / len * r, x2 = b[0] - dx / len * r, y2 = b[1] - dy / len * r;
-			var on = line.legs.some(function (x) { return x.leg.step === selectedStep; });
-			var first = line.legs[0].leg;
-			var g = layer.append('g').attr('class', 'rt-leg' + (on ? ' rt-leg--on' : ''));
-			g.append('path').attr('class', 'rt-line').attr('d', BladeMap.arc(x1, y1, x2, y2)).attr('marker-end', 'url(#rt-arrow)');
-			var mid = BladeMap.arcMid(x1, y1, x2, y2);
-			var label = line.n + (line.http ? ' · HTTP' : '');
-			var w = 12 + label.length * 7.5;
-			var t = g.append('g').attr('class', 'rt-num').attr('transform', 'translate(' + mid[0].toFixed(1) + ',' + mid[1].toFixed(1) + ')');
-			t.append('rect').attr('x', -w / 2).attr('y', -12).attr('width', w).attr('height', 24).attr('rx', 12);
-			t.append('text').attr('dy', '0.35em').text(label);
-			g.append('title').text(line.n + '. ' + line.from.label + ' → ' + line.to.label + (line.http ? ' (HTTP)' : '') + '\n'
-				+ line.legs.map(function (x) { return 'first in ' + routeStepText(call, x.leg.step); })
-					.filter(function (t, i, all) { return all.indexOf(t) === i; }).join('\n') + '\nClick to select the step.');
-			g.on('click', function () { selectStep(call, first.step); });
-		});
-		places.forEach(function (p) {
-			var here = xy(p);
-			var g = layer.append('g').attr('class', 'rt-place' + (p.name === selectedPlace ? ' rt-place--on' : ''))
-				.attr('transform', 'translate(' + here[0].toFixed(1) + ',' + here[1].toFixed(1) + ')');
-			g.append('circle').attr('class', 'rt-hit').attr('r', 18);
-			g.on('click', function () { if (onPlace) { onPlace(p); } });
-			if (p.home) {
-				g.append('rect').attr('class', 'rt-site rt-site--home').attr('x', -10).attr('y', -10).attr('width', 20).attr('height', 20);
-			} else if (p.located) {
-				g.append('path').attr('class', 'rt-site').attr('d', 'M0,-12 L11,9 L-11,9 Z');
-			} else {
-				g.append('circle').attr('class', 'rt-site').attr('r', 10);
-			}
-			// A lone mark is named above it (below it in the south half); a mark
-			// in a ring is named outward, away from its neighbours.
-			var spot = at[p.name] || {}, name = g.append('text').attr('class', 'rt-name').text(p.mapLabel || p.label);
-			if (spot.ring) {
-				var cx = Math.cos(spot.angle), cy = Math.sin(spot.angle);
-				name.attr('x', (cx * 22).toFixed(1)).attr('y', (cy * 22 + (cy > 0.3 ? 14 : cy < -0.3 ? -6 : 5)).toFixed(1))
-					.style('text-anchor', cx > 0.3 ? 'start' : cx < -0.3 ? 'end' : 'middle');
-			} else {
-				name.attr('y', xy(p)[1] < base.H / 2 ? -18 : 28);
-			}
-			g.append('title').text(p.label + '\nClick for its details.');
-		});
-	}
-
 	// A recorded call opens on what went wrong; the sequence diagram is below it.
 	function showVerdict(call) {
 		var found = verdictsOf(call.sessionId);
-		if (els.like) { els.like.hidden = !origin(call); }
+		if (els.like) { els.like.hidden = !callerNumber(call); }
 		if (els.copy) { els.copy.hidden = !found.length; }
 		if (!found.length) {
 			if (els.around) { els.around.hidden = true; }
@@ -1282,23 +1126,24 @@
 
 	// The address a recorded call came from: its first step is the INVITE
 	// received, and a recorded step names the far end as address:port.
-	function origin(call) {
-		if (!recordedMode || !els.armForm || !call || !call.steps.length) { return null; }
-		var first = call.steps[0];
-		if (first.direction !== 'in' || !first.peer || first.peer.indexOf('leg ') === 0) { return null; }
-		// A port always follows: after the last colon, for IPv4 and IPv6 alike.
-		var host = first.peer.replace(/:[^:]*$/, '').replace(/^\[|\]$/g, '');
-		return /^[0-9a-fA-F.:]+$/.test(host) ? host : null;
+	// The calling number of a recorded call, for "trace the next call like
+	// this": its From's user part, digits only; null without one.
+	function callerNumber(call) {
+		if (!recordedMode || !els.armForm || !call) { return null; }
+		var p = (verdicts[call.sessionId] || []).map(function (x) { return x.parties; }).filter(Boolean)[0];
+		var from = p && p.from;
+		if (!from) {
+			for (var i = 0; i < call.steps.length && !from; i++) { from = sipHeader(call.steps[i].message, 'from', 'f'); }
+		}
+		var m = from && /(?:sips?|tel):\+?([0-9]{4,})/.exec(from);
+		return m ? m[1] : null;
 	}
 
 	// Fill in the arm form; the person checks it and presses Arm. Nothing is
 	// armed from a link or a click here.
 	function prefill(attribute, pattern, label, why) {
 		if (!els.armForm) { return; }
-		var known = Array.prototype.some.call(els.attribute.options, function (o) { return o.value === attribute; });
-		els.attribute.value = known ? attribute : '__other__';
-		els.attributeOther.hidden = known;
-		if (!known) { els.attributeOther.value = attribute || ''; }
+		els.attribute.value = attribute === 'To' ? 'To' : 'From';
 		els.pattern.value = pattern || '';
 		els.label.value = label || '';
 		els.armForm.scrollIntoView({ block: 'nearest' });
@@ -1486,6 +1331,30 @@
 		});
 	}
 
+	// The map's libraries and both atlases, so the snapshot's Route tab draws
+	// with no server (about 420 KB). Null when they cannot be read: the
+	// snapshot then lists each route without its map.
+	function fetchMapKit() {
+		var lib = '/blade/portal/lib/';
+		return Promise.all([
+			fetchText(lib + 'vendor/d3.min.js'), fetchText(lib + 'vendor/topojson-client.min.js'), fetchText(lib + 'blade-map.js'),
+			fetchText(lib + 'vendor/states-albers-10m.json'), fetchText(lib + 'vendor/land-110m.json')
+		]).then(function (p) {
+			return { js: p[0] + '\n' + p[1] + '\n' + p[2], atlases: { us: JSON.parse(p[3]), world: JSON.parse(p[4]) } };
+		}).catch(function () { return null; });
+	}
+
+	// Each call's route as the server builds it for this viewer, by Vorpal-ID:
+	// a snapshot carries them, since it has no server to ask. A call whose
+	// route cannot be built is left out (its Route tab says so).
+	function fetchRoutes() {
+		if (snapshot) { return Promise.resolve(snapshot.routes || {}); }
+		var from = routeFrom(), out = {};
+		return Promise.all(calls.map(function (c) {
+			return fetchRoute(c.sessionId, from).then(function (d) { out[c.sessionId] = d; }, function () { /* left out */ });
+		})).then(function () { return out; });
+	}
+
 	function saveSnapshot() {
 		if (!calls.length) {
 			alert('Nothing to save — capture some calls first.');
@@ -1494,19 +1363,23 @@
 		setStatus('Building snapshot…');
 		Promise.all([
 			fetchText('trace-model.js').then(function (model) {
-				return fetchText('traces.js').then(function (js) {
-					// model first — traces.js expects its globals at parse time
-					return model + '\n' + js;
+				return fetchText('trace-route.js').then(function (routeJs) {
+					return fetchText('traces.js').then(function (js) {
+						// model and route first: traces.js expects their globals at parse time
+						return model + '\n' + routeJs + '\n' + js;
+					});
 				});
 			}),
 			fetchText('callflow.css'),
 			fetchText('/blade/portal/brand/brand.css'),
 			fetchDataUrl('/blade/portal/brand/vorpal_splotch.svg').catch(function () { return null; }),
-			fetchSources()
+			fetchSources(),
+			fetchMapKit(),
+			fetchRoutes()
 		]).then(function (parts) {
 			download(buildSnapshotHtml({
 				js: parts[0], appCss: parts[1], brandCss: parts[2],
-				mark: parts[3], sourceFiles: parts[4]
+				mark: parts[3], sourceFiles: parts[4], map: parts[5], routes: parts[6]
 			}));
 			refresh();
 		}).catch(function (err) {
@@ -1531,7 +1404,8 @@
 			exportedAt: now.getTime(),
 			host: location.host,
 			sources: lastSources,
-			sourceFiles: parts.sourceFiles
+			sourceFiles: parts.sourceFiles,
+			routes: parts.routes || {}
 		};
 		// `</` → `<\/` (a legal JSON escape) so embedded source text can never
 		// terminate the data block early
@@ -1581,6 +1455,7 @@
 			'<button type="button" class="tr-tab cf-active" id="tr-tab-seq" data-tab="seq" role="tab" aria-selected="true">Sequence</button>',
 			'<button type="button" class="tr-tab" id="tr-tab-msg" data-tab="msg" role="tab" aria-selected="false">Message</button>',
 			'<button type="button" class="tr-tab" id="tr-tab-src" data-tab="src" role="tab" aria-selected="false">Source</button>',
+			'<button type="button" class="tr-tab" id="tr-tab-route" data-tab="route" role="tab" aria-selected="false">Route</button>',
 			'</div>',
 			PRETTY_TAB_BUTTON,
 			'</div>',
@@ -1588,6 +1463,7 @@
 			'<section id="tr-ladder" class="tr-ladder tr-panel" data-tab="seq" aria-label="Sequence diagram"></section>',
 			'<pre id="tr-message" class="tr-sipmsg tr-panel" data-tab="msg" hidden></pre>',
 			'<pre id="tr-code-panel" class="cf-code tr-panel" data-tab="src" hidden><ol id="tr-code" class="tr-lines"></ol></pre>',
+			'<section id="tr-route" class="tr-route tr-panel" data-tab="route" aria-label="Route map" hidden></section>',
 			'</div>',
 			'<dialog id="tr-msg-dialog" class="tr-msg-dialog vorpal-dialog" aria-labelledby="tr-msg-title">',
 			'<div class="tr-msg-head vorpal-dialog-head"><h2 id="tr-msg-title" class="vorpal-dialog-title"></h2>',
@@ -1602,6 +1478,9 @@
 			'</div>',
 			'<script id="blade-trace-data" type="application/json">' + json + SCRIPT_END,
 			'<script>window.BLADE_TRACE_SNAPSHOT=JSON.parse(document.getElementById(\'blade-trace-data\').textContent);' + SCRIPT_END,
+			parts.map ? '<script id="blade-map-atlases" type="application/json">' + JSON.stringify(parts.map.atlases).replace(/<\//g, '<\\/') + SCRIPT_END : '',
+			parts.map ? '<script>window.BLADE_MAP_ATLASES=JSON.parse(document.getElementById(\'blade-map-atlases\').textContent);' + SCRIPT_END : '',
+			parts.map ? '<script>' + parts.map.js.replace(/<\/script/gi, '<\\/script') + SCRIPT_END : '',
 			'<script>' + parts.js + SCRIPT_END,
 			'</body>',
 			'</html>'
@@ -1641,9 +1520,7 @@
 				selectedCall = null;
 				selectedStep = null;
 				sourceCache = {};
-				if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-				if (els.auto) { els.auto.checked = false; }
-				if (els.rules) { els.rules.textContent = 'Viewing a loaded snapshot — Refresh returns to live.'; }
+				if (els.rules) { els.rules.textContent = 'Viewing a snapshot file. Live returns to the captured calls.'; }
 				refresh();
 			} catch (err) {
 				alert('Could not load snapshot: ' + err.message);
@@ -1655,22 +1532,27 @@
 	// ---- arming controls (absent in an exported snapshot page) ----
 
 	if (els.armForm) {
-		els.attribute.addEventListener('change', function () {
-			els.attributeOther.hidden = els.attribute.value !== '__other__';
-		});
-
 		els.armForm.addEventListener('submit', function (ev) {
 			ev.preventDefault();
-			var attribute = els.attribute.value === '__other__'
-				? els.attributeOther.value.trim() : els.attribute.value;
-			if (!attribute || !els.pattern.value.trim()) { return; }
-			post('/traces/arm?attribute=' + encodeURIComponent(attribute)
+			if (!els.pattern.value.trim()) { return; }
+			fetch(API + '/traces/arm?attribute=' + encodeURIComponent(els.attribute.value)
 				+ '&pattern=' + encodeURIComponent(els.pattern.value.trim())
-				+ '&maxCaptures=' + encodeURIComponent(els.max.value || '5')
-				+ (els.label.value.trim() ? '&label=' + encodeURIComponent(els.label.value.trim()) : ''));
+				+ '&minutes=' + encodeURIComponent(els.minutes.value || '5')
+				+ (els.label.value.trim() ? '&label=' + encodeURIComponent(els.label.value.trim()) : ''), { method: 'POST' })
+				.then(function (r) {
+					if (!r.ok) { return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); }); }
+					return r.json();
+				})
+				.then(function (d) {
+					if (els.rules) {
+						els.rules.textContent = d.missed && d.missed.length ? 'Not armed in ' + d.missed.join(', ') + '.' : '';
+					}
+					refresh();
+				})
+				.catch(function (err) { setStatus('Not armed: ' + err.message); });
 		});
 
-		els.disarm.addEventListener('click', function () { post('/traces/disarm'); });
+		els.disarm.addEventListener('click', function () { armedUntil = []; paintArmed(); post('/traces/disarm'); });
 		els.clear.addEventListener('click', function () {
 			selectedCall = null;
 			selectedStep = null;
@@ -1678,72 +1560,58 @@
 		});
 		if (els.like) {
 			els.like.addEventListener('click', function () {
-				var call = calls.filter(function (c) { return c.sessionId === selectedCall; })[0];
-				var host = origin(call);
-				if (!host) { return; }
-				prefill('Origin-IP', '^' + host.replace(/[.]/g, '\\.') + '$', 'like call ' + call.sessionId,
-					'Filled in: the next calls from ' + host + '. Check the rule, then press Arm.');
+				var call = currentCall();
+				var number = callerNumber(call);
+				if (!number) { return; }
+				prefill('From', number, 'like call ' + call.sessionId,
+					'Filled in: the next calls from ' + number + '. Check it, then press Arm.');
 			});
 		}
 		// ?arm=1&attribute=&pattern=&label= from a link: filled in, never armed.
 		if (params.get('arm') === '1' && !snapshot) {
 			prefill(params.get('attribute') || 'From', params.get('pattern'), params.get('label'),
-				'Filled in from a link. Check the rule, then press Arm.');
+				'Filled in from a link. Check it, then press Arm.');
 		}
-		if (els.recorded) {
-			els.recorded.addEventListener('click', function () {
-				recordedMode = !recordedMode;
-				if (savedMode) { savedMode = false; sourceCache = {}; }
-				linkedCall = null;
-				if (els.rfCall) { els.rfCall.value = ''; }
-				if (els.like) { els.like.hidden = true; }
-				if (els.copy) { els.copy.hidden = true; }
-				selectedCall = null;
-				selectedStep = null;
-				refresh();
-			});
-		}
-		if (els.saved) {
-			els.saved.addEventListener('click', function () {
-				savedMode = !savedMode;
-				recordedMode = false;
-				linkedCall = null;
-				sourceCache = {};
-				calls = [];
-				if (els.like) { els.like.hidden = true; }
-				if (els.copy) { els.copy.hidden = true; }
-				if (els.around) { els.around.hidden = true; }
-				selectedCall = null;
-				selectedStep = null;
-				renderTimeline();
-				renderLadder(null);
-				callButtons();
-				refresh();
-			});
-		}
+
+		// The switch: Live, Recorded or Saved. Leaving a snapshot file is Live.
+		var showSource = function (which) {
+			snapshot = null;
+			snapshotName = null;
+			recordedMode = which === 'recorded';
+			savedMode = which === 'saved';
+			linkedCall = null;
+			sourceCache = {};
+			if (savedMode) { calls = []; }
+			if (els.rfCall) { els.rfCall.value = ''; }
+			[els.like, els.copy, els.around].forEach(function (e) { if (e) { e.hidden = true; } });
+			if (els.rules) { els.rules.textContent = ''; }
+			selectedCall = null;
+			selectedStep = null;
+			renderTimeline();
+			renderLadder(null);
+			callButtons();
+			refresh();
+		};
+		if (els.srcLive) { els.srcLive.addEventListener('click', function () { showSource('live'); }); }
+		if (els.srcRecorded) { els.srcRecorded.addEventListener('click', function () { showSource('recorded'); }); }
+		if (els.srcSaved) { els.srcSaved.addEventListener('click', function () { showSource('saved'); }); }
 		if (els.keep) { els.keep.addEventListener('click', saveCall); }
 		if (els.forget) { els.forget.addEventListener('click', deleteSaved); }
-		els.refresh.addEventListener('click', function () {
-			if (snapshot) { // leave snapshot view, back to live
-				snapshot = null;
-				snapshotName = null;
-				sourceCache = {};
-			}
-			refresh();
-		});
 
-		els.auto.addEventListener('change', function () {
-			if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-			if (els.auto.checked) { autoTimer = setInterval(refresh, 5000); }
-		});
+		// Live keeps itself current; the armed strip counts down every second.
+		setInterval(function () {
+			if (!snapshot && !recordedMode && !savedMode && !document.hidden) { refresh(); }
+		}, 5000);
+		setInterval(paintArmed, 1000);
 
-		els.save.addEventListener('click', saveSnapshot);
-		els.report.addEventListener('click', function () {
-			if (snapshot) { alert('The report prints live captures — Refresh back to live data first.'); return; }
-			if (!selectedCall) { alert('Pick a call first.'); return; }
-			window.open('report.html?session=' + encodeURIComponent(selectedCall) + (savedMode ? '&saved=1' : ''),
-				'_blank');
-		});
+		if (els.save) { els.save.addEventListener('click', saveSnapshot); }
+		if (els.report) {
+			els.report.addEventListener('click', function () {
+				if (!selectedCall) { return; }
+				window.open('report.html?session=' + encodeURIComponent(selectedCall) + (savedMode ? '&saved=1' : recordedMode ? '&recorded=1' : ''),
+					'_blank');
+			});
+		}
 		els.load.addEventListener('click', function () { els.file.click(); });
 		els.file.addEventListener('change', function () {
 			if (els.file.files && els.file.files[0]) {

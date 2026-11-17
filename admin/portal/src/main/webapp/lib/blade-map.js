@@ -15,8 +15,13 @@
 	var VENDOR = '/blade/portal/lib/vendor/';
 	var loading = null;
 
-	/* Both atlases, fetched once per page: { us, world }. */
+	/* Both atlases, fetched once per page: { us, world }. A page that carries
+	   them (an exported Trace snapshot, which cannot fetch) sets
+	   window.BLADE_MAP_ATLASES to that object first. */
 	function atlases() {
+		if (!loading && global.BLADE_MAP_ATLASES) {
+			loading = Promise.resolve(global.BLADE_MAP_ATLASES);
+		}
 		if (!loading) {
 			var get = function (name) {
 				return fetch(VENDOR + name).then(function (r) {

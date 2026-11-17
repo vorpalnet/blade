@@ -50,6 +50,22 @@ the dashboard uses it from there.
   becomes a rule with `groups: [radiology-supervisors]` and `permit: [phi:transcript]`. A rule may
   match a call's `domain`, `tenant` and `department`; Trace applies that per message, and
   the dashboard, which reads calls in bulk, honors only rules with no `match`.
+- **Trace arms by number, for a few minutes.** Arm From or To with a number (digits match
+  anywhere) for 1, 5, 15 or 60 minutes; the arm ends by itself and the calls it caught stay
+  in the list. Max Calls, Call-ID, Origin-IP and other-header matches are gone, and a pattern
+  that matches every call is refused. `TraceMXBean.arm` keeps its signature, its last argument
+  now minutes: an app built before this reads it as a call count until it is redeployed. The
+  top bar is a Live · Recorded · Saved switch and the arm strip; Print and Download sit with
+  the selected call, Clear and Open file with the list; the list updates itself every 5
+  seconds.
+- **Trace's route is the server's, and goes everywhere the call does.** `GET
+  /traces/route?call=&from=live|recorded|saved` builds the route from the server's own copy
+  of the call (the page no longer posts message text), as the viewer may see it, so a
+  viewer without message text gets only the far ends the timeline already shows. A GET, so
+  a read-only Monitor can open it; it records the addresses the call named at the call's own
+  time, so opening it again changes nothing. A line labelled RTP is the voice, from each SDP
+  offer and its answer. The printable report has the route (and now opens recorded calls),
+  and a snapshot carries each call's route and the map, so its Route tab works offline.
 - **CORS is one live file: `blade-cors.json`.** The pages on other sites allowed to call
   BLADE's HTTP APIs are listed in `config/custom/vorpal/blade-cors.json`, edited in the
   Configurator (its own form) and copied to every server on save or Publish; each

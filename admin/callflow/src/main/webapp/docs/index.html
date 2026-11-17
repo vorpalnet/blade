@@ -122,14 +122,43 @@
 					<h2>Traces — the flight recorder</h2>
 					<p>
 						The <a href="../traces.html">Traces</a> page is the heart of
-						this tool. Arm a rule (match a header pattern,
-						cap the capture count), reproduce the call, and read the
+						this tool. Arm a number, place the call, and read the
 						recording: the SIP messages coming and going through every
-						BLADE app in the chain — raw message text included — merged
-						into one timeline, with each sent message pinned to the exact
-						source line that emitted it. Arming is in-memory runtime state on the Trace
-						MBeans — it never touches configuration and disappears on
+						BLADE app in the chain, raw message text included, merged into
+						one timeline, with each sent message pinned to the exact source
+						line that emitted it. Arming is in-memory runtime state on the
+						Trace MBeans. It never touches configuration and disappears on
 						restart.
+					</p>
+					<h3>Arming</h3>
+					<p>
+						Pick <strong>From</strong> or <strong>To</strong>, type the
+						number or part of it (the digits match anywhere in the header; a
+						regular expression works too), choose how long, and press
+						<strong>Arm</strong>. The arm catches every matching call until
+						its time is up, 5 minutes unless you choose 1, 15 or 60, so an
+						arm left on by mistake ends by itself. The top bar then reads
+						"Armed · From ~ 5551234 · 4:12 left" with a
+						<strong>Disarm</strong> button. Calls it caught stay in the list
+						after it ends, until the buffer wraps (2,000 messages per
+						application per server) or someone presses Clear. A pattern that
+						would match every call is refused: on a busy domain it would trace
+						everything for the whole window.
+					</p>
+					<p>
+						The X-Vorpal-ID itself is not something to arm: it is made when
+						the call starts, so nobody knows it beforehand. It finds a call
+						afterwards. Recorded has a Vorpal-ID box, saved calls are filed
+						under it, and the Live list names each call by it.
+					</p>
+					<p>
+						The switch at the left of the top bar picks which calls the list
+						shows: <strong>Live</strong> (what rules caught, updated every
+						5 seconds), <strong>Recorded</strong> or <strong>Saved</strong>.
+						The selected call's own buttons sit above its tabs:
+						<strong>Save Call</strong>, <strong>Print</strong> (a report of
+						the call: summary, sequence diagram, route and every message) and
+						<strong>Download</strong> (a snapshot file).
 					</p>
 					<p>
 						The detail panel on the right has three tabs:
@@ -231,13 +260,31 @@
 						analytics database, and the dashboard locates it: a private
 						address joins the site whose server saw it, and a public one is
 						looked up in a geo-IP file and drawn as a triangle at its city,
-						named "(located)". The list under the map says how each was
+						named "(located)". The list beside the map says how each was
 						placed.
+					</p>
+					<p>
+						A line labelled RTP is the voice. The SDP in each offer and its
+						answer names the two addresses the audio of that call leg flows
+						between, often not where the signalling went: straight from the
+						carrier's media gateway to a media server, say. It needs the
+						message text, so it shows only to a viewer who may read it.
+					</p>
+					<p>
+						The server builds the route from its own copy of the call, live,
+						recorded or saved, and shows it as the viewer may see the call: a
+						message whose text they may not read adds only its far end, which
+						the timeline already shows them. Opening the Route tab records the
+						addresses the call named for the dashboard to locate, at the time
+						the call saw them, so opening it again changes nothing. The
+						printable report has the route under the sequence diagram, and a
+						saved snapshot carries each call's route and the map with it, so
+						its Route tab works with no server.
 					</p>
 
 					<h2>Recorded calls</h2>
 					<p>
-						<strong>Recorded Calls</strong> shows calls nobody armed a rule
+						<strong>Recorded</strong> shows calls nobody armed a rule
 						for. Every BLADE SIP application keeps a small ladder of each call
 						in memory and writes it to the analytics database only when the
 						call goes wrong or is dropped, with a verdict saying whose fault
@@ -305,7 +352,7 @@
 
 					<h2>Snapshots — sharing what you saw</h2>
 					<p>
-						<strong>Save Snapshot</strong> downloads the captured calls as
+						<strong>Download</strong> saves the calls in the list as
 						a single self-contained <code>.html</code> file: the trace
 						data, the source file behind every step, and this viewer's own
 						rendering are all embedded. Anyone can open it in a browser —
@@ -314,10 +361,10 @@
 						it stays readable long after the trace buffer is gone.
 					</p>
 					<p>
-						<strong>Load Snapshot</strong> opens a saved file back in the
-						live viewer (Refresh returns to live data) — the saved file
-						also opens directly on its own, so loading is only needed when
-						you want it side-by-side with live captures.
+						<strong>Open file</strong>, beside the list's heading, opens a
+						snapshot file back in the viewer; <strong>Live</strong> returns to the
+						captured calls. The file also opens directly on its own, Route
+						tab included, so this is only needed alongside live captures.
 					</p>
 
 					<h2>Saved calls: keeping one on the server</h2>
@@ -333,7 +380,7 @@
 						the same call again replaces it.
 					</p>
 					<p>
-						<strong>Saved Calls</strong> lists them, newest first; pick one to
+						<strong>Saved</strong> lists them, newest first; pick one to
 						open it, print its report, or delete it. Opening a link of the form
 						<code>traces.html?saved=&lt;Vorpal-ID&gt;</code> opens that call. The
 						folders are readable by their owner only, since a trace holds whole

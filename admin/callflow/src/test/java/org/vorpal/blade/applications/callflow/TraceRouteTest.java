@@ -187,4 +187,34 @@ class TraceRouteTest {
 		assertTrue(route.path("sites").get(1).path("located").asBoolean());
 		assertTrue(route.path("sites").get(1).path("city").asText().endsWith("located by db-ip 2026-11"));
 	}
+
+	@Test
+	void theVoiceGoesWhereTheSdpSays() {
+		String offer = String.join("\r\n", "INVITE sip:+15551234567@carrier.example.net SIP/2.0",
+				"Via: SIP/2.0/UDP 198.51.100.7:5060;branch=z9hG4bK1", "Call-ID: leg-a@example", "CSeq: 1 INVITE",
+				"Content-Type: application/sdp", "", "v=0", "o=- 1 1 IN IP4 198.51.100.7", "s=-",
+				"c=IN IP4 198.51.100.20", "t=0 0", "m=audio 20000 RTP/AVP 0", "");
+		String answer = String.join("\r\n", "SIP/2.0 200 OK", "Via: SIP/2.0/UDP 198.51.100.7:5060;branch=z9hG4bK1",
+				"Call-ID: leg-a@example", "CSeq: 1 INVITE", "Content-Type: application/sdp", "", "v=0",
+				"o=- 2 2 IN IP4 203.0.113.9", "s=-", "c=IN IP4 203.0.113.30", "t=0 0", "m=audio 30000 RTP/AVP 0", "");
+		String hold = answer.replace("c=IN IP4 203.0.113.30", "c=IN IP4 0.0.0.0");
+		ArrayNode steps = mapper.createArrayNode().add(step("engine0", "in", "request", offer))
+				.add(step("engine0", "out", "response", answer)).add(step("engine0", "out", "response", hold));
+		JsonNode route = TraceRoute.of(steps, null, mapper);
+		JsonNode media = null;
+		for (JsonNode l : route.path("legs")) {
+			if (l.path("media").asBoolean()) media = l;
+		}
+		assertEquals("198.51.100.20", route.path("hops").get(media.path("from").asInt()).path("address").asText());
+		assertEquals("203.0.113.30", route.path("hops").get(media.path("to").asInt()).path("address").asText());
+		assertEquals("media", route.path("hops").get(media.path("to").asInt()).path("kind").asText());
+		assertEquals(1, media.path("step").asInt(), "the answer completes the leg");
+		assertEquals(null, TraceRoute.sdpAddress(hold), "hold names no media address");
+
+		ArrayNode hidden = mapper.createArrayNode().add(step("engine0", "in", "request", null))
+				.add(step("engine0", "out", "response", null));
+		for (JsonNode l : TraceRoute.of(hidden, null, mapper).path("legs")) {
+			assertFalse(l.path("media").asBoolean(), "no text, no voice path");
+		}
+	}
 }

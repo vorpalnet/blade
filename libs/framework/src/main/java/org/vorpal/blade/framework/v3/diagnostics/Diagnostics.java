@@ -18,8 +18,8 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 /// is added, so it's safe to leave deployed.
 ///
 /// [#armFor] is called once when a call is first seen (the initial request); a
-/// match arms that call's `SipApplicationSession` and everything downstream in
-/// the chain inherits the decision via the stable `X-Vorpal-Session` id.
+/// match arms that call's `SipApplicationSession`. Each application decides for
+/// itself, and the viewer joins their records by the call's X-Vorpal-ID.
 public class Diagnostics implements Serializable {
 	private static final long serialVersionUID = 1L;
 
@@ -28,14 +28,28 @@ public class Diagnostics implements Serializable {
 
 	@JsonPropertyDescription("Master switch. When false, no call is ever traced regardless of the rules below.")
 	public boolean isEnabled() {
-		return enabled;
+		return enabled && armed(System.currentTimeMillis());
+	}
+
+	/// True while some rule has time left: the last one expiring switches
+	/// tracing off with no timer, on the next call that asks.
+	private boolean armed(long now) {
+		if (rules == null) {
+			return false;
+		}
+		for (TraceRule r : rules) {
+			if (r != null && !r.isExpired(now)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public void setEnabled(boolean enabled) {
 		this.enabled = enabled;
 	}
 
-	@JsonPropertyDescription("Arming rules — each a Selector (which calls) plus a capture cap. Empty = nothing traced.")
+	@JsonPropertyDescription("Arming rules: each a Selector (which calls) and when it expires. Empty: nothing traced.")
 	public List<TraceRule> getRules() {
 		return rules;
 	}
@@ -44,24 +58,20 @@ public class Diagnostics implements Serializable {
 		this.rules = rules;
 	}
 
-	/// Decide whether this initial request should be traced, and claim a capture
-	/// slot if so. Returns the matching rule (for labelling) or null. Evaluate
-	/// this ONCE per call, at the initial request; the caller then calls
-	/// `Callflow.enableTrace(appSession)` on a non-null result.
-	///
-	/// Skips exhausted rules cheaply before touching the request, so a spent
-	/// rule adds no per-call `Selector` cost. Runtime-only (uses
-	/// `Selector.findKey`, which needs the SIP container); the count/disarm logic
-	/// it relies on is unit-tested via [TraceRule#tryConsume].
+	/// The rule this request matches, or null. Evaluated once per call, at the
+	/// first message this application sends or receives for it; the caller then
+	/// calls `Callflow.enableTrace(appSession)` on a non-null result. An expired
+	/// rule is skipped before the request is touched.
 	public TraceRule armFor(SipServletRequest request) {
 		if (!enabled || request == null || rules == null) {
 			return null;
 		}
+		long now = System.currentTimeMillis();
 		for (TraceRule rule : rules) {
-			if (rule == null || rule.getSelector() == null || rule.isExhausted()) {
+			if (rule == null || rule.getSelector() == null || rule.isExpired(now)) {
 				continue;
 			}
-			if (rule.getSelector().findKey(request) != null && rule.tryConsume()) {
+			if (rule.getSelector().findKey(request) != null) {
 				return rule;
 			}
 		}
