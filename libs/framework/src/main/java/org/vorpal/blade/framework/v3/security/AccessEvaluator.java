@@ -20,14 +20,18 @@ import java.util.Map;
 /// with a rule naming that group, in the open, where an access review can see
 /// it.
 ///
-/// ## Fail closed, and say why
+/// ## No policy is open; a policy fails closed
 ///
-/// A null policy, a null caller, an empty rule list, a rule that matches
-/// nothing: all deny, each with a distinct reason so the audit record
-/// distinguishes "no rule covered this" from "there was no policy loaded". The
-/// second is a broken deployment and should look different from a working one
-/// refusing a request. This follows `BrowserAuthenticator`'s rule that "we
-/// could not read the rule" must never mean "there is no rule".
+/// A null policy is an application that set none, and it permits every
+/// signed-in caller: an application with nothing to guard needs no `access`
+/// section. Sensitive applications start with rules in their settings, and
+/// settings that never loaded become an empty policy, not a null one
+/// (`v3.access.AccessSettings.policyOf`), so "we could not read the rule"
+/// never means "there is no rule".
+///
+/// Once there is a policy, a null caller, an empty rule list, a rule that
+/// matches nothing: all deny, each with a distinct reason, so the audit
+/// record tells "no rule covered this" from "the policy has no rules".
 ///
 /// ## Constructed per policy load, not per request
 ///
@@ -39,14 +43,18 @@ public final class AccessEvaluator {
 
 	private final AccessPolicy policy;
 
-	/// @param policy the loaded policy, or null — a null policy denies
-	///               everything, which is what an unconfigured deployment
-	///               should do
+	/// @param policy the loaded policy, or null for none, which permits every
+	///               signed-in caller
 	public AccessEvaluator(AccessPolicy policy) {
 		this.policy = policy;
 		if (policy != null) {
 			policy.initialize();
 		}
+	}
+
+	/// True when there is no policy, so every signed-in caller is permitted.
+	public boolean isOpen() {
+		return policy == null;
 	}
 
 	/// May `subject` perform `permission` on the record described by `record`?
@@ -65,11 +73,11 @@ public final class AccessEvaluator {
 		if (permission == null) {
 			return AccessDecision.deny(null, "no permission was asked for");
 		}
-		if (policy == null) {
-			return AccessDecision.deny(permission, "no access policy is loaded");
-		}
 		if (subject == null) {
 			return AccessDecision.deny(permission, "no authenticated caller");
+		}
+		if (policy == null) {
+			return AccessDecision.permit(permission, "no access policy is set, so access is open");
 		}
 		if (policy.getRules().isEmpty()) {
 			return AccessDecision.deny(permission, "the access policy has no rules");

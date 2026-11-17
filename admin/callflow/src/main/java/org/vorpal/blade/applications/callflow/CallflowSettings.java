@@ -18,13 +18,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 				+ "sequence diagram and pinned to the exact source line that emitted it, the lambda-based "
 				+ "callflow code that runs in this domain. The answer to \"which app in the chain "
 				+ "misbehaved,\" down to the line — and shareable as a self-contained snapshot.")
-public class CallflowSettings extends Configuration implements Serializable {
+public class CallflowSettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.GrantSettings {
 	private static final long serialVersionUID = 1L;
 
 	protected String sourceServer = null;
 	protected String analyticsDataSource = "jdbc/BladeAnalytics";
 	protected String savedTracesDirectory = SavedCalls.DEFAULT_DIRECTORY;
-	protected java.util.List<org.vorpal.blade.framework.v3.access.Grant> grants = new java.util.ArrayList<>();
+	protected java.util.List<org.vorpal.blade.framework.v3.access.Grant> grants = org.vorpal.blade.framework.v3.access.Access
+			.defaultGrants(org.vorpal.blade.framework.v3.access.Grant::new);
 	protected org.vorpal.blade.framework.v3.security.AccessPolicy access = org.vorpal.blade.framework.v3.access.Access
 			.defaultPolicy();
 
@@ -57,14 +58,15 @@ public class CallflowSettings extends Configuration implements Serializable {
 
 	@JsonPropertyDescription("Who sees which calls: one entry per group, the same grants the dashboard takes. "
 			+ "A viewer sees the union of their groups' grants, and a viewer in none sees nothing. Calls are shown "
-			+ "by domain, tenant and department. 'platform' does not apply here. With no grants at all, the "
-			+ "WebLogic admin roles see every call. What may be read in a call is 'access', not a grant.")
+			+ "by domain, tenant and department. 'platform' does not apply here. It starts with the WebLogic admin "
+			+ "roles seeing every call; an empty list shows no one any call, and null shows every call to everyone "
+			+ "signed in. What may be read in a call is 'access', not a grant.")
 	public java.util.List<org.vorpal.blade.framework.v3.access.Grant> getGrants() {
 		return grants;
 	}
 
 	public CallflowSettings setGrants(java.util.List<org.vorpal.blade.framework.v3.access.Grant> grants) {
-		this.grants = (grants == null) ? new java.util.ArrayList<>() : grants;
+		this.grants = grants; // null: no grants, every call shows (GrantSettings)
 		return this;
 	}
 
@@ -78,7 +80,7 @@ public class CallflowSettings extends Configuration implements Serializable {
 	}
 
 	public CallflowSettings setAccess(org.vorpal.blade.framework.v3.security.AccessPolicy access) {
-		this.access = (access == null) ? new org.vorpal.blade.framework.v3.security.AccessPolicy() : access;
+		this.access = access; // null: no policy, which is open (AccessSettings)
 		return this;
 	}
 

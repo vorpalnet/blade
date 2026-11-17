@@ -16,7 +16,7 @@ import org.vorpal.blade.framework.v2.config.Configuration;
 		name = "Logs",
 		tagline = "Cluster Log Tail",
 		description = "Stream and filter logs from every node in the cluster. Merges per-server output by timestamp; supports phase filters, severity filters, and live follow mode.")
-public class LogsSettings extends Configuration implements Serializable {
+public class LogsSettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.AccessSettings {
 	private static final long serialVersionUID = 1L;
 
 	protected AccessPolicy access = Access.defaultPolicy();
@@ -30,7 +30,7 @@ public class LogsSettings extends Configuration implements Serializable {
 	}
 
 	public LogsSettings setAccess(AccessPolicy access) {
-		this.access = (access == null) ? new AccessPolicy() : access;
+		this.access = access; // null: no policy, which is open (AccessSettings)
 		return this;
 	}
 }

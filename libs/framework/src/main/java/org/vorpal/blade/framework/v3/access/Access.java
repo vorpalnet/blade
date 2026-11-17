@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 
 import javax.servlet.http.HttpServletRequest;
 
@@ -50,8 +51,8 @@ public class Access {
 	/// In a grant's list, every value, including none at all.
 	public static final String ALL = "*";
 
-	/// The WebLogic roles that see every call while no grants are configured:
-	/// the roles the admin applications admitted before they had grants.
+	/// The WebLogic roles that see every call in [#defaultGrants]: the roles
+	/// the admin applications admitted before they had grants.
 	public static final List<String> ADMIN_ROLES = Collections
 			.unmodifiableList(Arrays.asList("Admin", "Operator", "Deployer", "Monitor"));
 
@@ -71,6 +72,24 @@ public class Access {
 		rule.setSignIn(SubjectAttributes.WEBLOGIC);
 		policy.getRules().add(rule);
 		return policy;
+	}
+
+	/// The grants an admin application starts with: each WebLogic admin role
+	/// in [#ADMIN_ROLES] sees every call and every domain's platform, as before
+	/// grants existed. Written into the application's settings, where an
+	/// operator sees it and narrows it.
+	public static <G extends Grant> List<G> defaultGrants(Supplier<G> grant) {
+		List<G> out = new ArrayList<>();
+		for (String role : ADMIN_ROLES) {
+			G g = grant.get();
+			g.setGroup(role);
+			g.setPlatform(new ArrayList<>(Arrays.asList(ALL)));
+			g.setDomains(new ArrayList<>(Arrays.asList(ALL)));
+			g.setTenants(new ArrayList<>(Arrays.asList(ALL)));
+			g.setDepartments(new ArrayList<>(Arrays.asList(ALL)));
+			out.add(g);
+		}
+		return out;
 	}
 
 	/// One grant's call rule. A null set is every value; an empty one, none.
@@ -118,17 +137,25 @@ public class Access {
 	protected final SubjectAttributes subject;
 	/// The application's policy; null grants no content.
 	protected final AccessEvaluator policy;
+	/// True when every call shows because the application has no grants.
+	protected final boolean noGrants;
 
 	protected Access(List<Rule> rules, Set<String> platform, SubjectAttributes subject, AccessEvaluator policy) {
+		this(rules, platform, subject, policy, false);
+	}
+
+	private Access(List<Rule> rules, Set<String> platform, SubjectAttributes subject, AccessEvaluator policy,
+			boolean noGrants) {
 		this.rules = Collections.unmodifiableList(rules);
 		this.platform = platform;
 		this.subject = subject;
 		this.policy = policy;
+		this.noGrants = noGrants;
 	}
 
 	/// A copy, for a subclass that adds its own ways of applying it.
 	protected Access(Access other) {
-		this(other.rules, other.platform, other.subject, other.policy);
+		this(other.rules, other.platform, other.subject, other.policy, other.noGrants);
 	}
 
 	/// The union of the grants a viewer holds, with no content. A viewer who
@@ -159,17 +186,17 @@ public class Access {
 
 	/// This scope, with content as `policy` grants it to `subject`.
 	public Access withContent(SubjectAttributes subject, AccessEvaluator policy) {
-		return new Access(rules, platform, subject, policy);
+		return new Access(rules, platform, subject, policy, noGrants);
 	}
 
 	/// What the person making `req` may see: the calls their groups'
 	/// `grants` show, and the content `policy` grants them.
 	///
-	/// With no grants configured, a viewer in a WebLogic admin role sees every
-	/// call, as before grants existed, and anyone else signed in, an
-	/// identity-domain user for one, sees none. Signing in is never on its own
-	/// a reason to see calls. Content comes from the policy either way, and an
-	/// empty policy grants none.
+	/// No grants (null) shows every call to everyone signed in, and an empty
+	/// list shows none ([GrantSettings]). Content comes from the policy: no
+	/// policy (null) is open, and an empty one grants none
+	/// ([AccessSettings]). Applications that guard calls start with
+	/// [#defaultGrants] and [#defaultPolicy], so null is never an accident.
 	///
 	/// A grant's group is held when the request is in that role, or the
 	/// signed-in subject is in that group, so a grant and a policy rule can
@@ -177,14 +204,9 @@ public class Access {
 	public static Access forRequest(HttpServletRequest req, List<? extends Grant> grants, AccessPolicy policy) {
 		SubjectAttributes subject = SubjectAttributes.of(req);
 		Access scope;
-		if (grants == null || grants.isEmpty()) {
-			scope = Access.of(Collections.<Grant>emptyList());
-			for (String role : ADMIN_ROLES) {
-				if (req.isUserInRole(role)) {
-					scope = all();
-					break;
-				}
-			}
+		if (grants == null) {
+			Access every = all();
+			scope = new Access(every.rules, every.platform, null, null, true);
 		} else {
 			List<Grant> held = new ArrayList<>();
 			for (Grant g : grants) {
@@ -196,6 +218,16 @@ public class Access {
 			scope = of(held);
 		}
 		return scope.withContent(subject, new AccessEvaluator(policy));
+	}
+
+	/// [#forRequest] with an application's settings. Settings that never
+	/// loaded show nothing: no calls, no platform, no content.
+	public static Access forRequest(HttpServletRequest req, GrantSettings settings) {
+		if (settings == null) {
+			return of(Collections.<Grant>emptyList()).withContent(SubjectAttributes.of(req),
+					AccessSettings.evaluator(null));
+		}
+		return forRequest(req, settings.getGrants(), settings.getAccess());
 	}
 
 	/// A grant's list as a set: null for [#ALL], empty for none.
@@ -279,7 +311,7 @@ public class Access {
 		if (access.rules.isEmpty()) {
 			lines.add("Calls: none");
 		} else if (access.seesAllCalls()) {
-			lines.add("Calls: all");
+			lines.add(access.noGrants ? "Calls: all (no grants)" : "Calls: all");
 		} else {
 			for (Rule r : access.rules) {
 				List<String> parts = new ArrayList<>();
@@ -294,7 +326,8 @@ public class Access {
 		}
 		lines.add("Servers: " + (access.platform == null ? "all domains"
 				: access.platform.isEmpty() ? "none" : String.join(", ", access.platform)));
-		lines.add("Transcripts and callers: " + (access.seesContent() ? "yes" : "no"));
+		lines.add("Transcripts and callers: " + (!access.seesContent() ? "no"
+				: access.policy != null && access.policy.isOpen() ? "yes (no access policy)" : "yes"));
 		return lines;
 	}
 

@@ -63,11 +63,20 @@ class AccessEvaluatorTest {
 	class DeniesByDefault {
 
 		@Test
-		@DisplayName("a null policy denies, and says the policy is missing rather than that no rule matched")
-		void nullPolicyDenies() {
+		@DisplayName("no policy is open to a signed-in caller, and to no one else")
+		void nullPolicyIsOpen() {
 			AccessDecision decision = new AccessEvaluator(null).evaluate(caller("alice"), DataPermission.PLAY, null);
+			assertTrue(decision.isAllowed());
+			assertEquals("no access policy is set, so access is open", decision.getRule());
+			assertFalse(new AccessEvaluator(null).evaluate(null, DataPermission.PLAY, null).isAllowed());
+		}
+
+		@Test
+		@DisplayName("settings that never loaded are closed, not open")
+		void unloadedSettingsAreClosed() {
+			AccessDecision decision = org.vorpal.blade.framework.v3.access.AccessSettings.evaluator(null)
+					.evaluate(caller("alice"), DataPermission.PLAY, null);
 			assertFalse(decision.isAllowed());
-			assertEquals("no access policy is loaded", decision.getReason());
 		}
 
 		@Test

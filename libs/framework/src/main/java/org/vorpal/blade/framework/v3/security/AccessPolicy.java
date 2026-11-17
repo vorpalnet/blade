@@ -17,14 +17,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 /// `proto/acl`'s `AclConfig` — an ordered list, first match wins — because that
 /// is the shape operators here already read.
 ///
-/// ## Deny by default, with no way to say otherwise
+/// ## Deny by default, once there is a policy
 ///
 /// `AclConfig` has a `defaultPermission` that an operator may set to `allow`.
-/// This has no such field, and the omission is the point. An empty or
-/// unconfigured policy grants nothing, a rule list that matches nothing grants
-/// nothing, and a deployment that has not thought about access yet is closed
-/// rather than open. The failure mode of a configuration mistake should be a
-/// support call, not a disclosure.
+/// This has no such field. A policy with no rules grants nothing, and a rule
+/// list that matches nothing grants nothing. Having no policy at all is the
+/// one open case (`v3.access.AccessSettings`): an application with nothing to
+/// guard leaves `access` out, and a sensitive one ships rules in its
+/// settings, so leaving the section out of its file keeps them.
 ///
 /// ## First match wins, so order is meaning
 ///
@@ -71,7 +71,7 @@ public class AccessPolicy implements Serializable {
 		return unknown;
 	}
 
-	@JsonPropertyDescription("Access rules, in order. The first rule that is about this caller, about this record, and grants the permission being asked for decides; if none does, access is refused. There is no way to make the default 'allow'.")
+	@JsonPropertyDescription("Access rules, in order. The first rule that is about this caller, about this record, and grants the permission being asked for decides; if none does, access is refused. With no access section at all, every signed-in user may read.")
 	public LinkedList<AccessRule> getRules() {
 		return rules;
 	}

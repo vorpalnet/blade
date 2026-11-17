@@ -187,10 +187,20 @@ public abstract class SettingsManager<T> extends org.vorpal.blade.framework.v2.c
 	/// confusion by overriding it — override `refreshed`, not this.
 	///
 	/// Before that it hands the config to [CrudHook#publish], so an
-	/// application's `crud` section takes effect on every load.
+	/// application's `crud` section takes effect on every load, and logs what
+	/// an access-guarded config leaves open (`AccessSettings.warnings`).
 	@Override
 	public final void initialize(T config) throws ServletParseException {
 		CrudHook.publish(config);
+		if (config instanceof org.vorpal.blade.framework.v3.access.AccessSettings) {
+			java.util.logging.Logger log = getSipLogger();
+			for (String warning : org.vorpal.blade.framework.v3.access.AccessSettings
+					.warnings((org.vorpal.blade.framework.v3.access.AccessSettings) config)) {
+				if (log != null) {
+					log.warning(getConfigName() + ": " + warning);
+				}
+			}
+		}
 		refreshed(config);
 	}
 

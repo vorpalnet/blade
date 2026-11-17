@@ -502,7 +502,7 @@ public class RecordingsAPI {
 
 	private AccessEvaluator evaluator() {
 		RecordingsSettings settings = RecordingsServlet.settings();
-		return new AccessEvaluator(settings == null ? null : settings.getAccess());
+		return org.vorpal.blade.framework.v3.access.AccessSettings.evaluator(settings);
 	}
 
 	/// The record attributes a rule matches on. A recording the archive does not

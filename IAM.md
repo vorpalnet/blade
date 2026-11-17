@@ -262,11 +262,13 @@ matches nothing rather than matching everything.
 
 ### Reading the rules
 
-- **Deny by default, with no way to say otherwise.** An empty policy grants
-  nothing. Unlike the `acl` service's IP filter, which this borrows its shape
-  from, there is no `defaultPermission` that an operator can set to `allow`. The
-  failure mode of a configuration mistake should be a support call, not a
-  disclosure.
+- **No policy is open; a policy denies by default.** An application whose
+  settings have no `access` section lets everyone signed in read, so an app
+  with nothing to guard needs none. Once there is a policy, it grants only what
+  a rule grants, and an empty rule list grants nothing. The sensitive apps
+  (dashboard, Trace, Logs, Recordings, Audit) start with rules, so a settings
+  file that leaves `access` out keeps them; only `"access": null` opens one. An
+  app whose settings never loaded refuses everything.
 - **First match wins**, so order is meaning. Write rules most specific first.
 - **Both halves must match.** No `groups` means every caller; no `match` means
   every record; neither means everything, which is a rule worth noticing in a

@@ -229,13 +229,14 @@ public class AgentConsoleEndpoint {
 	}
 
 	/// Which calls a console signed in as `principal` sees beyond those popped to
-	/// it by name: null for every call, when no grants are configured. An
+	/// it by name: null for every call, when there are no grants (null); an
+	/// empty list shows a console only the calls popped to it. An
 	/// OpenID identity holds the grants naming one of its groups (or roles), and
 	/// sees no other call when it holds none. Under the container-login fallback
 	/// the caller is a WebLogic administrator, who sees every call as in every
 	/// other admin application.
 	static Access scopeOf(Principal principal, List<Grant> grants) {
-		if (grants == null || grants.isEmpty()) {
+		if (grants == null) {
 			return null;
 		}
 		if (!(principal instanceof JwtIdentity)) {

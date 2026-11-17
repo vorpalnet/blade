@@ -63,7 +63,9 @@ class SupervisorScopeTest {
 	@Test
 	void withNoGrantsEveryConsoleSeesEveryCall() {
 		assertNull(AgentConsoleEndpoint.scopeOf(signedIn("pat", "anyone"), null));
-		assertNull(AgentConsoleEndpoint.scopeOf(signedIn("pat", "anyone"), Collections.emptyList()));
+		org.junit.jupiter.api.Assertions.assertTrue(
+				AgentConsoleEndpoint.scopeOf(signedIn("pat", "anyone"), Collections.emptyList()).rules().isEmpty(),
+				"an empty list shows only the calls popped to the console");
 	}
 
 	@Test

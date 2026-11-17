@@ -282,8 +282,8 @@
 						rule patterns, need a rule with no match: one that lets the viewer
 						read every call they see. Saving or deleting a call needs all of
 						it, text included, so a narrower viewer cannot replace a saved call
-						with the part they were shown. With no grants configured, the
-						WebLogic admin roles see every call; the policy starts out letting
+						with the part they were shown. The grants start out as the
+						WebLogic admin roles seeing every call; the policy starts out letting
 						the WebLogic administrator groups read them, as before. That rule
 						holds only for a WebLogic sign-in, because an identity domain's
 						own <code>Administrators</code> group is a different group with

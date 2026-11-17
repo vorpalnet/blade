@@ -14,7 +14,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 		description = "Keeps a record of every access decision, and decides who may read that record back. "
 				+ "Writing the log needs no policy; reading it needs phi:audit, and an empty rule list "
 				+ "refuses everything.")
-public class AuditSettings extends Configuration implements Serializable {
+public class AuditSettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.AccessSettings {
 	private static final long serialVersionUID = 1L;
 
 	private AccessPolicy access = new AccessPolicy();

@@ -17,7 +17,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 		name = "Dashboard",
 		tagline = "Live cluster health and call analytics",
 		description = "One pane of glass for OCCAS and BLADE: node state, sessions and throughput read from the runtime MBeans, and call trends drawn from the analytics reporting views. The operational view the Remote Console never gave you.")
-public class DashboardSettings extends Configuration implements Serializable {
+public class DashboardSettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.GrantSettings {
 
 	private static final long serialVersionUID = 1L;
 
@@ -40,7 +40,8 @@ public class DashboardSettings extends Configuration implements Serializable {
 	private int liveRefreshSeconds = 5;
 	private int analyticsRefreshSeconds = 60;
 	private int cacheMinutes = 5;
-	private java.util.List<DashboardGrant> grants = new java.util.ArrayList<>();
+	private java.util.List<DashboardGrant> grants = org.vorpal.blade.framework.v3.access.Access
+			.defaultGrants(DashboardGrant::new);
 	private org.vorpal.blade.framework.v3.security.AccessPolicy access = org.vorpal.blade.framework.v3.access.Access
 			.defaultPolicy();
 	private java.util.List<NetworkSite> sites = new java.util.ArrayList<>();
@@ -237,13 +238,13 @@ public class DashboardSettings extends Configuration implements Serializable {
 		this.cacheMinutes = clamp(cacheMinutes, 0, 60);
 	}
 
-	@JsonPropertyDescription("Who sees which calls and servers: one entry per group. A viewer sees the union of their groups' grants, and a viewer in none sees nothing. With no grants at all, the WebLogic admin roles see every call and server. What may be read in a call is 'access', not a grant.")
+	@JsonPropertyDescription("Who sees which calls and servers: one entry per group. A viewer sees the union of their groups' grants, and a viewer in none sees nothing. It starts with the WebLogic admin roles seeing every call and server; an empty list shows no one anything, and null shows every call and server to everyone signed in. What may be read in a call is 'access', not a grant.")
 	public java.util.List<DashboardGrant> getGrants() {
 		return grants;
 	}
 
 	public void setGrants(java.util.List<DashboardGrant> grants) {
-		this.grants = grants;
+		this.grants = grants; // null: no grants, everything shows (GrantSettings)
 	}
 
 	@JsonPropertyDescription("Who may read what was said in the calls they see: transcripts, caller numbers and identities, and accounts. Rules grant phi:transcript. The board asks it of every call a viewer sees at once, so only a rule with no match gives it here. Without it, a viewer sees counts, durations, outcomes and the shape of a call.")
@@ -252,7 +253,7 @@ public class DashboardSettings extends Configuration implements Serializable {
 	}
 
 	public void setAccess(org.vorpal.blade.framework.v3.security.AccessPolicy access) {
-		this.access = (access == null) ? new org.vorpal.blade.framework.v3.security.AccessPolicy() : access;
+		this.access = access; // null: no policy, which is open (AccessSettings)
 	}
 
 	@JsonPropertyDescription("The places on the network map: where this domain's servers run, where calls arrive from, and where they are sent. A balancer site with coordinates is added for it.")

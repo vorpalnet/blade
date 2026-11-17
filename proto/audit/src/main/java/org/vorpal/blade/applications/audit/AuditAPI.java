@@ -120,7 +120,7 @@ public class AuditAPI {
 
 	private AccessEvaluator evaluator() {
 		AuditSettings settings = AuditSubscription.settings();
-		return new AccessEvaluator(settings == null ? null : settings.getAccess());
+		return org.vorpal.blade.framework.v3.access.AccessSettings.evaluator(settings);
 	}
 
 	private void publish(SubjectAttributes caller, AccessDecision decision, String date) {

@@ -33,8 +33,8 @@ Trace takes the dashboard's two access settings. Its `grants` say, per group, th
 tenants and departments whose calls it sees. Its `access` policy says who may read what was
 said in them (SIP message text, a recorded call's parties, armed rules' patterns). The server
 applies both to live captures, recorded calls and saved calls before anything reaches the
-browser. A department sees only its own parts of a call. With no grants, the WebLogic admin
-roles see every call, as before. The grant model moved to the framework (`v3.access`), and
+browser. A department sees only its own parts of a call. The grants start out as the
+WebLogic admin roles seeing every call, as before. The grant model moved to the framework (`v3.access`), and
 the dashboard uses it from there.
 
 - **One access model, two jobs.** Grants decide which calls a viewer sees; the access policy
@@ -50,6 +50,18 @@ the dashboard uses it from there.
   becomes a rule with `groups: [radiology-supervisors]` and `permit: [phi:transcript]`. A rule may
   match a call's `domain`, `tenant` and `department`; Trace applies that per message, and
   the dashboard, which reads calls in bulk, honors only rules with no `match`.
+- **No access section means open.** Each app with a policy now declares it through one
+  framework interface (`v3.access.AccessSettings`). An app whose settings have no `access`
+  lets everyone signed in read; once there is a policy it denies by default, and an empty
+  rule list grants nothing. The sensitive apps (dashboard, Trace, Logs, Recordings, Audit)
+  start with their rules, so a file that leaves `access` out keeps them, and only
+  `"access": null` opens one. An app whose settings never loaded refuses everything.
+  Grants follow the same rule (`GrantSettings`): `"grants": null` shows every call to everyone
+  signed in, an empty list shows none, and the dashboard and Trace start with the four
+  WebLogic admin roles seeing everything, written into their settings. Each load logs what
+  a config leaves open, and any permit name that grants nothing (`phi:transcripts`).
+  The account menu says so too: "Calls: all (no grants)", "Transcripts and callers: yes
+  (no access policy)".
 - **Grants also match a sign-in's groups,** not only its roles, so a grant and a policy rule
   can name the same group the same way (`Administrators`, or an identity-domain group).
 - **Trace takes the identity-domain sign-in,** as the dashboard does: `deploy.sh` adds the
@@ -67,7 +79,8 @@ the dashboard uses it from there.
 - **The agent console scopes supervisors by grant.** `agent.json` takes the dashboard's
   `grants`: a supervisor's console shows the calls of the tenants and departments their
   identity-provider groups are granted, and a call popped to an agent by name still reaches
-  that agent. With no grants every console sees every call, as before. Grants are read when a
+  that agent. With no grants every console sees every call, as before; an empty list shows
+  each console only the calls popped to it. Grants are read when a
   console opens.
 - **One frame for every admin application.** Each page loads the portal's `brand/shell.js`:
   the dashboard's rail of applications and services down the left (the current one marked

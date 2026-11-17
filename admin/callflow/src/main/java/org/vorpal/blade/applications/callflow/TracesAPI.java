@@ -66,8 +66,7 @@ public class TracesAPI {
 	private TraceAccess viewer() {
 		CallflowSettings settings = CallflowStartup.settings();
 		org.vorpal.blade.framework.v3.access.Access access = org.vorpal.blade.framework.v3.access.Access
-				.forRequest(request, (settings == null) ? null : settings.getGrants(),
-						(settings == null) ? null : settings.getAccess());
+				.forRequest(request, settings);
 		return new TraceAccess(access, org.vorpal.blade.framework.v2.config.SettingsManager.getDomainName());
 	}
 

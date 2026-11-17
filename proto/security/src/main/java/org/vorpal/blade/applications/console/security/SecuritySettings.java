@@ -31,7 +31,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 		name = "Security",
 		tagline = "Authentication & Identity",
 		description = "Configure how callers authenticate to BLADE. Inbound bearer-JWT single sign-on against your enterprise identity provider for the admin consoles (additive to the FORM/BASIC login). See SECURITY.md for the full picture: container realm roles, the configurable SIP trust model, credential storage, and TLS/mTLS.")
-public class SecuritySettings extends Configuration implements Serializable {
+public class SecuritySettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.AccessSettings {
 	private static final long serialVersionUID = 1L;
 
 	private JwtAuthConfig jwt = new JwtAuthConfig();
@@ -46,12 +46,12 @@ public class SecuritySettings extends Configuration implements Serializable {
 		this.jwt = (jwt == null) ? new JwtAuthConfig() : jwt;
 	}
 
-	@JsonPropertyDescription("Who may see, hear, export or unredact call content. An ordered list of rules; the first that is about this caller, about this record, and grants the permission asked for decides. There is no 'allow' default: an empty list refuses everything, which is what an unconfigured deployment should do.")
+	@JsonPropertyDescription("Who may see, hear, export or unredact call content. An ordered list of rules; the first that is about this caller, about this record, and grants the permission asked for decides. An empty list refuses everything; access set to null lets every signed-in user in.")
 	public AccessPolicy getAccess() {
 		return access;
 	}
 
 	public void setAccess(AccessPolicy access) {
-		this.access = (access == null) ? new AccessPolicy() : access;
+		this.access = access; // null: no policy, which is open (AccessSettings)
 	}
 }

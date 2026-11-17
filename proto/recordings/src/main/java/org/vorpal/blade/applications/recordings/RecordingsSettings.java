@@ -21,14 +21,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 		description = "Who may list, hear, read or export call recordings. Every request is decided by the "
 				+ "access policy below and recorded on the event bus, whichever way it goes. There is no "
 				+ "'allow' default: an empty rule list refuses everything.")
-public class RecordingsSettings extends Configuration implements Serializable {
+public class RecordingsSettings extends Configuration implements Serializable, org.vorpal.blade.framework.v3.access.AccessSettings {
 	private static final long serialVersionUID = 1L;
 
 	private AccessPolicy access = new AccessPolicy();
 	private String catalogDataSource = "jdbc/BladeAnalytics";
 	private String protectedValueKey = "";
 
-	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything, which is what an unconfigured deployment should do.")
+	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything; leaving access out keeps these rules, and only access set to null lets every signed-in user in.")
 	public AccessPolicy getAccess() {
 		return access;
 	}
@@ -55,6 +55,6 @@ public class RecordingsSettings extends Configuration implements Serializable {
 	}
 
 	public void setAccess(AccessPolicy access) {
-		this.access = (access == null) ? new AccessPolicy() : access;
+		this.access = access; // null: no policy, which is open (AccessSettings)
 	}
 }

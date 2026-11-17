@@ -74,9 +74,16 @@ class OidcViewerAccessTest {
 	}
 
 	@Test
-	void withNoGrantsAnIdentityDomainSignInSeesNoCalls() {
-		Access a = Access.forRequest(signedIn("lee", "radiology-supervisors"), null, policy());
-		assertEquals("Calls: none", Access.describe(a).get(0), "only the WebLogic admin roles see all without grants");
+	void underTheDefaultGrantsAnIdentityDomainSignInSeesNoCalls() {
+		Access a = Access.forRequest(signedIn("lee", "radiology-supervisors"),
+				Access.defaultGrants(org.vorpal.blade.framework.v3.access.Grant::new), policy());
+		assertEquals("Calls: none", Access.describe(a).get(0), "the default grants are the WebLogic admin roles'");
 		assertTrue(a.seesContent(), "the policy still names the group: content of nothing");
+	}
+
+	@Test
+	void withNoGrantsAtAllEverySignInSeesEveryCall() {
+		Access a = Access.forRequest(signedIn("lee", "radiology-supervisors"), null, policy());
+		assertEquals("Calls: all (no grants)", Access.describe(a).get(0));
 	}
 }

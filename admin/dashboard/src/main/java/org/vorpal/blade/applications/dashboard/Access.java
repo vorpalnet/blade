@@ -43,8 +43,7 @@ public final class Access extends org.vorpal.blade.framework.v3.access.Access {
 	/// What the person making `req` may see, by the groups they are in and the
 	/// dashboard's policy. See the framework's `forRequest`.
 	public static Access forRequest(javax.servlet.http.HttpServletRequest req, DashboardSettings settings) {
-		return new Access(org.vorpal.blade.framework.v3.access.Access.forRequest(req,
-				(settings == null) ? null : settings.getGrants(), (settings == null) ? null : settings.getAccess()));
+		return new Access(org.vorpal.blade.framework.v3.access.Access.forRequest(req, settings));
 	}
 
 	/// Answer for a live endpoint (servers, operations) the viewer may not see:
