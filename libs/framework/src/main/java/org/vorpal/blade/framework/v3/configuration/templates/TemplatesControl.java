@@ -22,13 +22,29 @@ import javax.servlet.ServletContextListener;
 /// `Location` key per server, which is how the Configurator finds one per server.
 ///
 /// Connectors read a template through `TemplateCache`, which notices the
-/// replaced file within a second: a push needs no reload.
+/// replaced file within a second: a push needs no reload. The same MBean
+/// receives the domain-wide files in [#DOMAIN_FILES] (`blade-cors.json`, read
+/// live by `CorsSettings`), which belong to no one application.
 public class TemplatesControl implements ServletContextListener, TemplatesMXBean {
 
 	/// Where every connector reads templates (relative to the server's domain home).
 	static final Path BASE = Paths.get("config/custom/vorpal/_templates");
 
 	private ObjectName name;
+
+	/// Where the domain-wide files are (relative to the server's domain home).
+	static final Path CONFIG = Paths.get("config/custom/vorpal");
+
+	/// The domain-wide files a push may write: files every application on a
+	/// server reads, which no one application's Configuration MBean receives.
+	public static final java.util.Set<String> DOMAIN_FILES = java.util.Collections
+			.singleton(org.vorpal.blade.framework.cors.CorsSettings.FILE_NAME);
+
+	/// The domain-wide file `name`, or an exception when it is not one of [#DOMAIN_FILES].
+	static Path domainFile(String name) {
+		if (name == null || !DOMAIN_FILES.contains(name)) throw new IllegalArgumentException("not a domain-wide file: " + name);
+		return CONFIG.resolve(name).toAbsolutePath().normalize();
+	}
 
 	/// `path` under [#BASE], or an exception when it is not there (`..`, absolute).
 	static Path resolve(String path) {
@@ -61,7 +77,26 @@ public class TemplatesControl implements ServletContextListener, TemplatesMXBean
 
 	@Override
 	public void write(String path, String content) {
-		Path p = resolve(path);
+		replace(resolve(path), content);
+	}
+
+	@Override
+	public String domainFileChecksum(String name) {
+		Path p = domainFile(name);
+		try {
+			return Files.isRegularFile(p) ? checksum(Files.readAllBytes(p)) : null;
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	@Override
+	public void writeDomainFile(String name, String content) {
+		replace(domainFile(name), content);
+	}
+
+	/// Replaces `p` with `content` atomically, keeping its mode.
+	private static void replace(Path p, String content) {
 		try {
 			Files.createDirectories(p.getParent());
 			Path temp = Files.createTempFile(p.getParent(), "." + p.getFileName(), ".tmp");

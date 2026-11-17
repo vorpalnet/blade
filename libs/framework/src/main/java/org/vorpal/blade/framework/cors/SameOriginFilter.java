@@ -2,7 +2,6 @@ package org.vorpal.blade.framework.cors;
 
 import java.io.IOException;
 import java.net.URI;
-import java.util.Collections;
 import java.util.Locale;
 import java.util.Set;
 import java.util.logging.Level;
@@ -34,8 +33,8 @@ import javax.servlet.http.HttpServletResponse;
 /// - it names a source page, in `Origin` or `Referer`;
 /// - that page is from another site: its host and port match neither the
 ///   request's `Host` nor `X-Forwarded-Host`, and it is not one of the origins
-///   in `blade.cors.allowedOrigins`, the list [CorsFilter] already grants
-///   cross-origin access to.
+///   allowed by [CorsSettings] (`blade-cors.json`), the list [CorsFilter]
+///   grants cross-origin access to.
 ///
 /// A request with no `Origin` or `Referer` passes: browsers send one on every
 /// cross-site request that could change state, so its absence means a script or
@@ -48,11 +47,9 @@ public class SameOriginFilter implements Filter {
 
 	private static final Logger LOG = Logger.getLogger(SameOriginFilter.class.getName());
 
-	private Set<String> allowedOrigins = Collections.emptySet();
-
 	@Override
 	public void init(FilterConfig filterConfig) {
-		allowedOrigins = CorsFilter.parseOrigins(System.getProperty(CorsFilter.ALLOWED_ORIGINS_PROPERTY));
+		// nothing: each request reads CorsSettings.current(), which is live
 	}
 
 	@Override
@@ -62,7 +59,7 @@ public class SameOriginFilter implements Filter {
 			HttpServletRequest request = (HttpServletRequest) req;
 			if (!allowed(request.getMethod(), request.getHeader("Upgrade"), request.getHeader("Origin"),
 					request.getHeader("Referer"), request.getHeader("Host"), request.getHeader("X-Forwarded-Host"),
-					allowedOrigins)) {
+					CorsSettings.current().origins)) {
 				LOG.log(Level.WARNING, "SameOriginFilter refused " + request.getMethod() + " "
 						+ request.getRequestURI() + " from origin " + request.getHeader("Origin")
 						+ " (referer " + request.getHeader("Referer") + ") to host " + request.getHeader("Host"));
@@ -74,7 +71,8 @@ public class SameOriginFilter implements Filter {
 	}
 
 	/// The decision, without a container; see the class comment. Public so a
-	/// WebSocket endpoint can apply it at its handshake.
+	/// WebSocket endpoint can apply it at its handshake. `allowedOrigins` is
+	/// [CorsFilter#allowedOrigins]' normalized set.
 	public static boolean allowed(String method, String upgrade, String origin, String referer, String host,
 			String forwardedHost, Set<String> allowedOrigins) {
 		boolean changesState = !("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)
@@ -104,7 +102,8 @@ public class SameOriginFilter implements Filter {
 			return false;
 		}
 		String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
-		if (allowedOrigins.contains(scheme + "://" + uri.getRawAuthority())) {
+		String normal = CorsFilter.normalize(scheme + "://" + uri.getRawAuthority());
+		if (normal != null && allowedOrigins.contains(normal)) {
 			return true;
 		}
 

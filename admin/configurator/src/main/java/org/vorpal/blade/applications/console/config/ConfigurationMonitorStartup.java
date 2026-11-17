@@ -41,6 +41,9 @@ public class ConfigurationMonitorStartup implements ServletContextListener {
 
 	@Override
 	public void contextInitialized(ServletContextEvent sce) {
+		// Before the watcher starts, so the default file it may create is
+		// already there when the first listing is taken.
+		CorsFile.ensure();
 		try {
 			settingsManager = new ConfiguratorSettingsManager(sce);
 			current = settingsManager;

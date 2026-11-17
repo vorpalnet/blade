@@ -18,7 +18,7 @@
 	  carries no auth-constraint declares those URLs public, and this API
 	  originates calls with any From and Request-URI the client sends: public, it
 	  is toll fraud and caller-ID spoofing for anyone who reaches the engine's
-	  HTTP port. No http-method list, so a verb nobody thought of is covered too.
+	  HTTP port. No http-method list, so a verb nobody thought of is covered too (OPTIONS alone is opened below, for CORS).
 	-->
 	<security-constraint>
 		<web-resource-collection>
@@ -56,6 +56,23 @@
 			<url-pattern>/resources/openapi.yaml</url-pattern>
 			<http-method>GET</http-method>
 			<http-method>HEAD</http-method>
+		</web-resource-collection>
+	</security-constraint>
+
+	<!--
+	  A browser's CORS preflight: an OPTIONS request it sends with no credentials
+	  before a cross-origin call that carries them. Under the constraints above it
+	  would get a 401 from the container, before the framework's CORS filter could
+	  answer it, and the browser would then refuse the real call. A constraint
+	  with no auth-constraint opens OPTIONS alone; the CORS filter answers it for
+	  the origins in blade.cors.allowedOrigins, and for any other origin it
+	  reaches only JAX-RS's own OPTIONS reply (the allowed methods, no data).
+	-->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>CORS preflight</web-resource-name>
+			<url-pattern>/resources/*</url-pattern>
+			<http-method>OPTIONS</http-method>
 		</web-resource-collection>
 	</security-constraint>
 

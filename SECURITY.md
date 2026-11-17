@@ -134,6 +134,18 @@ is guarded by review against this snippet plus a build/CI grep: every admin WAR
 except the allowlist above must contain an `<auth-constraint>`. (See the
 **Verification** section.)
 
+### Calling a REST API from a page on another site (CORS)
+
+A page served from another web server (a customer's portal calling tpcc,
+transfer or context) may call only when its origin is in the domain-wide
+`config/custom/vorpal/blade-cors.json`. The Configurator edits it and copies it
+to every server; every application applies it within a second, no restart. The
+REST paths open `OPTIONS` alone to unauthenticated callers, because WebLogic
+checks security constraints before any filter and would otherwise answer the
+browser's credential-less preflight 401. Everything else still needs sign-in.
+Origins never get a wildcard. The full guide, including the shell check and a
+troubleshooting table, is [CORS.md](CORS.md).
+
 > **2026-06 hardening:** `admin/logs`, `admin/analytics-console`, and
 > `admin/files` previously shipped **no** `<security-constraint>` and no role
 > assignments — open inside the admin tier. `analytics-console` exposed

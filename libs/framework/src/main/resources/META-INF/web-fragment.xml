@@ -43,12 +43,13 @@
         <listener-class>org.vorpal.blade.framework.v3.configuration.templates.TemplatesControl</listener-class>
     </listener>
 
-    <!-- Cross-origin filter for REST endpoints. No-op until an operator sets
-         -Dblade.cors.allowedOrigins=<origin>[,<origin>...]; then it grants
-         credentialed CORS to those exact origins (e.g. the AdminServer origin
-         the API Explorer is served from, so its live "try it" can reach the
-         engine tier). HTTP-only and async-aware; SIP traffic never traverses
-         servlet filters, so there is no CPS-path impact. -->
+    <!-- Cross-origin filter for HTTP APIs. No-op until an origin is allowed in
+         the domain-wide config/custom/vorpal/blade-cors.json (the Configurator
+         edits and pushes it; read live, within a second), or, with no such
+         file, in -Dblade.cors.allowedOrigins. Then it grants credentialed CORS
+         to those origins and answers their preflights. HTTP-only and
+         async-aware; SIP traffic never traverses servlet filters, so there is
+         no CPS-path impact. -->
     <filter>
         <filter-name>BladeCorsFilter</filter-name>
         <filter-class>org.vorpal.blade.framework.cors.CorsFilter</filter-class>
@@ -61,7 +62,7 @@
 
     <!-- Cross-site request forgery defence: refuses a state-changing request,
          or a WebSocket upgrade, that a browser sends from a page on another
-         site. Same-site pages, the origins in blade.cors.allowedOrigins, and
+         site. Same-site pages, the origins blade-cors.json allows, and
          clients that send no Origin or Referer (scripts, SIP-side tools) pass.
          Mapped after CorsFilter so a permitted preflight is answered first. -->
     <filter>

@@ -50,6 +50,21 @@ the dashboard uses it from there.
   becomes a rule with `groups: [radiology-supervisors]` and `permit: [phi:transcript]`. A rule may
   match a call's `domain`, `tenant` and `department`; Trace applies that per message, and
   the dashboard, which reads calls in bulk, honors only rules with no `match`.
+- **CORS is one live file: `blade-cors.json`.** The pages on other sites allowed to call
+  BLADE's HTTP APIs are listed in `config/custom/vorpal/blade-cors.json`, edited in the
+  Configurator (its own form) and copied to every server on save or Publish; each
+  application reads its copy within a second, so no restart. On first start the
+  Configurator creates the file, carrying over every origin `-Dblade.cors.allowedOrigins`
+  named on any server, and leaves it pending until Publish. The property still works on a
+  server without the file and is ignored, with a log line, once the file is there. See
+  [CORS.md](CORS.md).
+- **Cross-origin REST clients work.** tpcc, transfer and context open `OPTIONS` alone on
+  their API paths, so a browser's preflight (sent without credentials) is no longer
+  answered 401 by the container before the CORS filter sees it; every other method still
+  needs sign-in. Origins match however they are spelled (case, default port, trailing
+  slash), every reply carries `Vary: Origin`, only an `OPTIONS` carrying
+  `Access-Control-Request-Method` is treated as a preflight, and Chrome's private-network
+  preflight is granted.
 - **No access section means open.** Each app with a policy now declares it through one
   framework interface (`v3.access.AccessSettings`). An app whose settings have no `access`
   lets everyone signed in read; once there is a policy it denies by default, and an empty

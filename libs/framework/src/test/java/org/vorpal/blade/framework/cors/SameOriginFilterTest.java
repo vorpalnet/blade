@@ -51,7 +51,7 @@ class SameOriginFilterTest {
 	@Test
 	void proxyHostAndAllowlistPass() {
 		assertTrue(post("https://blade.example.com", null, "10.0.0.5:7002", "blade.example.com, 10.1.1.1", NONE));
-		Set<String> allowed = CorsFilter.parseOrigins("https://admin.example.com:7002");
+		Set<String> allowed = CorsFilter.allowedOrigins("https://admin.example.com:7002");
 		assertTrue(post("https://admin.example.com:7002", null, "engine1.example.com:8002", null, allowed));
 	}
 }

@@ -71,6 +71,23 @@
 		<auth-constraint/>
 	</security-constraint>
 
+	<!--
+	  A browser's CORS preflight: an OPTIONS request it sends with no credentials
+	  before a cross-origin call that carries them. Under the constraints above it
+	  would get a 401 from the container, before the framework's CORS filter could
+	  answer it, and the browser would then refuse the real call. A constraint
+	  with no auth-constraint opens OPTIONS alone; the CORS filter answers it for
+	  the origins in blade.cors.allowedOrigins, and for any other origin it
+	  reaches only JAX-RS's own OPTIONS reply (the allowed methods, no data).
+	-->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>CORS preflight</web-resource-name>
+			<url-pattern>/api/*</url-pattern>
+			<http-method>OPTIONS</http-method>
+		</web-resource-collection>
+	</security-constraint>
+
 	<login-config>
 		<auth-method>BASIC</auth-method>
 		<realm-name>default</realm-name>

@@ -12,6 +12,18 @@ The configurator module serves as the central configuration hub for the Vorpal B
 - Integration with console applications
 - Test utilities for configuration validation
 
+## Domain-wide files: blade-cors.json
+
+Most files in the list belong to one application and reach it through that
+application's settings MBean. `blade-cors` belongs to none: it lists the pages on
+other sites allowed to call BLADE's HTTP APIs, and every application on every
+server reads it. The Configurator creates it on first start (carrying over any
+`-Dblade.cors.allowedOrigins` origins), draws its form from the schema it
+writes, and on save or Publish copies it to every server through each server's
+`Templates` MBean, the channel `_templates/` files use. Applications read it
+within a second; nothing reloads. Only the domain copy counts. See
+[CORS.md](../../CORS.md).
+
 ## The AI config assistant ("Use AI")
 
 The editor's Use AI button lets an operator describe a configuration in plain

@@ -21,8 +21,9 @@ import javax.management.ObjectName;
 import org.vorpal.blade.framework.v3.configuration.templates.TemplatesControl;
 import org.vorpal.blade.framework.v3.configuration.templates.TemplatesMXBean;
 
-/// Pushes `_templates/` files to every server, as configuration files are
-/// pushed: on a save while auto-publish is on (the watcher), and on Publish.
+/// Pushes `_templates/` files, and the domain-wide `blade-cors.json`
+/// ([#pushDomainFile]), to every server, as configuration files are pushed: on
+/// a save while auto-publish is on (the watcher), and on Publish.
 ///
 /// One `Templates` MBean per server is used (any application's: a server's
 /// applications share the folder). A server already holding the same bytes is
@@ -42,6 +43,9 @@ final class TemplatePush {
 		final List<String> failed = new ArrayList<>();
 		final List<String> noReceiver = new ArrayList<>();
 		boolean sharedDeclared;
+		/// A domain-file push: servers in [#noReceiver] run only applications
+		/// built before such pushes.
+		boolean olderOnly;
 
 		/// One line for the page and the log.
 		String summary() {
@@ -52,7 +56,8 @@ final class TemplatePush {
 			if (!failed.isEmpty()) b.append(b.length() > 0 ? "; " : "").append("FAILED on ").append(String.join(", ", failed));
 			if (!noReceiver.isEmpty()) {
 				b.append(b.length() > 0 ? "; " : "").append("not sent to ").append(String.join(", ", noReceiver))
-						.append(" (its applications predate template pushes: redeploy them)");
+						.append(olderOnly ? " (no application there is built with this release yet: redeploy one)"
+								: " (its applications predate template pushes: redeploy them)");
 			}
 			return b.length() == 0 ? "no servers run BLADE applications" : b.toString();
 		}
@@ -78,17 +83,7 @@ final class TemplatePush {
 		synchronized (LOCKS.computeIfAbsent(path, k -> new Object())) {
 			byte[] bytes = Files.readAllBytes(file);
 			String sum = TemplatesControl.checksum(bytes);
-			// Sent as text: bytes that are not UTF-8 would arrive as U+FFFD, and
-			// the copy would never match (pushed again on every Publish).
-			String content;
-			try {
-				content = StandardCharsets.UTF_8.newDecoder()
-						.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-						.onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-						.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
-			} catch (java.nio.charset.CharacterCodingException e) {
-				throw new IOException(path + " is not UTF-8 text, so it cannot be pushed");
-			}
+			String content = text(path, bytes);
 			for (Map.Entry<String, TemplatesMXBean> e : receivers(mbs, r).entrySet()) {
 				try {
 					if (sum.equals(e.getValue().checksum(path))) {
@@ -103,6 +98,54 @@ final class TemplatePush {
 			}
 		}
 		return r;
+	}
+
+	/// Pushes the domain-wide file `name` (`blade-cors.json`, one of
+	/// `TemplatesControl.DOMAIN_FILES`) from the admin's `config/custom/vorpal/`
+	/// to every server, through the same per-server MBean as templates. A
+	/// server whose applications predate the domain-file push fails with a
+	/// note saying so: it keeps reading its old file, or its JVM properties.
+	static Result pushDomainFile(MBeanServer mbs, String name) throws Exception {
+		Result r = new Result();
+		if (Boolean.TRUE.equals(ConfigurationMonitor.explicitSharedFileSystem())) {
+			r.sharedDeclared = true;
+			return r;
+		}
+		if (!TemplatesControl.DOMAIN_FILES.contains(name)) throw new IOException("not a domain-wide file: " + name);
+		Path file = CorsFile.dir().resolve(name);
+		if (!Files.isRegularFile(file)) throw new IOException("no " + name + " to push");
+		synchronized (LOCKS.computeIfAbsent("/" + name, k -> new Object())) {
+			byte[] bytes = Files.readAllBytes(file);
+			String sum = TemplatesControl.checksum(bytes);
+			String content = text(name, bytes);
+			for (Map.Entry<String, TemplatesMXBean> e : receivers(mbs, r, "writeDomainFile").entrySet()) {
+				try {
+					if (sum.equals(e.getValue().domainFileChecksum(name))) {
+						r.same.add(e.getKey());
+					} else {
+						e.getValue().writeDomainFile(name, content);
+						r.pushed.add(e.getKey());
+					}
+				} catch (Exception failure) {
+					r.failed.add(e.getKey() + " (" + (failure.getMessage() != null ? failure.getMessage() : failure) + ")");
+				}
+			}
+			r.olderOnly = true;
+		}
+		return r;
+	}
+
+	/// `bytes` as text. Sent as text: bytes that are not UTF-8 would arrive as
+	/// U+FFFD, and the copy would never match (pushed again on every Publish).
+	private static String text(String path, byte[] bytes) throws IOException {
+		try {
+			return StandardCharsets.UTF_8.newDecoder()
+					.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+					.onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+					.decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+		} catch (java.nio.charset.CharacterCodingException e) {
+			throw new IOException(path + " is not UTF-8 text, so it cannot be pushed");
+		}
 	}
 
 	/// What a push of every template did: one line (null when there is nothing
@@ -149,6 +192,18 @@ final class TemplatePush {
 		return new Summary(lines.isEmpty() ? null : String.join("; ", lines), failed);
 	}
 
+	/// True when the MBean `name` has an operation called `operation`.
+	private static boolean has(MBeanServer mbs, ObjectName name, String operation) {
+		try {
+			for (javax.management.MBeanOperationInfo op : mbs.getMBeanInfo(name).getOperations()) {
+				if (operation.equals(op.getName())) return true;
+			}
+		} catch (Exception e) {
+			// gone, or unreadable: not a receiver
+		}
+		return false;
+	}
+
 	/// A template file: not a backup in `.versions/`, not a temp file being written.
 	static boolean isTemplate(Path f) {
 		if (!Files.isRegularFile(f)) return false;
@@ -162,14 +217,26 @@ final class TemplatePush {
 	/// One Templates MBean per server (`Location`), by server name; servers
 	/// with BLADE applications but none are added to `r.noReceiver`.
 	private static Map<String, TemplatesMXBean> receivers(MBeanServer mbs, Result r) throws Exception {
+		return receivers(mbs, r, null);
+	}
+
+	/// As [#receivers(MBeanServer, Result)], taking on each server only an
+	/// application whose MBean has `operation` (null: any): a server's
+	/// applications are redeployed one at a time, so some run a framework from
+	/// before an operation was added, and the first one found may be one.
+	private static Map<String, TemplatesMXBean> receivers(MBeanServer mbs, Result r, String operation) throws Exception {
 		Map<String, TemplatesMXBean> out = new LinkedHashMap<>();
 		for (ObjectInstance i : mbs.queryMBeans(new ObjectName("vorpal.blade:Type=Templates,*"), null)) {
 			String server = i.getObjectName().getKeyProperty("Location");
-			if (server != null && !out.containsKey(server)) {
+			if (server != null && !out.containsKey(server) && (operation == null || has(mbs, i.getObjectName(), operation))) {
 				out.put(server, JMX.newMXBeanProxy(mbs, i.getObjectName(), TemplatesMXBean.class));
 			}
 		}
 		TreeSet<String> withApps = new TreeSet<>();
+		for (ObjectInstance i : mbs.queryMBeans(new ObjectName("vorpal.blade:Type=Templates,*"), null)) {
+			String server = i.getObjectName().getKeyProperty("Location");
+			if (server != null) withApps.add(server);
+		}
 		for (ObjectInstance i : mbs.queryMBeans(new ObjectName("vorpal.blade:Type=Configuration,*"), null)) {
 			String server = i.getObjectName().getKeyProperty("Location");
 			if (server != null) withApps.add(server);

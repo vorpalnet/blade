@@ -37,7 +37,6 @@ import javax.websocket.server.ServerEndpointConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.vorpal.blade.framework.cors.CorsFilter;
 import org.vorpal.blade.framework.cors.SameOriginFilter;
 import org.vorpal.blade.framework.io.VersionedFileStore;
 import org.vorpal.blade.framework.v2.config.ConfigPublisher;
@@ -1666,7 +1665,7 @@ public class FileManagerServlet {
 			boolean writer = request.isUserInRole("Admin") || request.isUserInRole("Operator");
 			boolean sameOrigin = SameOriginFilter.allowed("GET", "websocket", header(request, "Origin"),
 					header(request, "Referer"), header(request, "Host"), header(request, "X-Forwarded-Host"),
-					CorsFilter.parseOrigins(System.getProperty(CorsFilter.ALLOWED_ORIGINS_PROPERTY)));
+					org.vorpal.blade.framework.cors.CorsSettings.current().origins);
 			long now = System.currentTimeMillis();
 			HANDSHAKE_TIMES.entrySet().removeIf(e -> {
 				if (now - e.getValue() <= 60_000L) return false;

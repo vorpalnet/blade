@@ -456,6 +456,29 @@ public class ConfigurationMonitor extends Thread {
 		}
 	}
 
+	/// The push of blade-cors.json, to the server log (what this class prints
+	/// reaches the server's `.out` only as Node Manager copies it).
+	private static final java.util.logging.Logger CORS_LOG = java.util.logging.Logger.getLogger(CorsFile.class.getName());
+
+	/// Pushes `blade-cors.json` to every server; never throws (the watch thread
+	/// must keep running). A failure leaves it pending for Publish.
+	private void pushCors() {
+		try {
+			Thread.sleep(1000); // let the writer finish before reading
+			MBeanServer mbs = (MBeanServer) new InitialContext().lookup("java:comp/env/jmx/domainRuntime");
+			TemplatePush.Result r = TemplatePush.pushDomainFile(mbs, org.vorpal.blade.framework.cors.CorsSettings.FILE_NAME);
+			CORS_LOG.info("blade-cors.json: " + r.summary());
+			if (r.failed.isEmpty()) ValidationAPI.domainPushed(org.vorpal.blade.framework.cors.CorsSettings.NAME);
+			else ValidationAPI.watcherMissed(org.vorpal.blade.framework.cors.CorsSettings.NAME);
+		} catch (InterruptedException stopped) {
+			ValidationAPI.watcherMissed(org.vorpal.blade.framework.cors.CorsSettings.NAME);
+			Thread.currentThread().interrupt();
+		} catch (Exception e) {
+			CORS_LOG.warning("blade-cors.json not pushed: " + e.getMessage());
+			ValidationAPI.watcherMissed(org.vorpal.blade.framework.cors.CorsSettings.NAME);
+		}
+	}
+
 	/// A domain, cluster or server configuration file's place: the watched
 	/// folder itself, or a folder in its `_clusters` or `_servers`.
 	private boolean isConfigPlace(Path p) {
@@ -507,6 +530,14 @@ public class ConfigurationMonitor extends Thread {
 		String app = filename.substring(0, filename.length() - ".json".length());
 		if (!ValidationAPI.appName(app) || !isConfigPlace(child)) return true;   // before the second's wait
 		if (!firstSightOf(child)) return true;
+		if (CorsFile.is(app)) {
+			// The domain-wide CORS file: no application's MBean receives it.
+			// Only the domain copy is read; a cluster or server copy is not.
+			if (child.toAbsolutePath().normalize().getParent().equals(watchedDir.toAbsolutePath().normalize())) {
+				pushCors();
+			}
+			return true;
+		}
 		try {
 			Thread.sleep(1000); // let the writer finish before reading
 		} catch (InterruptedException stopped) {

@@ -541,6 +541,19 @@ public class ValidationAPI {
 
 		try {
 			MBeanServer mbeanServer = ConfigPublisher.domainRuntimeMBeanServer();
+			if (CorsFile.is(app)) {
+				// Domain-wide, read by every application: no Configuration MBean
+				// receives it, and nothing reloads (each reads it within a second).
+				TemplatePush.Result r = TemplatePush.pushDomainFile(mbeanServer,
+						org.vorpal.blade.framework.cors.CorsSettings.FILE_NAME);
+				actions.add(r.summary());
+				logger.info("blade-cors.json " + resultKey + ": " + r.summary());
+				result.put(resultKey, r.failed.isEmpty());
+				result.put("message", r.summary());
+				if (!r.failed.isEmpty()) result.put("error", r.summary());
+				result.put("actions", actions);
+				return result;
+			}
 			Map<ObjectName, SettingsMXBean> proxies = ConfigPublisher.configurationMBeans(mbeanServer, app);
 
 			if (proxies.isEmpty()) {
