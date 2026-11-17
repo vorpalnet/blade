@@ -1,5 +1,7 @@
 package org.vorpal.blade.applications.dashboard;
 
+import org.vorpal.blade.framework.v3.net.NetworkSite;
+import org.vorpal.blade.framework.v3.net.SiteAddresses;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Date;
@@ -49,6 +51,54 @@ public class NetworkServlet extends HttpServlet {
 	private volatile AnalyticsReports.Table origins;
 	private volatile AnalyticsReports.Table failures;
 	private volatile String analyticsError;
+	/// Where the unplaced addresses are ([AddressLocator]), from the last pass.
+	private volatile JsonNode located;
+	private volatile boolean locatePending;
+	private GeoIp geo;
+	private String geoPath;
+
+	@Override
+	public void destroy() {
+		synchronized (this) {
+			if (geo != null) {
+				geo.close();
+			}
+		}
+		super.destroy();
+	}
+
+	/// The geo-IP reader for the file the settings name, replaced when they
+	/// name another.
+	private synchronized GeoIp geo(DashboardSettings settings) {
+		String city = settings == null ? "geoip/dbip-city-lite.mmdb" : settings.getGeoIpFile();
+		String asn = settings == null ? "geoip/dbip-asn-lite.mmdb" : settings.getGeoAsnFile();
+		String path = city + "|" + asn;
+		if (geo == null || !path.equals(geoPath)) {
+			if (geo != null) {
+				geo.close();
+			}
+			geo = new GeoIp(city, asn);
+			geoPath = path;
+		}
+		return geo;
+	}
+
+	/// Record and locate the map's unplaced addresses, on the same refresh as
+	/// the analytics half: once per [#ANALYTICS_TTL_MS] at most.
+	private synchronized void locate(DashboardSettings settings, List<NetworkSite> sites, JsonNode unplaced) {
+		if (!locatePending) {
+			return;
+		}
+		locatePending = false;
+		try {
+			javax.sql.DataSource ds = (javax.sql.DataSource) new javax.naming.InitialContext()
+					.lookup(settings == null ? "jdbc/BladeAnalytics" : settings.getAnalyticsDataSource());
+			located = AddressLocator.pass(ds, unplaced, sites, geo(settings));
+		} catch (Exception e) {
+			// an analytics database without the table yet (upgrade.sh not run) places nothing
+			logger.log(Level.FINE, "locating addresses failed", e);
+		}
+	}
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -77,6 +127,10 @@ public class NetworkServlet extends HttpServlet {
 		}
 		out = NetworkMap.assemble(sites, balancerViews(), OpsFeed.FEED.snapshot().path("trunksFailing"), origins,
 				failures, window, settings == null ? 3 : settings.getNetworkFailingCalls(), datasourceHosts, bus, remotes);
+		locate(settings, sites, out.path("unplaced"));
+		if (located != null && located.size() > 0) {
+			out.set("located", located);
+		}
 		out.put("domain", SettingsManager.getDomainName());
 		if (analyticsError != null) {
 			out.put("analyticsError", analyticsError);
@@ -198,6 +252,7 @@ public class NetworkServlet extends HttpServlet {
 			return;
 		}
 		analyticsAt = now;
+		locatePending = true;
 		AnalyticsStore store = (AnalyticsStore) getServletContext().getAttribute(AnalyticsStore.ATTR);
 		if (store == null) {
 			return;

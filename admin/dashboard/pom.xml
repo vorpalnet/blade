@@ -62,18 +62,30 @@
 			<version>23.5.0.24.07</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- Reads the geo-IP file the network map locates addresses with
+		     (GeoIp). Apache 2.0, no dependencies of its own. No other app needs
+		     it, so it rides in this WAR (packagingExcludes below), not in
+		     blade-shared. -->
+		<dependency>
+			<groupId>com.maxmind.db</groupId>
+			<artifactId>maxmind-db</artifactId>
+			<version>3.1.1</version>
+		</dependency>
 	</dependencies>
 
 	<build>
 		<!-- Module dir is "dashboard"; finalName/context/card are all "dashboard".
-		     Skinny WAR: only the framework jar rides inside; every third-party jar
-		     comes from the blade-shared library. -->
+		     Skinny WAR: the framework jar and the geo-IP reader ride inside; every
+		     other third-party jar comes from the blade-shared library. -->
 		<finalName>blade-dashboard</finalName>
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-war-plugin</artifactId>
 				<configuration>
+					<!-- The parent keeps only the framework jar; this app also keeps
+					     the geo-IP reader (maxmind-db), which no other app uses. -->
+					<packagingExcludes>%regex[WEB-INF/lib/(?!vorpal-blade-library-framework|maxmind-db).*\.jar]</packagingExcludes>
 					<!-- Portal master login page injected at build time; never add a
 					     per-app login page (SECURITY.md). -->
 					<webResources>

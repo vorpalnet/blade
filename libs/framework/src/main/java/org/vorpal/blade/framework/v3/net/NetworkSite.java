@@ -1,4 +1,4 @@
-package org.vorpal.blade.applications.dashboard;
+package org.vorpal.blade.framework.v3.net;
 
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -6,8 +6,10 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
-/// A place on the network map: a datacenter or a carrier's edge, with the
-/// servers and addresses that live there.
+/// A place on a network map: a datacenter or a carrier's edge, with the
+/// servers and addresses that live there. The dashboard's settings hold the
+/// list (`sites`); its Network map draws equipment health over it, and Trace
+/// draws one call's route over the same places.
 ///
 /// A site has one or more roles. `cluster` is where this domain's servers run;
 /// the map draws a line from it to every `downstream` site (servers calls are
@@ -126,7 +128,8 @@ public class NetworkSite implements Serializable {
 		this.quietMinutes = quietMinutes;
 	}
 
-	boolean has(String role) {
+	/// Whether the site has `role` (`cluster`, `inbound`, `downstream`).
+	public boolean has(String role) {
 		return roles != null && roles.contains(role);
 	}
 }

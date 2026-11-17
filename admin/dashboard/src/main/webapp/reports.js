@@ -289,10 +289,10 @@
 	}
 
 	function areaMap(body, result) {
-		if (!global.topojson || !global.GEO) return C.message(body, 'error', 'Map files missing (vendor/topojson-client.min.js, vorpal/geo.js).');
+		if (!global.topojson || !global.GEO) return C.message(body, 'error', 'Map files missing (/blade/portal/lib/vendor/topojson-client.min.js, vorpal/geo.js).');
 		if (!usAtlas) {
 			C.message(body, 'empty', 'Loading map…');
-			return getJson('vendor/states-albers-10m.json').then(function (a) { usAtlas = a; areaMap(body, result); });
+			return getJson('/blade/portal/lib/vendor/states-albers-10m.json').then(function (a) { usAtlas = a; areaMap(body, result); });
 		}
 		var byState = {}, elsewhere = {};
 		result.rows.forEach(function (r) {

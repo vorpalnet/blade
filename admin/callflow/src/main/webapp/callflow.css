@@ -303,3 +303,55 @@
 .tr-around-list dd { margin: 0; color: var(--vorpal-ink-900); overflow-wrap: anywhere; }
 .tr-around-changes { margin: 4px 0 0; padding-left: 18px; font-family: var(--vorpal-font-mono, ui-monospace, Menlo, Consolas, monospace); font-size: 12px; }
 @media (max-width: 640px) { .tr-around-list { grid-template-columns: 1fr; } .tr-around-list dd { margin-bottom: 6px; } }
+
+/* ---- Route tab: the call's route on the dashboard's network sites ----
+   The map base is the portal's (/blade/portal/lib/blade-map.js); its land
+   and borders take the brand tokens here. A site of this domain is a square,
+   any other a circle; the legs carry numbers in the order the call took
+   them, and the selected step's leg is heavier with its number bold. Shape,
+   number and weight carry the meaning; colour only follows them. */
+.tr-route { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
+/* The map beside its list when there is room, the list under it when not. */
+.tr-route-wrap { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 14px; align-items: start; }
+@media (max-width: 1100px) { .tr-route-wrap { grid-template-columns: 1fr; } }
+.tr-route-left, .tr-route-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tr-route-map { display: block; }
+.tr-route-map .net__map { display: block; width: 100%; height: auto; max-height: min(50vh, 420px); }
+.tr-route .net-land { fill: var(--vorpal-surface-alt); stroke: var(--vorpal-divider); stroke-width: .6; }
+.tr-route .net-borders { fill: none; stroke: var(--vorpal-divider); stroke-width: .7; }
+.tr-route .rt-cluster { fill: var(--vorpal-surface); fill-opacity: .75; stroke: var(--vorpal-slate-400); stroke-width: 1.5; }
+.tr-route .rt-line { fill: none; stroke: var(--vorpal-slate-600); stroke-width: 2.5; stroke-linecap: round; }
+.tr-route .rt-arrowhead { fill: var(--vorpal-slate-600); }
+.tr-route .rt-leg { cursor: pointer; }
+.tr-route .rt-leg--on .rt-line { stroke: var(--vorpal-purple); stroke-width: 5; }
+.tr-route .rt-num rect { fill: var(--vorpal-surface); stroke: var(--vorpal-slate-600); stroke-width: 1.5; }
+.tr-route .rt-num text { fill: var(--vorpal-ink-900); font: 600 13px var(--vorpal-font-sans); text-anchor: middle; }
+.tr-route .rt-leg--on .rt-num rect { stroke: var(--vorpal-purple); stroke-width: 3; }
+.tr-route .rt-leg--on .rt-num text { font-weight: 800; }
+.tr-route .rt-leg:hover .rt-line { stroke-width: 4; }
+.tr-route .rt-site { fill: var(--vorpal-surface); stroke: var(--vorpal-ink-900); stroke-width: 2.5; }
+.tr-route .rt-site--home { fill: var(--vorpal-purple); stroke: var(--vorpal-ink-900); }
+.tr-route .rt-name { fill: var(--vorpal-ink-900); font: 600 15px var(--vorpal-font-sans); text-anchor: middle;
+	paint-order: stroke; stroke: var(--vorpal-surface); stroke-width: 3px; }
+.tr-route-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--vorpal-slate-600); }
+.tr-route-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.tr-route-legend .rt-site { stroke-width: 1.5; }
+.tr-route-legs { list-style: none; margin: 0; padding: 0; }
+.tr-route-leg { display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: 8px; width: 100%; text-align: left; }
+.tr-route-leg .tr-route-n { grid-row: span 2; align-self: center; justify-self: center; min-width: 1.6rem; padding: 1px 6px;
+	border: 1.5px solid var(--vorpal-slate-600); border-radius: 11px; text-align: center; font-weight: 600; }
+.tr-route-leg.cf-active .tr-route-n { border-width: 3px; font-weight: 800; }
+.tr-route-hop { font: 13px var(--vorpal-font-mono); overflow-wrap: anywhere; white-space: pre-line; }
+.tr-route-leg--plain { grid-template-columns: minmax(0, 1fr); }
+.tr-route-legs .cf-group-label { margin: 6px 0 2px; }
+.tr-route-note { margin: 0; font-size: 13px; }
+.tr-route .rt-place { cursor: pointer; }
+.tr-route .rt-hit { fill: transparent; pointer-events: all; }
+.tr-route .rt-place--on .rt-site { stroke-width: 4.5; }
+.tr-route .rt-place--on .rt-name { font-weight: 800; text-decoration: underline; }
+.tr-route-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.tr-route-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tr-route-facts { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 3px 10px; margin: 0;
+	padding-top: 8px; border-top: 1px solid var(--vorpal-divider); font-size: 13px; }
+.tr-route-facts dt { color: var(--vorpal-slate-600); }
+.tr-route-facts dd { margin: 0; overflow-wrap: anywhere; }

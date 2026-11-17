@@ -1,5 +1,6 @@
 package org.vorpal.blade.applications.dashboard;
 
+import org.vorpal.blade.framework.v3.net.NetworkSite;
 import java.io.Serializable;
 
 import org.vorpal.blade.framework.v2.config.Configuration;
@@ -45,6 +46,8 @@ public class DashboardSettings extends Configuration implements Serializable {
 	private java.util.List<NetworkSite> sites = new java.util.ArrayList<>();
 	private int networkWindowMinutes = 15;
 	private int networkFailingCalls = 3;
+	private String geoIpFile = "geoip/dbip-city-lite.mmdb";
+	private String geoAsnFile = "geoip/dbip-asn-lite.mmdb";
 
 	/// The longest range a request may ask for, in days.
 	static final int MAX_RANGE_DAYS = 400;
@@ -277,6 +280,24 @@ public class DashboardSettings extends Configuration implements Serializable {
 
 	public void setNetworkFailingCalls(int networkFailingCalls) {
 		this.networkFailingCalls = clamp(networkFailingCalls, 1, 100000);
+	}
+
+	@JsonPropertyDescription("The geo-IP file the network map locates addresses no site claims with: DB-IP's IP to City Lite, .mmdb format, a new edition monthly. Relative to the domain root; keep it out of config/, which WebLogic copies to every server. With no file, addresses are recorded and located once one appears.")
+	public String getGeoIpFile() {
+		return geoIpFile;
+	}
+
+	public void setGeoIpFile(String geoIpFile) {
+		this.geoIpFile = (geoIpFile == null || geoIpFile.trim().isEmpty()) ? "geoip/dbip-city-lite.mmdb" : geoIpFile.trim();
+	}
+
+	@JsonPropertyDescription("The geo-IP file that names the network owning each located address (its autonomous system): DB-IP's IP to ASN Lite, .mmdb format, monthly. Relative to the domain root, beside geoIpFile.")
+	public String getGeoAsnFile() {
+		return geoAsnFile;
+	}
+
+	public void setGeoAsnFile(String geoAsnFile) {
+		this.geoAsnFile = (geoAsnFile == null || geoAsnFile.trim().isEmpty()) ? "geoip/dbip-asn-lite.mmdb" : geoAsnFile.trim();
 	}
 
 	private static int clamp(int v, int min, int max) {

@@ -231,8 +231,72 @@
 
 	/* /network and /health into what the map draws: each site's members and
 	   state, and the lines between sites. */
+	/* The host of a SIP URI, a host:port or an address, lower case: the
+	   framework's SiteAddresses.host, which the server recorded it under. */
+	var HOST = /^(?:<)?(?:sips?:|tel:)?(?:[^@]*@)?\[?([^\]:;>?]+)/;
+	function hostOf(a) {
+		var m = HOST.exec(String(a == null ? '' : a).trim());
+		return m ? m[1].toLowerCase() : null;
+	}
+
+	/* The unplaced addresses the dashboard located (net.located, from the
+	   BLADE_NETWORK_ADDRESS table). A private one was placed at a site
+	   ("site Ashburn") and joins it; a public one joins a place named for its
+	   city, with "(located)" in its name and its source in its description,
+	   and a line to the cluster: from it for calls arriving, to it otherwise.
+	   The configured sites always claim first; this only places the rest.
+	   Returns { extra: raw sites to add, members: site name -> members to add,
+	   placed: address -> true, sources: [what located them] }. */
+	function locatedPlaces(net, now) {
+		var loc = net.located || {}, un = net.unplaced || {}, names = {}, byPlace = {};
+		var out = { extra: [], members: {}, placed: {}, sources: [] };
+		(net.sites || []).forEach(function (s) { names[s.name] = true; });
+		function put(address, member, inbound, last) {
+			var l = address && loc[address];
+			if (!l || l.lat == null || l.lon == null) return;
+			out.placed[address] = true;
+			if (l.from && out.sources.indexOf(l.from) < 0) out.sources.push(l.from);
+			var at = /^site /.test(l.from || '') ? l.from.slice(5) : null;
+			if (at && names[at]) {
+				(out.members[at] = out.members[at] || []).push(member);
+				return;
+			}
+			var where = [l.city, l.region, l.country].filter(Boolean).join(', ') || address;
+			var key = where + '|' + l.lat + '|' + l.lon, s = byPlace[key];
+			if (!s) {
+				s = byPlace[key] = { name: (l.city || address) + ' (located)', city: where + ' · located by ' + (l.from || 'geo-IP'),
+					lat: l.lat, lon: l.lon, roles: [], located: true, extraMembers: [] };
+				out.extra.push(s);
+			}
+			s.extraMembers.push(member);
+			if (inbound) {
+				if (s.roles.indexOf('inbound') < 0) s.roles.push('inbound');
+				s.inbound = { last: Math.max((s.inbound && s.inbound.last) || 0, last || 0) };
+			} else if (s.roles.indexOf('downstream') < 0) {
+				s.roles.push('downstream');
+			}
+		}
+		(un.origins || []).forEach(function (o) {
+			put(hostOf(o.origin), { label: o.origin, kind: 'sip', state: 'up',
+				note: o.calls + ' calls' + (o.last ? ', last ' + ago(o.last, now) : '') }, true, o.last);
+		});
+		(un.failures || []).forEach(function (f) {
+			put(hostOf(f.server), { label: f.server, kind: 'refusal', state: f.kind === 'failing' ? 'down' : 'warn',
+				note: f.calls + ' × ' + f.status + ' ' + (f.meaning || '') }, false);
+		});
+		(un.remotes || []).forEach(function (r) {
+			put(hostOf(r.remote), { label: r.kind + ' ' + r.remote, kind: 'remote', state: 'warn',
+				note: r.failures + ' of ' + r.calls + ' failed' }, false);
+		});
+		var uri = {};
+		(un.endpoints || []).forEach(function (e) { uri[e.name] = e.uri; });
+		endpointMembers(un, now).forEach(function (m) { put(hostOf(uri[m.label] || m.label), kind(m, 'sip'), false); });
+		return out;
+	}
+
 	function model(net, nodes, now) {
-		var cluster = [], sites = net.sites.map(function (s) {
+		var lp = locatedPlaces(net, now);
+		var cluster = [], sites = net.sites.concat(lp.extra).map(function (s) {
 			var members = (s.servers || []).map(function (n) { return kind(serverMember(n, nodes), 'server'); })
 				.concat(endpointMembers(s, now).map(function (m) { return kind(m, 'sip'); }));
 			(s.trunks || []).forEach(function (t) {
@@ -241,6 +305,7 @@
 			});
 			datasourceMembers(s, nodes, now, net.windowMinutes || 15).forEach(function (m) { members.push(kind(m, 'pool')); });
 			remoteMembers(s, now, net.windowMinutes || 15).forEach(function (m) { members.push(kind(m, 'remote')); });
+			(lp.members[s.name] || []).concat(s.extraMembers || []).forEach(function (m) { members.push(m); });
 			var route = members.slice();
 			busMembers(s.bus).forEach(function (m) { members.push(kind(m, 'bus')); });
 			failureMembers(s, net).forEach(function (f) {
@@ -261,7 +326,7 @@
 				routeState: route.reduce(function (w, m) { return rank(m.state) > rank(w) ? m.state : w; }, 'none'),
 				routeNote: route.filter(function (m) { return m.state === 'down' || m.state === 'warn'; })
 					.map(function (m) { return m.label + ': ' + m.note; }).join('; '),
-				inbound: inbound };
+				inbound: inbound, located: !!s.located };
 			if (site.roles.indexOf('cluster') >= 0) cluster.push(site);
 			return site;
 		});
@@ -279,11 +344,11 @@
 				}
 			});
 		});
-		return { sites: sites, links: links };
+		return { sites: sites, links: links, placed: lp.placed, locatedBy: lp.sources };
 	}
 
 	function rank(state) { return { down: 3, warn: 2, up: 1 }[state] || 0; }
 
-	global.BladeNetwork = { model: model, rank: rank, ago: ago, endpointMembers: endpointMembers, queueFill: queueFill,
+	global.BladeNetwork = { model: model, rank: rank, hostOf: hostOf, ago: ago, endpointMembers: endpointMembers, queueFill: queueFill,
 		serverMember: serverMember };
 })(typeof window !== 'undefined' ? window : globalThis);

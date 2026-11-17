@@ -167,6 +167,8 @@
 							<button type="button" class="tr-tab cf-active" id="tr-tab-seq" data-tab="seq" role="tab" aria-selected="true">Sequence</button>
 							<button type="button" class="tr-tab" id="tr-tab-msg" data-tab="msg" role="tab" aria-selected="false">Message</button>
 							<button type="button" class="tr-tab" id="tr-tab-src" data-tab="src" role="tab" aria-selected="false">Source</button>
+							<button type="button" class="tr-tab" id="tr-tab-route" data-tab="route" role="tab" aria-selected="false"
+								title="Where the call went: the places its messages passed through, on the dashboard's network sites">Route</button>
 						</div>
 						<button id="tr-pretty-tab" type="button" class="tr-btn tr-pretty vorpal-btn vorpal-btn-secondary vorpal-btn-sm" aria-pressed="true" hidden
 							title="On: headers one per line, JSON and XML bodies indented. Off: the message exactly as recorded.">Pretty print: on</button>
@@ -175,6 +177,7 @@
 						<section id="tr-ladder" class="tr-ladder tr-panel" data-tab="seq" aria-label="Sequence diagram"></section>
 						<pre id="tr-message" class="tr-sipmsg tr-panel" data-tab="msg" hidden></pre>
 						<pre id="tr-code-panel" class="cf-code tr-panel" data-tab="src" hidden><ol id="tr-code" class="tr-lines"></ol></pre>
+						<section id="tr-route" class="tr-route tr-panel" data-tab="route" aria-label="Route map" hidden></section>
 					</div>
 					<dialog id="tr-msg-dialog" class="tr-msg-dialog vorpal-dialog" aria-labelledby="tr-msg-title">
 						<div class="tr-msg-head vorpal-dialog-head">
@@ -192,6 +195,9 @@
 	</main>
 
 </div>
+<script src="/blade/portal/lib/vendor/d3.min.js"></script>
+<script src="/blade/portal/lib/vendor/topojson-client.min.js"></script>
+<script src="/blade/portal/lib/blade-map.js"></script>
 <script src="trace-model.js"></script>
 <script src="traces.js"></script>
 </body>

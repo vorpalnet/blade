@@ -63,3 +63,12 @@
 -- MSSQL-database-schema.sql — including the
 -- one real cost on MySQL, where folding `created` into the unique key narrows
 -- redelivery de-duplication to within a partition.
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- Network addresses (BLADE_NETWORK_ADDRESS)
+-- ─────────────────────────────────────────────────────────────────────────
+-- An address not seen for 90 days is a carrier or phone that moved on; the
+-- dashboard records it again, and locates it again, if it comes back.
+-- MySQL:      DELETE FROM BLADE_NETWORK_ADDRESS WHERE LAST_SEEN < UTC_TIMESTAMP() - INTERVAL 90 DAY;
+-- Oracle:     DELETE FROM BLADE_NETWORK_ADDRESS WHERE LAST_SEEN < SYS_EXTRACT_UTC(SYSTIMESTAMP) - INTERVAL '90' DAY;
+-- SQL Server: DELETE FROM BLADE_NETWORK_ADDRESS WHERE LAST_SEEN < DATEADD(DAY, -90, SYSUTCDATETIME());

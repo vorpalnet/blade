@@ -1,4 +1,4 @@
-package org.vorpal.blade.applications.dashboard;
+package org.vorpal.blade.framework.v3.net;
 
 import java.net.InetAddress;
 import java.util.Collections;
@@ -18,9 +18,9 @@ import java.util.regex.Pattern;
 /// a carrier's INVITEs arrive from IP addresses while its configuration names
 /// a host. Lookups are cached for [#RESOLVE_TTL_MS], so a slow resolver costs
 /// one wait per host per few minutes, not one per poll.
-final class SiteAddresses {
+public final class SiteAddresses {
 
-	static final long RESOLVE_TTL_MS = 5 * 60_000L;
+	public static final long RESOLVE_TTL_MS = 5 * 60_000L;
 
 	private static final Pattern IPV4 = Pattern.compile("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$");
 
@@ -44,7 +44,7 @@ final class SiteAddresses {
 	}
 
 	/// The host part of a URI or address, lower case; null for none.
-	static String host(String uriOrAddress) {
+	public static String host(String uriOrAddress) {
 		if (uriOrAddress == null) {
 			return null;
 		}
@@ -60,7 +60,7 @@ final class SiteAddresses {
 	/// `@host:port:sid`, a `(DESCRIPTION=...(HOST=host)...)` descriptor, or
 	/// `//host:port` for MySQL and SQL Server. Null for a TNS alias
 	/// (`@name_tp?TNS_ADMIN=...`), whose host is in a tnsnames file, not the URL.
-	static String jdbcHost(String url) {
+	public static String jdbcHost(String url) {
 		if (url == null) {
 			return null;
 		}
@@ -78,7 +78,7 @@ final class SiteAddresses {
 	}
 
 	/// Whether `uriOrAddress` belongs to a site with these entries.
-	static boolean matches(List<String> entries, String uriOrAddress) {
+	public static boolean matches(List<String> entries, String uriOrAddress) {
 		String host = host(uriOrAddress);
 		if (host == null || entries == null) {
 			return false;
@@ -104,7 +104,7 @@ final class SiteAddresses {
 	}
 
 	/// Whether an IPv4 address lies in a CIDR block such as `192.0.2.0/28`.
-	static boolean inCidr(String address, String cidr) {
+	public static boolean inCidr(String address, String cidr) {
 		int slash = cidr.indexOf('/');
 		long ip = ipv4(address), net = ipv4(cidr.substring(0, slash));
 		if (ip < 0 || net < 0) {

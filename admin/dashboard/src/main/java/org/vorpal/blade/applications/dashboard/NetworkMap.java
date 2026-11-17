@@ -1,5 +1,7 @@
 package org.vorpal.blade.applications.dashboard;
 
+import org.vorpal.blade.framework.v3.net.NetworkSite;
+import org.vorpal.blade.framework.v3.net.SiteAddresses;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;

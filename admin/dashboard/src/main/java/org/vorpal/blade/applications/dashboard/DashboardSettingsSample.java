@@ -1,5 +1,6 @@
 package org.vorpal.blade.applications.dashboard;
 
+import org.vorpal.blade.framework.v3.net.NetworkSite;
 import java.util.Arrays;
 
 /// Shipped defaults for the Dashboard: a week of history, the standard

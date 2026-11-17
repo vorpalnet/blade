@@ -97,6 +97,22 @@ the dashboard uses it from there.
 - **The Configurator no longer holds an AdminServer-only application as unpublished** when its
   configuration file is deleted: the AdminServer reads the file where it lies, so the deletion
   is already live. A deletion is pending only for an application another server runs.
+- **Trace draws each call's route on a map.** A Route tab places the hops a call's headers
+  name (the Via stack, Route, Request-URI, Record-Route, Contact, the API client and the REST
+  hosts it called) on the dashboard's network sites, with numbered lines in the order the call
+  took them. The sites stay the dashboard's: `NetworkSite` and `SiteAddresses` moved to the
+  framework (`v3.net`), and the map base, D3 and the atlases moved to the portal
+  (`/blade/portal/lib/`), which now serves `/lib/*` without sign-in like `/brand/*`.
+- **The maps locate addresses no site claims.** Every address the Network map or Trace's
+  Route tab meets that no configured site claims is recorded in a new analytics table,
+  `BLADE_NETWORK_ADDRESS` (migration 005, run by `upgrade.sh`), and located: a private
+  address at the site of the server that saw it, a public one from DB-IP's free geo-IP
+  file (`geoIpFile`, downloaded into `<domain>/geoip/`). Both maps draw them at their city,
+  named "(located)"; configured sites still claim first.
+  Each located address also records the network that owns it (DB-IP's ASN file) and its
+  reverse DNS name (migration 006), and a place in Trace's Route tab opens a card with
+  them. `install.sh <env> geoip` fetches both geo-IP files; `upgrade.sh` refreshes them
+  monthly.
 - **Recordings is one screen.** A compact search (words said, the days, a number; the rarer
   filters folded under "More filters", opened when one is in use), the latest calls on arrival
   as a list to pick from, and the record beside it with its transcript filling the panel.

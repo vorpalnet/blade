@@ -188,6 +188,53 @@
 						connector, token fetch or webhook behind it.
 					</p>
 
+					<h2>The Route tab: where the call went</h2>
+					<p>
+						The Route tab draws the call on the dashboard's network map: the
+						places its messages passed through, joined by numbered lines in
+						the order the call went from one place to the next; a line an HTTP
+						request took (the REST call that placed the call, a connector's
+						callout) says HTTP beside its number. Every site is
+						its own mark, even a carrier's edge in the datacenter's own city:
+						marks that would overlap are spread in a small ring around the
+						spot they share. A place located from its address is named on the
+						map for its city alone; the list beside the map adds the network
+						that owns it. Click a place for its details: each address's host name, its
+						network (the autonomous system, such as AS14618 Amazon.com, Inc.),
+						its city, region, country and coordinates, how it was placed, and
+						when the domain first and last saw it. The list runs in the order
+						the call went: a leg that stays inside one site sits where it
+						happened, without a number. The sites are the
+						dashboard's own (its <code>sites</code> setting), so an address
+						lands on the same site in both apps. A square is one of this
+						domain's sites and a circle any other; the selected step's line
+						is drawn heavier with its number in bold. Click a line, or a row
+						in the list beside the map, to select the step that first used it.
+					</p>
+					<p>
+						The places come from the headers. A request that arrived names
+						its path in its Via headers, oldest first, and the address the
+						packet really came from where a hop recorded one
+						(<code>received</code>). A request sent goes to its first Route,
+						else its Request-URI. An answer adds the proxies that stay in the
+						path (Record-Route) and the far end (Contact). HTTP adds the
+						client that called the API (<code>X-Forwarded-For</code>) and the
+						hosts the callouts went to. The route stops where the headers do:
+						an SBC that hides the topology is the only place upstream of it,
+						and past a back-to-back user agent only its own leg shows, though
+						every traced BLADE application adds its own legs. An address no
+						site claims is listed under the map as on no site. Adding it to
+						one of the dashboard's sites places it.
+					</p>
+					<p>
+						An address no site claims is not lost. Trace records it in the
+						analytics database, and the dashboard locates it: a private
+						address joins the site whose server saw it, and a public one is
+						looked up in a geo-IP file and drawn as a triangle at its city,
+						named "(located)". The list under the map says how each was
+						placed.
+					</p>
+
 					<h2>Recorded calls</h2>
 					<p>
 						<strong>Recorded Calls</strong> shows calls nobody armed a rule

@@ -36,12 +36,16 @@
 	<!-- Unprotected static assets — must be reachable WITHOUT auth so the
 	     login page can render its CSS, logo, and favicon before the user
 	     has a session. Both /assets/* (legacy portal.css) and /brand/*
-	     (canonical brand layer served from this WAR) need this. -->
+	     (canonical brand layer served from this WAR) need this. /lib/* is
+	     the shared page code (the editor kit, the map and its D3 and atlas
+	     files): static, no data, and loaded by apps whose viewer signed in
+	     through the identity domain and holds no portal session. -->
 	<security-constraint>
 		<web-resource-collection>
 			<web-resource-name>public-assets</web-resource-name>
 			<url-pattern>/assets/*</url-pattern>
 			<url-pattern>/brand/*</url-pattern>
+			<url-pattern>/lib/*</url-pattern>
 		</web-resource-collection>
 	</security-constraint>
 

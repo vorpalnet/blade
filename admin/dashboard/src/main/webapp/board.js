@@ -1695,12 +1695,12 @@
 		if (!lastNetwork.sites || !lastNetwork.sites.length) {
 			return C.message(body, 'empty', 'No sites yet: add them under "sites" in the dashboard settings.');
 		}
-		if (!window.topojson) return C.message(body, 'error', 'Map files missing (vendor/topojson-client.min.js).');
+		if (!window.topojson) return C.message(body, 'error', 'Map files missing (/blade/portal/lib/vendor/topojson-client.min.js).');
 		if (!netAtlases.us || !netAtlases.world) {
 			C.message(body, 'empty', 'Loading map…');
 			if (!netAtlasLoading) {
 				netAtlasLoading = true;
-				Promise.all([getJson('vendor/states-albers-10m.json'), getJson('vendor/land-110m.json')]).then(function (a) {
+				Promise.all([getJson('/blade/portal/lib/vendor/states-albers-10m.json'), getJson('/blade/portal/lib/vendor/land-110m.json')]).then(function (a) {
 					netAtlases = { us: a[0], world: a[1] };
 					if (P.traffic.current === 'network') P.traffic.draw();
 				}).catch(function (e) { netAtlasLoading = false; C.message(body, 'error', 'Map atlas: ' + (e.message || e)); });
@@ -1715,24 +1715,36 @@
 			: 'every site working · refusals over the last ' + lastNetwork.windowMinutes + ' min';
 		var foot = [];
 		var unplaced = lastNetwork.unplaced || {};
-		if (unplaced.origins && unplaced.origins.length) {
-			foot.push('Calls from addresses no site claims: ' + unplaced.origins.map(function (o) { return o.origin + ' (' + o.calls + ')'; }).join(', '));
+		/* What the dashboard located is on the map now; the lists keep only
+		   what is still nowhere. */
+		var nowhere = function (address) { return !model.placed[window.BladeNetwork.hostOf(address)]; };
+		var origins = (unplaced.origins || []).filter(function (o) { return nowhere(o.origin); });
+		var failures = (unplaced.failures || []).filter(function (f) { return nowhere(f.server); });
+		var remotes = (unplaced.remotes || []).filter(function (r) { return nowhere(r.remote); });
+		var uris = {};
+		(unplaced.endpoints || []).forEach(function (e) { uris[e.name] = e.uri; });
+		var endpoints = window.BladeNetwork.endpointMembers(unplaced, Date.now())
+			.filter(function (m) { return nowhere(uris[m.label] || m.label); });
+		if (origins.length) {
+			foot.push('Calls from addresses no site claims: ' + origins.map(function (o) { return o.origin + ' (' + o.calls + ')'; }).join(', '));
 		}
-		if (unplaced.failures && unplaced.failures.length) {
-			foot.push('Refused by servers no site claims: ' + unplaced.failures.map(function (f) {
+		if (failures.length) {
+			foot.push('Refused by servers no site claims: ' + failures.map(function (f) {
 				return f.server + ' ' + f.calls + ' × ' + f.status + ' ' + f.meaning + (f.reason ? ' "' + f.reason + '"' : '');
 			}).join(', '));
 		}
-		if (unplaced.remotes && unplaced.remotes.length) {
-			foot.push('Services failing that no site claims: ' + unplaced.remotes.map(function (r) {
+		if (remotes.length) {
+			foot.push('Services failing that no site claims: ' + remotes.map(function (r) {
 				return r.kind + ' ' + r.remote + ' (' + r.failures + ' of ' + r.calls + ')';
 			}).join(', '));
 		}
-		if (unplaced.endpoints && unplaced.endpoints.length) {
-			foot.push('Balancer endpoints no site claims: ' + window.BladeNetwork.endpointMembers(unplaced, Date.now()).map(function (m) {
+		if (endpoints.length) {
+			foot.push('Balancer endpoints no site claims: ' + endpoints.map(function (m) {
 				return m.label + ' (' + m.note + ')';
 			}).join(', '));
 		}
+		// DB-IP's licence (CC BY 4.0) asks for this wherever its data is shown.
+		if (model.locatedBy.some(function (f) { return /^db-ip/.test(f); })) foot.push('IP geolocation by DB-IP (db-ip.com)');
 		var noCoords = model.sites.filter(function (s) { return s.lat == null || s.lon == null; });
 		if (noCoords.length) foot.push('No coordinates: ' + noCoords.map(function (s) { return s.name + ' (' + s.state + ')'; }).join(', '));
 		if (lastNetwork.analyticsError) foot.push('Call data unavailable: ' + lastNetwork.analyticsError);

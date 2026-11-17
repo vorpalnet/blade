@@ -1,4 +1,4 @@
-/* BLADE Dashboard charts, drawn with D3 (vendor/d3.min.js, ISC). No CDN.
+/* BLADE Dashboard charts, drawn with D3 (/blade/portal/lib/vendor/d3.min.js, ISC). No CDN.
 
    Colour rule (redundant coding): colour stays, and a second channel always
    says the same thing.
@@ -508,13 +508,6 @@
 		return mark;
 	}
 
-	function netArc(x1, y1, x2, y2) {
-		var mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1;
-		var len = Math.sqrt(dx * dx + dy * dy) || 1, bow = Math.min(60, len * 0.18);
-		return 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + (mx - dy / len * bow).toFixed(1) + ','
-			+ (my + dx / len * bow).toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1);
-	}
-
 	/* The connections at a zoomed-in place that are not drawn, by kind; the
 	   kind with the worst member comes first, and the worst member first in it. */
 	var NET_KINDS = { refusal: 'Refusals', server: 'Servers', sip: 'SIP peers', pool: 'Databases', remote: 'Services', bus: 'Event bus' };
@@ -556,42 +549,18 @@
 		el.appendChild(wrap);
 
 		var placed = model.sites.filter(function (s) { return s.lat != null && s.lon != null; });
-		/* The pre-projected US atlas is Albers USA at scale 1300 centred in
-		   975 x 610 (us-atlas); points must be projected the same way. */
-		var usProj = d3.geoAlbersUsa().scale(1300).translate([487.5, 305]);
-		var isUS = placed.length > 0 && placed.every(function (s) { return usProj([s.lon, s.lat]) != null; });
-		var W = 975, H = isUS ? 610 : 520, project;
 		var stage = document.createElement('div');
 		stage.className = 'net__stage';
 		wrap.appendChild(stage);
 		var list = document.createElement('div');
 		list.className = 'net__list';
 		list.hidden = true;
-		var svg = d3.select(stage).append('svg').attr('class', 'net__map').attr('viewBox', '0 0 ' + W + ' ' + H)
-			.attr('preserveAspectRatio', 'xMidYMid meet').attr('role', 'img').attr('aria-label', 'Network map');
-		var zoom = svg.append('g');
-		if (isUS) {
-			var path = d3.geoPath();
-			zoom.append('path').attr('class', 'net-land').attr('d', path(topojson.feature(atlases.us, atlases.us.objects.nation)));
-			zoom.append('path').attr('class', 'net-borders')
-				.attr('d', path(topojson.mesh(atlases.us, atlases.us.objects.states, function (a, b) { return a !== b; })));
-			project = function (s) { return usProj([s.lon, s.lat]); };
-		} else {
-			var world = d3.geoNaturalEarth1().fitExtent([[8, 8], [W - 8, H - 8]], { type: 'Sphere' });
-			zoom.append('path').attr('class', 'net-land').attr('d', d3.geoPath(world)(topojson.feature(atlases.world, atlases.world.objects.land)));
-			project = function (s) { return world([s.lon, s.lat]); };
-		}
-
-		/* Places: sites close enough to overlap share one mark. */
-		var places = [], byName = {};
-		placed.forEach(function (s) {
-			var xy = project(s);
-			if (!xy) return;
-			var p = places.filter(function (q) { return Math.hypot(q.x - xy[0], q.y - xy[1]) < 18; })[0];
-			if (!p) { p = { x: xy[0], y: xy[1], sites: [] }; places.push(p); }
-			p.sites.push(s);
-			byName[s.name] = p;
-		});
+		/* The projection, land and shared marks are the portal's map base
+		   (/blade/portal/lib/blade-map.js), the same one Trace's route map uses. */
+		var base = BladeMap.canvas(stage, atlases, placed, 'Network map');
+		var svg = base.svg, zoom = base.layer, W = base.W, H = base.H;
+		var grouped = BladeMap.places(placed, base.project);
+		var places = grouped.list, byName = grouped.byName;
 		places.forEach(function (p) {
 			p.state = netWorst(p.sites.map(function (s) { return s.state; }));
 			p.key = p.sites.map(function (s) { return s.name; }).sort().join(' + ');
@@ -602,7 +571,7 @@
 		model.links.forEach(function (l) {
 			var a = byName[l.from], b = byName[l.to];
 			if (!a || !b || a === b) return;
-			zoom.append('path').attr('class', 'net-link').attr('d', netArc(a.x, a.y, b.x, b.y))
+			zoom.append('path').attr('class', 'net-link').attr('d', BladeMap.arc(a.x, a.y, b.x, b.y))
 				.style('stroke', netColor(l.state)).append('title').text(l.note);
 		});
 

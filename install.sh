@@ -63,6 +63,8 @@
 #   ./install.sh <name> wsl         Windows: set up WSL2 (systemd, mirrored network, firewall)
 #   ./install.sh <name> overload    wire OCCAS overload protection to the options service's verdict
 #   ./install.sh <name> ai          write the AI assistant settings (blade-ai.json) into the domain
+#   ./install.sh <name> geoip       fetch the network maps' geo-IP files when a month old
+#                                   (geoip --force: fetch it now)
 #   flags: -y/--yes (assume yes)  -n/--dry-run  --no-backup  --purge
 #   ./install.sh -v | --version     print the BLADE version
 #   ./install.sh -h
@@ -208,6 +210,7 @@ JUMP=""          # subcommand: wizard|preflight|install|uninstall|status|backup|
 ASSUME_YES=0     # -y/--yes: auto-answer every yesno prompt
 BACKUP=1         # snapshot before a domain teardown; --no-backup disables
 PURGE=0          # uninstall --purge: also product, dirs, user/group
+FORCE=0          # geoip --force: fetch the geo-IP file even when it is current
 KEEP_PROFILE=0   # set by the uninstall ladder so a reinstall can reuse the profile
 # First non-flag arg after <name> is the subcommand; flags may appear anywhere.
 for __a in "${@:${__rest_from}}"; do
@@ -217,6 +220,7 @@ for __a in "${@:${__rest_from}}"; do
         --no-backup)   BACKUP=0 ;;
         --backup)      BACKUP=1 ;;
         --purge|--all) PURGE=1 ;;
+        --force)       FORCE=1 ;;
         -*)            warn "ignoring unknown flag: ${__a}" ;;
         *)             [ -z "$JUMP" ] && JUMP="$__a" || warn "ignoring extra arg: ${__a}" ;;
     esac
@@ -694,9 +698,14 @@ load_profile() {
     NGX_FULLCHAIN="$(d nginx.tls.fullchain "")"
     NGX_PRIVKEY="$(d nginx.tls.privkey "")"
     NGX_MAXBODY="$(d nginx.client.max.body.size 500m)"
-    # on|off|auto — auto emits the naxsi includes only when the core ruleset is
-    # present (naxsi is a compiled nginx module + rule files: a separate prereq).
+    # on|learn|off|auto — on blocks on the apps vhost and learns on the admin
+    # vhost; learn only learns on both (a new site, before its whitelist is
+    # tuned); auto is on only when the core ruleset is present (naxsi is a
+    # compiled nginx module + rule files: a separate prereq).
     NGX_NAXSI="$(d nginx.naxsi auto)"
+    # The network maps' geo-IP files (the 'geo' row): blank downloads DB-IP's
+    # City Lite and ASN Lite; a directory copies them from there (air-gapped).
+    GEOIP_SOURCE="$(d geoip.source "")"
     # --- JMS event bus + analytics database (STEP 6 'jms' / 'db' / 'dbc' rows) -
     # The event-bus knobs feed services/events/notes/configure-messaging-jms.py;
     # the jdbc.* keys describe the operator's OWN database for jdbc/BladeAnalytics
@@ -1021,7 +1030,7 @@ EOF
     ask NGX_FULLCHAIN "  TLS fullchain PEM path"    "${NGX_FULLCHAIN:-${certbase:+/etc/letsencrypt/live/${certbase}/fullchain.pem}}"
     ask NGX_PRIVKEY   "  TLS private-key PEM path"  "${NGX_PRIVKEY:-${certbase:+/etc/letsencrypt/live/${certbase}/privkey.pem}}"
     ask NGX_MAXBODY   "  client_max_body_size (admin uploads)" "${NGX_MAXBODY:-500m}"
-    ask NGX_NAXSI     "  naxsi WAF includes (on|off|auto)" "${NGX_NAXSI:-auto}"
+    ask NGX_NAXSI     "  naxsi WAF includes (on|learn|off|auto)" "${NGX_NAXSI:-auto}"
     return 0
 }
 
@@ -1462,8 +1471,16 @@ save_profile() {
         echo "nginx.tls.fullchain=${NGX_FULLCHAIN}"
         echo "nginx.tls.privkey=${NGX_PRIVKEY}"
         echo "nginx.client.max.body.size=${NGX_MAXBODY}"
-        echo "# naxsi WAF includes: on|off|auto (auto = on only if naxsi_core.rules exists)"
+        echo "# naxsi WAF includes: on|learn|off|auto. on = block on the apps vhost, learn on"
+        echo "# admin; learn = learn on both; auto = on only if naxsi_core.rules exists."
         echo "nginx.naxsi=${NGX_NAXSI}"
+        echo ""
+        echo "# --- geo-IP file for the network maps (the 'geo' row) ------------------"
+        echo "# Blank: download DB-IP's IP to City Lite and ASN Lite (CC BY 4.0) into"
+        echo "# <domain>/geoip/. A directory holding dbip-city-lite*.mmdb[.gz] and"
+        echo "# dbip-asn-lite*.mmdb[.gz]: copy them from there, for a domain with no"
+        echo "# internet access. upgrade.sh refreshes them when they are a month old."
+        echo "geoip.source=${GEOIP_SOURCE}"
         echo ""
         echo "# --- JMS event bus + analytics database (the 'jms' / 'dbc' rows) --------"
         echo "# The event-bus resources (jms/BladeEventBusTopic + its error queue) are"
@@ -1624,6 +1641,9 @@ build_menu_rows() {
     if [ -n "$DB_URL" ]; then p_db=1; dbsum="${DB_DIALECT} · ${DB_URL}"; else p_db=-; dbsum="not configured — events hold on the topic"; fi
     _row phase  db  "Analytics database (jdbc/BladeAnalytics)" "$dbsum" "$p_db"
     _row action dbc "Create the analytics data source" "$([ "$a_dbc" = 1 ] && echo 'jdbc/BladeAnalytics')" "$a_dbc"
+    local geof="${DOMAINS_DIR}/${DOMAIN}/geoip/dbip-city-lite.mmdb" a_geo=0
+    [ -f "$geof" ] && a_geo=1
+    _row action geo "Fetch the geo-IP files for the network maps (DB-IP)" "$([ "$a_geo" = 1 ] && date -r "$geof" +'from %Y-%m-%d' 2>/dev/null || echo "${GEOIP_SOURCE:-download}")" "$a_geo"
     local a_ai=0; grep -qsE '"enabled" *: *true' "${DOMAINS_DIR}/${DOMAIN}/config/custom/vorpal/blade-ai.json" && a_ai=1
     local p_ai aisum
     if [ "$AI_ENABLED" = true ]; then p_ai=1; aisum="on · ${AI_MODEL}${AI_BASEURL:+ via ${AI_BASEURL}} · key $([ -n "$(read_prop "$WLS_SECRET" ai.apikey)" ] && echo set || echo 'not in profile')"
@@ -1685,6 +1705,7 @@ dispatch_row() {
         jms) do_jms               || true ;;
         db)  phase_db; _save ;;
         dbc) do_dbc               || true ;;
+        geo) do_geoip force       || true ;;
         ai)  phase_ai; _save ;;
         aiw) do_ai                || true ;;
         f) do_open_firewall || true ;;
@@ -5227,6 +5248,72 @@ PYDS
 # SerializedSystemIni, the same {AES} form the Configurator writes; the AdminServer
 # need not be running. The plaintext key reaches WLST in a mode-600 file in the
 # staged workdir (sudo drops the environment), which the script deletes on read.
+# The geo-IP files the dashboard locates network addresses with: DB-IP's IP
+# to City Lite (where an address is: its geoIpFile setting) and IP to ASN Lite
+# (the network that owns it: geoAsnFile), both .mmdb, CC BY 4.0 (the maps
+# credit them), a new edition monthly. They live in <domain>/geoip/, outside
+# config/, which WebLogic copies to every server. geoip.source blank downloads
+# this month's editions (last month's while this one is not out); a directory
+# copies dbip-city-lite*.mmdb[.gz] and dbip-asn-lite*.mmdb[.gz] from it, for a
+# domain with no internet access. Each file is replaced in one move, and the
+# dashboard reopens it when it changes.
+# $1=force: fetch even when the files are under a month old (the dashboard row
+# forces; upgrade.sh does not).
+do_geoip() {
+    local force="${1:-}" domhome="${DOMAINS_DIR}/${DOMAIN}" src="${GEOIP_SOURCE:-}"
+    local dir="${domhome}/geoip" kind target fresh=1
+    for kind in city asn; do
+        target="${dir}/dbip-${kind}-lite.mmdb"
+        as_install_user test -f "$target" && [ -n "$(as_install_user find "$target" -mtime -28 2>/dev/null)" ] || fresh=0
+    done
+    if [ -z "$force" ] && [ "$fresh" = 1 ]; then
+        ok "geo-IP files are current (under a month old): ${dir}"
+        return 0
+    fi
+    if [ "$DRY" = "on" ]; then
+        log "${C_DIM}  [dry-run] ${src:+copy from ${src}}${src:-download DB-IP City Lite and ASN Lite} -> ${dir}${C_RESET}"
+        return 0
+    fi
+    as_install_user test -d "${domhome}/config" || { warn "no domain at ${domhome}: create it first."; next_step c "create the cluster domain"; return 1; }
+    local work rc=0; work="$(mktemp -d /tmp/blade-geoip.XXXXXX)" || { warn "mktemp failed"; return 1; }
+    chmod 755 "$work"
+    for kind in city asn; do
+        local got="" m f
+        target="${dir}/dbip-${kind}-lite.mmdb"
+        rm -f "${work}/new.mmdb" "${work}/new.mmdb.gz"
+        if [ -n "$src" ]; then
+            f="$(ls -1 "${src%/}"/dbip-${kind}-lite*.mmdb* 2>/dev/null | sort | tail -1)"
+            case "$f" in
+                "") ;;
+                *.gz) gunzip -c "$f" > "${work}/new.mmdb" && got="$f" ;;
+                *)    cp "$f" "${work}/new.mmdb" && got="$f" ;;
+            esac
+        else
+            command -v curl >/dev/null 2>&1 || { warn "curl is not installed; set geoip.source to a directory of downloaded files."; rm -rf "$work"; return 1; }
+            for m in "$(date -u +%Y-%m)" "$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m 2>/dev/null || date -u -v-1m +%Y-%m)"; do
+                if curl -fsSL --max-time 900 -o "${work}/new.mmdb.gz" "https://download.db-ip.com/free/dbip-${kind}-lite-${m}.mmdb.gz" \
+                    && gunzip -c "${work}/new.mmdb.gz" > "${work}/new.mmdb"; then
+                    got="DB-IP ${kind} lite ${m}"; break
+                fi
+            done
+        fi
+        # An .mmdb ends with its metadata, marked by the bytes "\xab\xcd\xefMaxMind.com".
+        if [ -z "$got" ] || ! tail -c 200000 "${work}/new.mmdb" 2>/dev/null | grep -aq 'MaxMind.com'; then
+            warn "no ${kind} geo-IP file fetched${got:+ (${got} is not an .mmdb file)}; the maps keep the one they have."
+            rc=1; continue
+        fi
+        chmod 644 "${work}/new.mmdb"
+        if as_install_user mkdir -p "$dir" && as_install_user cp "${work}/new.mmdb" "${target}.new" \
+            && as_install_user mv -f "${target}.new" "$target"; then
+            ok "geo-IP ${kind} file: ${got} -> ${target} ($(du -h "$target" 2>/dev/null | cut -f1))"
+        else
+            warn "could not write ${target}."; rc=1
+        fi
+    done
+    rm -rf "$work"
+    return $rc
+}
+
 do_ai() {
     local cfgdir="${DOMAINS_DIR}/${DOMAIN}/config/custom/vorpal"
     local target="${cfgdir}/blade-ai.json" domhome="${DOMAINS_DIR}/${DOMAIN}"
@@ -6790,11 +6877,13 @@ render_nginx_conf() {
           fullchain="$6" privkey="$7" maxbody="$8" naxsi="$9"
     if [ "$naxsi" = auto ]; then [ -f /etc/nginx/naxsi_core.rules ] && naxsi=on || naxsi=off; fi
     local core_inc="" learn_inc="" block_inc=""
-    if [ "$naxsi" = on ]; then
-        core_inc="    include /etc/nginx/naxsi_core.rules;"
-        learn_inc="            include /etc/nginx/naxsi-learn.rules;"
-        block_inc="            include /etc/nginx/naxsi-block.rules;"
-    fi
+    case "$naxsi" in
+        on|learn)
+            core_inc="    include /etc/nginx/naxsi_core.rules;"
+            learn_inc="            include /etc/nginx/naxsi-learn.rules;"
+            # learn: the apps vhost only learns too, until its whitelist is tuned
+            if [ "$naxsi" = learn ]; then block_inc="$learn_inc"; else block_inc="            include /etc/nginx/naxsi-block.rules;"; fi ;;
+    esac
 
     # The proxy body shared by both vhosts. $1=scheme(https|http) $2=port
     # $3=optional WAF include line. Reads $backend from the enclosing scope.
@@ -6883,6 +6972,15 @@ EOF
     server {
         listen 443 ssl http2;
         server_name ${apps_sn};
+        # The portal is deployed on the AdminServer only, yet engine-tier pages
+        # load from it: the shared login page's styles and marks (assets,
+        # brand) and the shared page code (lib: the editor kit, the map, D3
+        # and its atlases).
+        location ~ ^/blade/portal/(assets|brand|lib)/ {
+EOF
+        _emit_location https "$admin_port" ""
+        cat <<'EOF'
+        }
         location / {
 EOF
         _emit_location https "$apps_port" "$block_inc"
@@ -7020,11 +7118,12 @@ else
         provision) _need_profile; load_profile; do_provision_engines; exit $? ;;
         jms)        _need_profile; load_profile; do_jms; exit $? ;;
         datasource) _need_profile; load_profile; do_dbc; exit $? ;;
+        geoip)      _need_profile; load_profile; do_geoip "$([ "$FORCE" = 1 ] && echo force)"; exit $? ;;
         wsl)        [ -f "$OCCAS_CONF" ] && load_profile; do_wsl; exit $? ;;
         overload)   _need_profile; load_profile; do_overload; exit $? ;;
         ai)         _need_profile; load_profile; do_ai; exit $? ;;
         ""|menu|dashboard) : ;;
-        *) die "unknown command '${JUMP}' — try: wizard, preflight, install, uninstall, status, backup, configure, provision, jms, datasource, wsl, overload, ai" ;;
+        *) die "unknown command '${JUMP}' — try: wizard, preflight, install, uninstall, status, backup, configure, provision, jms, datasource, geoip, wsl, overload, ai" ;;
     esac
     dashboard
 fi

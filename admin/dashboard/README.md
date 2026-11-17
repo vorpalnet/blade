@@ -159,9 +159,37 @@ Settings (Configurator, `blade-dashboard.json`):
 | --- | --- | --- |
 | `analyticsDataSource` | `jdbc/BladeAnalytics` | JNDI name of the analytics data source |
 | `historyDays` | `30` | days of history the overview cards cover |
+| `geoIpFile` | `geoip/dbip-city-lite.mmdb` | the geo-IP file that locates addresses no site claims, relative to the domain root |
+| `geoAsnFile` | `geoip/dbip-asn-lite.mmdb` | the geo-IP file that names the network owning each located address |
 
 Access needs one of the Admin, Operator, Deployer or Monitor roles, through the
 portal login.
 
-Charts are drawn with [D3](https://d3js.org), served from the WAR; see
-`src/main/webapp/vendor/THIRD-PARTY.md`.
+### Locating addresses
+
+The Network map places an address on the site that claims it in `sites`. Every other
+address it meets (a call's origin, a server that refused a leg, a balancer endpoint, a
+failing service) is recorded in the analytics table `BLADE_NETWORK_ADDRESS` and located,
+so it shows on the map without being typed in. A private address (10.x, 172.16/12,
+192.168.x) joins the site whose server saw it, or the cluster's site. A public address is
+looked up in a geo-IP file on the AdminServer's disk and drawn at its city, named
+"(located)". Trace's Route tab records and places the hops of the calls it shows the same
+way. A site in `sites` always claims first.
+
+Each located address also gets the network that owns it (its autonomous system, such as
+AS14618 Amazon.com, Inc.) and its reverse DNS name; Trace's Route tab shows them when a
+place is clicked. The geo-IP files are DB-IP's free IP to City Lite and IP to ASN Lite, in
+`.mmdb` form (CC BY 4.0; the maps credit them). A new edition comes out monthly.
+`./install.sh <env> geoip` fetches both into `<domain>/geoip/`, outside `config/`, which
+WebLogic copies to every server; the installer's `geo` row does the same, and
+`upgrade.sh` refreshes them when they are a month old. For a domain with no internet
+access, download them elsewhere and set the profile's `geoip.source` to the directory
+holding them (gzipped or not); the same commands copy them in.
+
+The dashboard reopens a file when it changes. Without them, addresses are still recorded,
+private ones are placed, and public ones wait for the files. The table comes from
+`upgrade.sh` (migrations 005 and 006).
+
+Charts are drawn with [D3](https://d3js.org), served from the portal WAR
+beside the map's atlases, never a CDN; see
+`admin/portal/src/main/webapp/lib/vendor/THIRD-PARTY.md`.

@@ -1,4 +1,4 @@
-package org.vorpal.blade.applications.dashboard;
+package org.vorpal.blade.framework.v3.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

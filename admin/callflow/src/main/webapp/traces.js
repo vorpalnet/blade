@@ -39,6 +39,8 @@
 		tabSeq: document.getElementById('tr-tab-seq'),
 		tabMsg: document.getElementById('tr-tab-msg'),
 		tabSrc: document.getElementById('tr-tab-src'),
+		tabRoute: document.getElementById('tr-tab-route'),
+		route: document.getElementById('tr-route'),
 		title: document.getElementById('tr-title'),
 		stepInfo: document.getElementById('tr-step-info'),
 		sourcePath: document.getElementById('tr-source-path'),
@@ -96,7 +98,7 @@
 	var selectedCall = null;   // sessionId
 	var selectedStep = null;   // index into the selected call's steps
 	var ladderCall = null;     // call currently drawn in the ladder (delegated clicks)
-	var activeTab = 'seq';     // which detail panel shows: seq | msg | src
+	var activeTab = 'seq';     // which detail panel shows: seq | msg | src | route
 	var sourceCache = {};      // "app|className" → source text
 	var autoTimer = null;
 
@@ -639,8 +641,10 @@
 		if (els.ladder) { els.ladder.hidden = name !== 'seq'; }
 		if (els.message) { els.message.hidden = name !== 'msg'; }
 		if (els.codePanel) { els.codePanel.hidden = name !== 'src'; }
+		if (els.route) { els.route.hidden = name !== 'route'; }
 		if (els.prettyTab) { els.prettyTab.hidden = name !== 'msg'; }
-		[['seq', els.tabSeq], ['msg', els.tabMsg], ['src', els.tabSrc]].forEach(function (t) {
+		if (name === 'route') { renderRoute(currentCall()); }
+		[['seq', els.tabSeq], ['msg', els.tabMsg], ['src', els.tabSrc], ['route', els.tabRoute]].forEach(function (t) {
 			if (!t[1]) { return; }
 			t[1].className = 'tr-tab' + (t[0] === name ? ' cf-active' : '');
 			t[1].setAttribute('aria-selected', t[0] === name ? 'true' : 'false');
@@ -665,6 +669,7 @@
 	function renderLadder(call) {
 		if (!els.ladder) { return; }
 		ladderCall = call || null;
+		renderRoute(call);
 		if (!call || !call.steps.length) {
 			els.ladder.innerHTML = '<p class="cf-muted vorpal-empty">Pick a call to see its sequence diagram.</p>';
 			return;
@@ -673,6 +678,392 @@
 
 		var onEl = els.ladder.querySelector ? els.ladder.querySelector('.tr-larrow-on') : null;
 		if (onEl && onEl.scrollIntoView) { onEl.scrollIntoView({ block: 'nearest' }); }
+	}
+
+	// ---- route map ----
+	// Where the call went: the places its messages passed through, read from
+	// their headers and placed on the dashboard's network sites by the server
+	// (api/traces/route, TraceRoute). Sent the steps this page holds, so it
+	// works the same for live, recorded and saved calls, with only the text
+	// this viewer was given. Fetched again when the call or its number of
+	// steps changes (a live call growing); selecting a step redraws from
+	// what was fetched. The legs are numbered in the order the call first
+	// took them, so order reads by number, and the selected step's leg is
+	// drawn heavier with its number bold: never by colour alone.
+	var route = { key: null, data: null, error: null, pending: null };
+
+	function routeKey(call) { return call.sessionId + '|' + call.steps.length; }
+
+	function renderRoute(call) {
+		var panel = els.route;
+		if (!panel || activeTab !== 'route') { return; }
+		if (!call || !call.steps.length) {
+			panel.innerHTML = '<p class="cf-muted vorpal-empty">Pick a call to see where it went.</p>';
+			return;
+		}
+		var key = routeKey(call);
+		if (route.key === key && !route.pending) { drawRoute(call); return; }
+		if (route.pending === key) { return; }
+		if (!route.key || route.key.split('|')[0] !== call.sessionId) {
+			panel.innerHTML = '<p class="cf-muted vorpal-empty">Placing the route…</p>';
+		}
+		route.pending = key;
+		var body = { steps: call.steps.map(function (s) {
+			return { server: s.server, direction: s.direction, kind: s.kind, message: s.message || null, peer: s.peer || null,
+				epochMillis: s.epochMillis };
+		}) };
+		fetch(API + '/traces/route', {
+			method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body)
+		}).then(function (r) {
+			if (!r.ok) { return r.text().then(function (t) { throw new Error((t || '').split('\n')[0] || 'HTTP ' + r.status); }); }
+			return r.json();
+		}).then(function (d) {
+			route = { key: key, data: d, error: null, pending: null };
+		}, function (e) {
+			route = { key: key, data: null, error: e.message || String(e), pending: null };
+		}).then(function () {
+			var c = currentCall();
+			if (c) { renderRoute(c); }
+		});
+	}
+
+	// "#3 b2bua → HTTP POST /call": a leg's first step, as the timeline names it.
+	function routeStepText(call, i) {
+		var s = call.steps[i];
+		if (!s) { return ''; }
+		return '#' + (i + 1) + ' ' + s.app + ' ' + (s.direction === 'in' ? '←' : '→') + ' ' + (isHttp(s) ? 'HTTP ' : '') + s.label;
+	}
+
+	// Every site the route touches is its own place, even one next door to
+	// another: a carrier's edge in the datacenter's own metro is a hop worth
+	// seeing. Marks that would sit on top of each other are spread in a ring
+	// when drawn (drawRouteMap). A located place is named for its city.
+	function routePlaces(sites, home) {
+		var places = [], of = {};
+		sites.filter(function (s) { return s.lat != null && s.lon != null; }).forEach(function (s) {
+			var p = { name: s.name, lat: s.lat, lon: s.lon, sites: [s], home: !!home[s.name], located: !!s.located,
+				label: s.name };
+			places.push(p);
+			of[s.name] = p;
+		});
+		return { list: places, of: of };
+	}
+
+	function drawRoute(call) {
+		var panel = els.route, d = route.data;
+		panel.innerHTML = '';
+		if (route.error) {
+			panel.innerHTML = '<p class="vorpal-error" role="alert">The route could not be placed: ' + escapeHtml(route.error) + '</p>';
+			return;
+		}
+		var hops = d.hops || [], legs = d.legs || [], sites = d.sites || [];
+		var hidden = (call.steps || []).some(function (s) { return s.contentHidden; });
+		if (!legs.length) {
+			panel.innerHTML = '<p class="cf-muted vorpal-empty">No addresses in this call\'s messages to place.'
+				+ (hidden ? ' Some of its messages are hidden from you.' : '') + '</p>';
+			return;
+		}
+		var home = {};
+		hops.forEach(function (h) { if (h.kind === 'server' && h.site) { home[h.site] = true; } });
+		var places = routePlaces(sites, home);
+		// A located place is named for what is there: its address (two at
+		// most), and the city it was located in.
+		places.list.forEach(function (p) {
+			if (!p.located) { return; }
+			var here = hops.filter(function (h) { return h.site === p.name; });
+			var at = here.map(function (h) { return h.address; });
+			var nets = here.map(function (h) { return h.detail && h.detail.asName; })
+				.filter(function (n, i, all) { return n && all.indexOf(n) === i; });
+			var city = p.name.replace(/ \(located\)$/, '');
+			p.label = (nets.length === 1 ? nets[0] : at.length && at.length <= 2 ? at.join(', ') : at.length + ' addresses') + ' · ' + city;
+			p.mapLabel = city;
+		});
+		var placeOf = function (h) { return h.site ? places.of[h.site] || null : null; };
+
+		// Three kinds of leg: between two places (numbered, drawn), inside one
+		// place, and to or from an address placed nowhere.
+		var between = [], inside = [], loose = [];
+		legs.forEach(function (l) {
+			var a = placeOf(hops[l.from]), b = placeOf(hops[l.to]);
+			if (a && b && a !== b) { between.push({ leg: l, from: a, to: b }); }
+			else if (a && b) { inside.push({ leg: l, place: a }); }
+			else { loose.push({ leg: l }); }
+		});
+		// One line per pair of places, numbered in the order the call first
+		// took it, pointing the way it went; it carries every leg between the
+		// two (a server named by its host name in one message and by its
+		// address in the next is one hop, not two). A line any HTTP leg took
+		// says HTTP, so a REST request reads apart from SIP in words.
+		var lines = [], byPair = {};
+		between.forEach(function (x) {
+			var k = x.from.name < x.to.name ? x.from.name + '\u0000' + x.to.name : x.to.name + '\u0000' + x.from.name;
+			if (!byPair[k]) { byPair[k] = { from: x.from, to: x.to, legs: [], n: lines.length + 1 }; lines.push(byPair[k]); }
+			byPair[k].legs.push(x);
+			if (hops[x.leg.from].kind === 'http' || hops[x.leg.to].kind === 'http') { byPair[k].http = true; }
+		});
+
+		var wrap = document.createElement('div');
+		wrap.className = 'tr-route-wrap';
+		panel.appendChild(wrap);
+		var left = document.createElement('div');
+		left.className = 'tr-route-left';
+		var right = document.createElement('div');
+		right.className = 'tr-route-right';
+		wrap.appendChild(left);
+		wrap.appendChild(right);
+
+		if (places.list.length && window.BladeMap && window.d3 && window.topojson) {
+			var stage = document.createElement('div');
+			stage.className = 'tr-route-map net__stage';
+			left.appendChild(stage);
+			BladeMap.atlases().then(function (atlases) {
+				if (stage.isConnected) {
+					drawRouteMap(stage, atlases, call, places.list, lines, function (p) {
+						selectedPlace = selectedPlace === p.name ? null : p.name;
+						drawRoute(call);
+					});
+				}
+			}, function (e) {
+				stage.textContent = 'The map could not be drawn: ' + (e.message || e);
+			});
+			var legend = document.createElement('div');
+			legend.className = 'tr-route-legend';
+			legend.innerHTML = '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><rect class="rt-site rt-site--home" x="-5" y="-5" width="10" height="10"></rect></svg>'
+				+ 'this domain\'s servers</span>'
+				+ '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><circle class="rt-site" r="5"></circle></svg>a configured site</span>'
+				+ '<span><svg width="12" height="12" viewBox="-7 -7 14 14"><path class="rt-site" d="M0,-6 L6,5 L-6,5 Z"></path></svg>'
+				+ 'located from its address</span>'
+				+ '<span>1, 2, 3: the order the call went between places</span>';
+			left.appendChild(legend);
+		} else if (!d.configured) {
+			left.appendChild(note('The dashboard has no network sites, so nothing can be put on a map. '
+				+ 'Sites are set in the dashboard\'s settings (sites); the hops are listed here.'));
+		} else {
+			left.appendChild(note('None of these hops is on a site with a location.'));
+		}
+
+		var head = function (text) {
+			var h = document.createElement('div');
+			h.className = 'cf-group-label vorpal-label';
+			h.textContent = text;
+			return h;
+		};
+		var row = function (l, n, sub, text) {
+			var a = hops[l.from], b = hops[l.to];
+			var btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'vorpal-list-item tr-route-leg' + (n ? '' : ' tr-route-leg--plain') + (l.step === selectedStep ? ' cf-active' : '');
+			if (l.step === selectedStep) { btn.setAttribute('aria-current', 'true'); }
+			btn.innerHTML = (n ? '<span class="tr-route-n"></span>' : '') + '<span class="tr-route-hop"></span><span class="vorpal-list-sub"></span>';
+			if (n) { btn.querySelector('.tr-route-n').textContent = n; }
+			btn.querySelector('.tr-route-hop').textContent = text || a.address + '  →  ' + b.address;
+			btn.querySelector('.vorpal-list-sub').textContent = sub + '  ·  first in ' + routeStepText(call, l.step);
+			btn.addEventListener('click', function () { selectStep(call, l.step); });
+			return btn;
+		};
+		var shown = selectedPlace && places.list.filter(function (p) { return p.name === selectedPlace; })[0];
+		if (shown) { right.appendChild(placeCard(shown, hops, sites)); }
+		else if (places.list.length) { right.appendChild(note('Click a place on the map for its details.')); }
+
+		// One list, in the order the call went: a line between two places at
+		// its first leg, numbered as on the map; a leg inside one place or to an
+		// address on no site where it happened, unnumbered.
+		var items = lines.map(function (line) { return { step: line.legs[0].leg.step, line: line }; })
+			.concat(inside.map(function (x) { return { step: x.leg.step, inside: x }; }))
+			.concat(loose.map(function (x) { return { step: x.leg.step, loose: x }; }));
+		items.forEach(function (it, i) { it.i = i; });
+		items.sort(function (a, b) { return a.step - b.step || a.i - b.i; });
+		var list = document.createElement('div');
+		list.className = 'tr-route-legs vorpal-list';
+		items.forEach(function (it) {
+			if (it.line) {
+				var line = it.line;
+				var pairs = line.legs.map(function (x) { return hops[x.leg.from].address + '  →  ' + hops[x.leg.to].address; })
+					.filter(function (t, i, all) { return all.indexOf(t) === i; });
+				var notes = line.legs.map(function (x) { return whereNote(hops[x.leg.from], hops[x.leg.to]); })
+					.filter(function (t, i, all) { return t && all.indexOf(t) === i; }).join('');
+				list.appendChild(row(line.legs[0].leg, line.n, (line.http ? 'HTTP  ·  ' : '') + line.from.label + '  →  ' + line.to.label + notes,
+					pairs.join('\n')));
+			} else if (it.inside) {
+				list.appendChild(row(it.inside.leg, null, 'inside ' + it.inside.place.label));
+			} else {
+				var a = hops[it.loose.leg.from], b = hops[it.loose.leg.to];
+				list.appendChild(row(it.loose.leg, null, (placeOf(a) ? placeOf(a).label : 'on no site') + '  →  '
+					+ (placeOf(b) ? placeOf(b).label : 'on no site') + whereNote(a, b)));
+			}
+		});
+		right.appendChild(list);
+
+		var unplaced = hops.filter(function (h) { return !h.site; }).map(function (h) { return h.address; });
+		if (unplaced.length && d.configured) {
+			right.appendChild(note('On no site: ' + unplaced.join(', ') + '. Each is placed once the dashboard '
+				+ 'locates it; adding an address to one of the dashboard\'s sites places it now.'));
+		}
+		// DB-IP's licence (CC BY 4.0) asks for this wherever its data is shown.
+		if (hops.some(function (h) { return /^db-ip/.test(h.located || ''); })) {
+			right.appendChild(note('IP geolocation by DB-IP (db-ip.com)'));
+		}
+		if (hidden) { right.appendChild(note('Some of this call\'s messages are hidden from you, so hops they name are missing.')); }
+	}
+
+	var selectedPlace = null; // the place whose details the Route tab shows
+
+	// A country's name from its ISO code, in the browser's language.
+	function countryName(code) {
+		if (!code) { return ''; }
+		try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'region' }).of(code) || code; }
+		catch (e) { return code; }
+	}
+
+	// One place's details, as rows of label and value: for each address the
+	// route met there, its host name, the network that owns it, where it is
+	// and how that was found, and when the domain first and last saw it; for
+	// a configured site, the site as the dashboard's settings describe it.
+	function placeCard(p, hops, sites) {
+		var card = document.createElement('section');
+		card.className = 'tr-route-card vorpal-panel';
+		var h = document.createElement('div');
+		h.className = 'tr-route-card-head';
+		h.innerHTML = '<strong></strong><button type="button" class="vorpal-btn vorpal-btn-secondary vorpal-btn-sm">Close</button>';
+		h.querySelector('strong').textContent = p.label;
+		h.querySelector('button').addEventListener('click', function () { selectedPlace = null; drawRoute(currentCall()); });
+		card.appendChild(h);
+		var table = function (rows) {
+			var dl = document.createElement('dl');
+			dl.className = 'tr-route-facts';
+			rows.filter(function (r) { return r[1] != null && r[1] !== ''; }).forEach(function (r) {
+				var dt = document.createElement('dt'), dd = document.createElement('dd');
+				dt.textContent = r[0];
+				dd.textContent = r[1];
+				dl.appendChild(dt);
+				dl.appendChild(dd);
+			});
+			return dl;
+		};
+		var site = sites.filter(function (s) { return s.name === p.name; })[0] || {};
+		if (!p.located) {
+			card.appendChild(table([
+				['Site', site.name + (p.home ? ' (this domain\'s servers)' : '')],
+				['Where', site.city],
+				['Coordinates', site.lat != null ? site.lat.toFixed(4) + ', ' + site.lon.toFixed(4) : ''],
+				['Roles', (site.roles || []).join(', ')],
+				['Placed by', 'the dashboard\'s sites setting']
+			]));
+		}
+		hops.filter(function (x) { return x.site === p.name && x.kind !== 'server'; }).forEach(function (x) {
+			var d = x.detail || {};
+			card.appendChild(table([
+				['Address', x.address],
+				['Host name', d.hostName],
+				['Network', d.asNumber ? 'AS' + d.asNumber + (d.asName ? ' · ' + d.asName : '') : d.asName],
+				['City', d.city],
+				['Region', d.region],
+				['Country', countryName(d.country)],
+				['Coordinates', d.lat != null ? Number(d.lat).toFixed(4) + ', ' + Number(d.lon).toFixed(4) : ''],
+				['Placed by', !x.located ? 'the dashboard\'s sites setting' : /^site /.test(x.located)
+					? 'a private address, at the site of the server that saw it' : x.located],
+				['First seen', d.firstSeen ? new Date(d.firstSeen).toLocaleString() : ''],
+				['Last seen', d.lastSeen ? new Date(d.lastSeen).toLocaleString() + (d.seenCount ? ' · seen ' + d.seenCount + ' times' : '') : '']
+			]));
+		});
+		var servers = hops.filter(function (x) { return x.site === p.name && x.kind === 'server'; }).map(function (x) { return x.address; });
+		if (servers.length) { card.appendChild(table([['Servers', servers.join(', ')]])); }
+		return card;
+	}
+
+	// How a leg's located ends were placed, when either was: ", Kansas City
+	// located by db-ip 2026-11".
+	function whereNote(a, b) {
+		var out = [a, b].filter(function (h) { return h.located; }).map(function (h) {
+			return /^site /.test(h.located) ? h.address + ' is a private address at its server\'s site'
+				: h.address + ' located by ' + h.located;
+		});
+		return out.length ? '  (' + out.join('; ') + ')' : '';
+	}
+
+	function note(text) {
+		var p = document.createElement('p');
+		p.className = 'cf-muted tr-route-note';
+		p.textContent = text;
+		return p;
+	}
+
+	function drawRouteMap(stage, atlases, call, places, lines, onPlace) {
+		var base = BladeMap.canvas(stage, atlases, places, 'Route map');
+		var layer = base.layer;
+		// Marks closer than NEAR share a centre and are spread around it, the
+		// site of this domain first; each name sits outside the ring.
+		var NEAR = 24, at = {};
+		var groups = [];
+		places.forEach(function (p) {
+			var c = base.project(p) || [0, 0];
+			var g = groups.filter(function (q) { return Math.hypot(q.x - c[0], q.y - c[1]) < NEAR; })[0];
+			if (!g) { g = { x: c[0], y: c[1], members: [] }; groups.push(g); }
+			g.members.push(p);
+		});
+		groups.forEach(function (g) {
+			g.members.sort(function (a, b) { return (b.home ? 1 : 0) - (a.home ? 1 : 0); });
+			// wide enough that a numbered line between two of them reads
+			var ring = 30 + 18 * g.members.length;
+			if (g.members.length > 1) {
+				layer.append('circle').attr('class', 'rt-cluster').attr('cx', g.x.toFixed(1)).attr('cy', g.y.toFixed(1))
+					.attr('r', ring + 16).append('title').text('These sites share one spot on the map; they are spread out to be read.');
+			}
+			g.members.forEach(function (p, i) {
+				if (g.members.length === 1) { at[p.name] = { x: g.x, y: g.y, angle: -Math.PI / 2 }; return; }
+				var angle = -Math.PI / 2 + 2 * Math.PI * i / g.members.length;
+				at[p.name] = { x: g.x + ring * Math.cos(angle), y: g.y + ring * Math.sin(angle), angle: angle, ring: true };
+			});
+		});
+		var xy = function (p) { var a = at[p.name]; return a ? [a.x, a.y] : [0, 0]; };
+		base.svg.insert('defs', ':first-child').append('marker').attr('id', 'rt-arrow')
+			.attr('viewBox', '0 0 10 10').attr('refX', 8).attr('refY', 5).attr('markerWidth', 6).attr('markerHeight', 6)
+			.attr('orient', 'auto').append('path').attr('class', 'rt-arrowhead').attr('d', 'M0,0 L10,5 L0,10 z');
+		var r = 13; // a line stops short of the marks it joins, so its arrow shows
+		lines.forEach(function (line) {
+			var a = xy(line.from), b = xy(line.to);
+			var dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+			var x1 = a[0] + dx / len * r, y1 = a[1] + dy / len * r, x2 = b[0] - dx / len * r, y2 = b[1] - dy / len * r;
+			var on = line.legs.some(function (x) { return x.leg.step === selectedStep; });
+			var first = line.legs[0].leg;
+			var g = layer.append('g').attr('class', 'rt-leg' + (on ? ' rt-leg--on' : ''));
+			g.append('path').attr('class', 'rt-line').attr('d', BladeMap.arc(x1, y1, x2, y2)).attr('marker-end', 'url(#rt-arrow)');
+			var mid = BladeMap.arcMid(x1, y1, x2, y2);
+			var label = line.n + (line.http ? ' · HTTP' : '');
+			var w = 12 + label.length * 7.5;
+			var t = g.append('g').attr('class', 'rt-num').attr('transform', 'translate(' + mid[0].toFixed(1) + ',' + mid[1].toFixed(1) + ')');
+			t.append('rect').attr('x', -w / 2).attr('y', -12).attr('width', w).attr('height', 24).attr('rx', 12);
+			t.append('text').attr('dy', '0.35em').text(label);
+			g.append('title').text(line.n + '. ' + line.from.label + ' → ' + line.to.label + (line.http ? ' (HTTP)' : '') + '\n'
+				+ line.legs.map(function (x) { return 'first in ' + routeStepText(call, x.leg.step); })
+					.filter(function (t, i, all) { return all.indexOf(t) === i; }).join('\n') + '\nClick to select the step.');
+			g.on('click', function () { selectStep(call, first.step); });
+		});
+		places.forEach(function (p) {
+			var here = xy(p);
+			var g = layer.append('g').attr('class', 'rt-place' + (p.name === selectedPlace ? ' rt-place--on' : ''))
+				.attr('transform', 'translate(' + here[0].toFixed(1) + ',' + here[1].toFixed(1) + ')');
+			g.append('circle').attr('class', 'rt-hit').attr('r', 18);
+			g.on('click', function () { if (onPlace) { onPlace(p); } });
+			if (p.home) {
+				g.append('rect').attr('class', 'rt-site rt-site--home').attr('x', -10).attr('y', -10).attr('width', 20).attr('height', 20);
+			} else if (p.located) {
+				g.append('path').attr('class', 'rt-site').attr('d', 'M0,-12 L11,9 L-11,9 Z');
+			} else {
+				g.append('circle').attr('class', 'rt-site').attr('r', 10);
+			}
+			// A lone mark is named above it (below it in the south half); a mark
+			// in a ring is named outward, away from its neighbours.
+			var spot = at[p.name] || {}, name = g.append('text').attr('class', 'rt-name').text(p.mapLabel || p.label);
+			if (spot.ring) {
+				var cx = Math.cos(spot.angle), cy = Math.sin(spot.angle);
+				name.attr('x', (cx * 22).toFixed(1)).attr('y', (cy * 22 + (cy > 0.3 ? 14 : cy < -0.3 ? -6 : 5)).toFixed(1))
+					.style('text-anchor', cx > 0.3 ? 'start' : cx < -0.3 ? 'end' : 'middle');
+			} else {
+				name.attr('y', xy(p)[1] < base.H / 2 ? -18 : 28);
+			}
+			g.append('title').text(p.label + '\nClick for its details.');
+		});
 	}
 
 	// A recorded call opens on what went wrong; the sequence diagram is below it.
@@ -1440,7 +1831,7 @@
 	}
 
 	// Detail-view tabs.
-	[['seq', els.tabSeq], ['msg', els.tabMsg], ['src', els.tabSrc]].forEach(function (t) {
+	[['seq', els.tabSeq], ['msg', els.tabMsg], ['src', els.tabSrc], ['route', els.tabRoute]].forEach(function (t) {
 		if (t[1]) { t[1].addEventListener('click', function () { setTab(t[0]); }); }
 	});
 

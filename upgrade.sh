@@ -16,7 +16,9 @@
 #   1. preflight   the profile, the domain, the checkout
 #   2. build       ./build.sh
 #   3. resources   the JMS event bus and the analytics data source
-#                  (install.sh's 'jms' and 'datasource', both re-runnable)
+#                  (install.sh's 'jms' and 'datasource', both re-runnable),
+#                  and the network maps' geo-IP file when it is a month old
+#                  (install.sh's 'geoip'; a failure only warns)
 #   4. database    SchemaUpgrade: the schema on an empty database, the
 #                  migrations it has not had, the views when they changed,
 #                  then each directory in the profile's upgrade.sql.modules
@@ -130,6 +132,8 @@ if [ -n "$SQL_OUT" ]; then
 else
     "${SCRIPT_DIR}/install.sh" "$ENV_NAME" jms ${DRYFLAG:+"$DRYFLAG"} || die "the JMS event bus could not be reconciled (above)."
     "${SCRIPT_DIR}/install.sh" "$ENV_NAME" datasource ${DRYFLAG:+"$DRYFLAG"} || die "the analytics data source could not be reconciled (above)."
+    # The maps work without it, so a fetch that fails (no internet) only warns.
+    "${SCRIPT_DIR}/install.sh" "$ENV_NAME" geoip ${DRYFLAG:+"$DRYFLAG"} || warn "the geo-IP file was not refreshed (above); the maps keep the one they have."
 fi
 
 # --- 4. database -------------------------------------------------------------

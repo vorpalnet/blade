@@ -200,6 +200,56 @@ public class TracesAPI {
 		}
 	}
 
+	/// One call's route through the network, placed on the dashboard's sites
+	/// ([TraceRoute], [DashboardSites]). The body is the call's steps as the
+	/// page holds them, `{"steps":[{"server","direction","kind","message","peer"}]}`,
+	/// in time order: whatever the call's source (live, recorded, saved or a
+	/// snapshot), and only the text this viewer was already given.
+	@POST
+	@javax.ws.rs.Path("/route")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	@Operation(summary = "Place one call's route on the dashboard's network sites.")
+	public Response route(String body) {
+		try {
+			JsonNode steps = mapper.readTree(body == null || body.isEmpty() ? "{}" : body).get("steps");
+			if (steps != null && !steps.isArray()) {
+				return bad("steps is a list");
+			}
+			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.read();
+			ObjectNode route = TraceRoute.of(steps, sites, mapper);
+			located(route, sites);
+			return Response.ok(route.toString()).build();
+		} catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+			return bad("The body is not JSON: " + e.getOriginalMessage());
+		} catch (Exception e) {
+			return error(e);
+		}
+	}
+
+	/// Record the route's hops no site claims in the analytics database, and
+	/// place those the dashboard has located ([TraceRoute#placeLocated]). A
+	/// hop seen here for the first time is located on the dashboard's next
+	/// pass. A database without the table yet (upgrade.sh not run) places
+	/// nothing more, and the route is still shown.
+	private void located(ObjectNode route, java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites) {
+		List<org.vorpal.blade.framework.v3.net.NetworkAddresses.Seen> hops = TraceRoute.unplaced(route);
+		if (hops.isEmpty()) {
+			return;
+		}
+		try {
+			CallflowSettings settings = CallflowStartup.settings();
+			javax.sql.DataSource ds = (javax.sql.DataSource) new javax.naming.InitialContext()
+					.lookup(settings == null ? "jdbc/BladeAnalytics" : settings.getAnalyticsDataSource());
+			org.vorpal.blade.framework.v3.net.NetworkAddresses.seen(ds, hops);
+			List<String> addresses = new ArrayList<>();
+			hops.forEach(h -> addresses.add(h.address));
+			TraceRoute.placeLocated(route, org.vorpal.blade.framework.v3.net.NetworkAddresses.located(ds, addresses), sites);
+		} catch (Exception e) {
+			log.log(Level.FINE, "locating route hops failed", e);
+		}
+	}
+
 	/// The calls saved on this host, newest first: `{"calls":[{"id", "savedAt",
 	/// "savedBy", "firstMillis", "steps", "apps"}]}`. See [SavedCalls].
 	@GET
