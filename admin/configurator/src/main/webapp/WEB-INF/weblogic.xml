@@ -16,7 +16,7 @@
 	<wls:session-descriptor>
 		<wls:timeout-secs>3600</wls:timeout-secs>
 		<wls:invalidation-interval-secs>60</wls:invalidation-interval-secs>
-		<wls:cookie-name>BLADEADMINSESSION</wls:cookie-name>
+		<wls:cookie-name>JSESSIONID</wls:cookie-name>
 		<wls:cookie-path>/</wls:cookie-path>
 		<wls:cookie-max-age-secs>-1</wls:cookie-max-age-secs>
 		<wls:url-rewriting-enabled>false</wls:url-rewriting-enabled>

@@ -10,33 +10,38 @@
 	</welcome-file-list>
 
 	<!--
-	  Who is asking: OidcLoginFilter signs the browser in with the deployment's
-	  OpenID Connect provider when WEB-INF/blade-oidc.properties is present
-	  (deploy.sh adds it), so a meeting participant needs no WebLogic account; a
-	  WAR deployed without the file falls back to the container's login named
-	  below. What they may have: the token endpoint mints only for a BLADE admin
-	  role or a configured participant role, and only their own address unless
-	  they are an Admin (TokenResource).
-	  There is deliberately no auth-constraint. The container checks one before
-	  any filter runs, so a constraint would demand the container's own login of
-	  every browser and the OpenID sign-in could never start.
-	  Two paths stay public. The key set: the webrtc service fetches it from the
-	  engine tier, where it has no session; an IdP's JWKS is public for the same
-	  reason, and the private key never leaves this JVM. And the container's login
-	  form, which must answer before anyone is signed in.
+	  Who is asking: the container's login (the login-config below), which takes
+	  a WebLogic account, an identity-domain account where the realm has the
+	  Oracle Identity Cloud Integrator, or a SAML 2.0 sign-in.
+	  What they may have: the token endpoint mints only for a BLADE admin role or
+	  a configured participant role, and only their own address unless they are
+	  an Admin (TokenResource).
 	-->
-	<filter>
-		<filter-name>OidcLoginFilter</filter-name>
-		<filter-class>org.vorpal.blade.framework.v3.security.OidcLoginFilter</filter-class>
-		<init-param>
-			<param-name>publicPaths</param-name>
-			<param-value>/api/v1/jwks.json,/login/*</param-value>
-		</init-param>
-	</filter>
-	<filter-mapping>
-		<filter-name>OidcLoginFilter</filter-name>
-		<url-pattern>/*</url-pattern>
-	</filter-mapping>
+	<!-- Two paths are public. The key set: the webrtc service fetches it from the
+	     engine tier, where it has no session; the private key never leaves this
+	     JVM. And the login form, which answers before anyone is signed in. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>public</web-resource-name>
+			<url-pattern>/api/v1/jwks.json</url-pattern>
+			<url-pattern>/login/*</url-pattern>
+		</web-resource-collection>
+	</security-constraint>
+
+	<!-- Everything else needs a sign-in, by any of the container's doors: the
+	     login form, a client certificate, or a SAML 2.0 sign-in where the
+	     AdminServer is a SAML service provider. "**" is any signed-in person,
+	     not a role: what they may see is still the application's own rule. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>app</web-resource-name>
+			<url-pattern>/*</url-pattern>
+		</web-resource-collection>
+		<auth-constraint>
+			<role-name>**</role-name>
+		</auth-constraint>
+	</security-constraint>
+
 	<login-config>
 		<auth-method>CLIENT-CERT,FORM</auth-method>
 		<realm-name>default</realm-name>

@@ -19,7 +19,7 @@
 	     tier. See memory: reference_wls_webapp_sso.md. -->
 	<wls:session-descriptor>
 		<wls:timeout-secs>3600</wls:timeout-secs>
-		<wls:cookie-name>BLADEADMINSESSION</wls:cookie-name>
+		<wls:cookie-name>JSESSIONID</wls:cookie-name>
 		<wls:cookie-path>/</wls:cookie-path>
 		<wls:url-rewriting-enabled>false</wls:url-rewriting-enabled>
 	</wls:session-descriptor>

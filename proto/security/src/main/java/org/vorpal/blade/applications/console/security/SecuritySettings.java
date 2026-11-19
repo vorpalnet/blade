@@ -46,12 +46,12 @@ public class SecuritySettings extends Configuration implements Serializable, org
 		this.jwt = (jwt == null) ? new JwtAuthConfig() : jwt;
 	}
 
-	@JsonPropertyDescription("Who may see, hear, export or unredact call content. An ordered list of rules; the first that is about this caller, about this record, and grants the permission asked for decides. An empty list refuses everything; access set to null lets every signed-in user in.")
+	@JsonPropertyDescription("Who may see, hear, export or unredact call content. An ordered list of rules; the first that is about this caller, about this record, and grants the permission asked for decides. An empty list refuses everything; access set to null leaves it to the WebLogic administrators.")
 	public AccessPolicy getAccess() {
 		return access;
 	}
 
 	public void setAccess(AccessPolicy access) {
-		this.access = access; // null: no policy, which is open (AccessSettings)
+		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
 	}
 }

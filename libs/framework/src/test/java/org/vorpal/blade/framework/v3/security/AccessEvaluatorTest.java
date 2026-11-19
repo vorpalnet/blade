@@ -63,12 +63,11 @@ class AccessEvaluatorTest {
 	class DeniesByDefault {
 
 		@Test
-		@DisplayName("no policy is open to a signed-in caller, and to no one else")
-		void nullPolicyIsOpen() {
+		@DisplayName("a null policy denies, and says the policy is missing rather than that no rule matched")
+		void nullPolicyDenies() {
 			AccessDecision decision = new AccessEvaluator(null).evaluate(caller("alice"), DataPermission.PLAY, null);
-			assertTrue(decision.isAllowed());
-			assertEquals("no access policy is set, so access is open", decision.getRule());
-			assertFalse(new AccessEvaluator(null).evaluate(null, DataPermission.PLAY, null).isAllowed());
+			assertFalse(decision.isAllowed());
+			assertEquals("no access policy is loaded", decision.getReason());
 		}
 
 		@Test

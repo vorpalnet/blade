@@ -46,8 +46,8 @@ declared in `opens.json`, which the dashboard reads.
 
 ## Sign-in
 
-The WebLogic login, or the identity domain when `~/.blade/<env>/oidc.properties` exists:
-`deploy.sh` adds it to the WAR, as for the dashboard. Anyone signed in reads what the
+WebLogic's, like every admin application: the login form, or SAML 2.0 where the
+AdminServer is a service provider. Anyone signed in reads what the
 grants and policy below allow. Arming, clearing, saving and the Source tab need a WebLogic
 admin role (Admin, Operator, Deployer or Monitor), checked on the server.
 

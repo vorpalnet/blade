@@ -98,14 +98,15 @@ class TraceAccessTest {
 	}
 
 	@Test
-	void withoutContentTheShapeStaysAndTheTextGoes() throws Exception {
+	void withoutContentTheTroubleshootingViewMasksWhoItWasAbout() throws Exception {
 		ObjectNode out = traces();
 		viewer(false, grant("*", "*")).apply(out);
 		List<String> m = messages(out);
 		assertEquals(6, m.size());
 		for (String s : m) {
-			assertTrue(s.endsWith(":null"), s);
+			assertFalse(s.contains("+1555"), "no caller's number: " + s);
 		}
+		assertTrue(m.contains("C1:INVITE sip:•••@x"), "the message is shown, masked");
 		assertFalse(out.path("sources").get(1).has("parties"));
 		assertTrue(out.path(TraceAccess.CONTENT_HIDDEN).asBoolean());
 	}
@@ -166,8 +167,8 @@ class TraceAccessTest {
 		radiology.put("department", "radiology");
 		ObjectNode out = traces();
 		new TraceAccess(reading(radiology, Access.of(Arrays.asList(grant("tenant_001", "*")))), "ashburn").apply(out);
-		assertEquals(Arrays.asList("C1:POST /call", "C1:INVITE sip:+1555@x", "C1:null", "C1:null"), messages(out),
-				"radiology's text and the call's HTTP step; sales' part shown without its text; tenant_002 not at all");
+		assertEquals(Arrays.asList("C1:POST /call", "C1:INVITE sip:+1555@x", "C1:INVITE sip:•••@x", "C1:null"), messages(out),
+				"radiology's text and the call's HTTP step; sales' part in the troubleshooting view; tenant_002 not at all");
 		assertTrue(out.path("sources").get(1).has("parties"), "the recorded part is radiology's: parties kept");
 		assertTrue(out.path(TraceAccess.CONTENT_HIDDEN).asBoolean(), "sales' text was taken out");
 		assertFalse(new TraceAccess(reading(radiology, Access.all()), "ashburn").seesContent(),
@@ -185,10 +186,10 @@ class TraceAccessTest {
 		List<String> marks = new ArrayList<>();
 		for (JsonNode src : out.path("sources")) {
 			for (JsonNode step : src.path("steps")) {
-				marks.add(step.path("message").isNull() + "=" + step.path(TraceAccess.CONTENT_HIDDEN).asBoolean());
+				marks.add(step.path(TraceAccess.MASKED).asBoolean() + "=" + step.path(TraceAccess.CONTENT_HIDDEN).asBoolean());
 			}
 		}
 		assertEquals(Arrays.asList("false=false", "false=false", "true=true", "false=false"), marks,
-				"only sales' step, whose text was taken out, carries the mark; the recorded radiology step has no text and no mark");
+				"only sales' step, shown masked, carries both marks; the recorded radiology step has no text and no mark");
 	}
 }

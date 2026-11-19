@@ -186,8 +186,16 @@
 
 		function render(calls) {
 			var call = want ? calls.find(function (c) { return c.sessionId === want; }) : null;
-			if (call) { renderReport(call); return; }
-			renderPicker(calls, want);
+			if (!call) { renderPicker(calls, want); return; }
+			// The printed page leaves with callers' numbers in it: it is written
+			// in the access log first, and not shown when that fails.
+			fetch('api/traces/exported?as=print&calls=' + encodeURIComponent(call.sessionId), { headers: { Accept: 'application/json' } })
+				.then(function (r) { if (!r.ok) { throw new Error('the access log did not record it (HTTP ' + r.status + ')'); } })
+				.then(function () { renderReport(call); })
+				.catch(function (err) {
+					document.getElementById('rpt-sub').textContent = 'not shown';
+					document.getElementById('rpt-body').textContent = 'The report was not shown: ' + err.message + '.';
+				});
 		}
 
 		// No ?session= (or a stale one): list the captured calls to pick from.
@@ -223,7 +231,9 @@
 			var from = partyHeader(call, 'from', 'f');
 			var to = partyHeader(call, 'to', 't');
 
-			var h = '<h2>Call Summary</h2><dl class="kv">';
+			// The route first: where the call went is what a reader looks for.
+			var h = '<h2>Route</h2><div id="rpt-route" class="unavail">Placing the route&hellip;</div>';
+			h += '<h2>Call Summary</h2><dl class="kv">';
 			function row(k, v, mono) {
 				if (v) { h += '<dt>' + he(k) + '</dt><dd' + (mono ? ' class="mono"' : '') + '>' + he(v) + '</dd>'; }
 			}
@@ -238,9 +248,11 @@
 
 			h += '<h2>Sequence Diagram</h2><div class="ladder-wrap">' + ladderSvg(call, -1) + '</div>';
 
-			h += '<h2>Route</h2><div id="rpt-route" class="unavail">Placing the route&hellip;</div>';
 
 			h += '<h2>Message Detail</h2>';
+			if (steps.some(function (s) { return s.masked; })) {
+				h += '<p class="muted">Troubleshooting view: callers\' numbers, names, identity headers and non-SDP bodies are masked (•••).</p>';
+			}
 			steps.forEach(function (s, i) {
 				var dirWord = s.direction === 'in' ? 'received by' : 'sent by';
 				var src = isHttp(s) ? httpSource(s)
@@ -253,7 +265,7 @@
 					+ ' &middot; ' + he(hhmmss(s.epochMillis))
 					+ (s.server ? ' &middot; recorded on ' + he(s.server) : '') + '</div>'
 					+ (src ? '<div class="step-src mono">' + he(src) + '</div>' : '')
-					+ '<pre class="mono">' + (s.message ? messageHtml(s.message) : '(no raw message was recorded for this step)') + '</pre>'
+					+ '<pre class="mono">' + (s.message ? messageHtml(s.message) : s.trimmed ? '(not kept: a saved call keeps troubleshooting details only)' : '(no raw message was recorded for this step)') + '</pre>'
 					+ '</div>';
 			});
 

@@ -49,16 +49,24 @@
 					<button id="tr-src-saved" type="button" aria-pressed="false"
 						title="Calls saved on the server with Save Call, filed by Vorpal-ID.">Saved</button>
 				</div>
+				<button id="tr-refresh" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm tr-refresh"
+					title="Read the calls again now. Live also updates every 5 seconds.">Refresh</button>
 				<form id="tr-arm-form" class="tr-arm-form">
 					<label class="vorpal-field"><span class="vorpal-label">Match</span>
 						<select id="tr-attribute" class="vorpal-input">
 							<option value="From" selected>From</option>
 							<option value="To">To</option>
+							<option value="Request-URI">Request-URI</option>
+							<option value="__other__">Other header</option>
 						</select>
 					</label>
-					<label class="vorpal-field"><span class="vorpal-label">Number</span>
-						<input id="tr-pattern" class="vorpal-input vorpal-mono" type="text" placeholder="5551234" required
-							title="The number, or part of it: digits match anywhere in the header. A regular expression works too.">
+					<label id="tr-attribute-other-field" class="vorpal-field" hidden><span class="vorpal-label">Header</span>
+						<input id="tr-attribute-other" class="vorpal-input" type="text" placeholder="X-Customer-Id"
+							pattern="[A-Za-z0-9!#$%&'*+.^_`|~-]+" title="The name of the header to match.">
+					</label>
+					<label class="vorpal-field"><span class="vorpal-label">Regular Expression</span>
+						<input id="tr-pattern" class="vorpal-input vorpal-mono" type="text" placeholder=".*5551234.*" required
+							title="Matched against the header's whole value. Plain digits match anywhere in it.">
 					</label>
 					<label class="vorpal-field"><span class="vorpal-label">For</span>
 						<select id="tr-minutes" class="vorpal-input" title="The rule stops catching new calls after this; calls it caught stay in the list.">
@@ -163,7 +171,7 @@
 						<button id="tr-like" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
 							title="Fill in a rule that catches the next call from the same number. You press Arm.">Trace the next call like this</button>
 						<button id="tr-keep" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden
-							title="Keep this call on the server under its Vorpal-ID, with the source behind each step, to reopen from Saved Calls.">Save Call</button>
+							title="Keep this call's troubleshooting details on the server under its Vorpal-ID: timing, route, verdict and the source behind each step, never message text or callers' numbers.">Save Call</button>
 						<button id="tr-forget" type="button" class="tr-btn vorpal-btn vorpal-btn-danger vorpal-btn-sm" hidden
 							title="Delete this saved call from the server.">Delete Saved Call</button>
 						<button id="tr-report" type="button" class="tr-btn vorpal-btn vorpal-btn-secondary vorpal-btn-sm" hidden

@@ -11,7 +11,7 @@
 ///
 /// JAX-RS is rooted at `/api` ([RestApplication]); the dashboard itself is
 /// static (`console.html` + `console.js`), chromed by the portal brand and
-/// protected by the shared `BLADEADMINSESSION` FORM auth. [TestConsoleStartup]
+/// protected by the shared `JSESSIONID` FORM auth. [TestConsoleStartup]
 /// registers the [TestConsoleSettings] SettingsManager so the app appears on
 /// the Admin Portal launcher deck.
 package org.vorpal.blade.applications.testconsole;

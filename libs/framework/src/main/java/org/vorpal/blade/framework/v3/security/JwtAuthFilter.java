@@ -21,7 +21,7 @@ import javax.ws.rs.ext.Provider;
 /// `Authorization: Bearer <jwt>` header *and* only when JWT auth is enabled in
 /// config. In every other case it does nothing and lets the container FORM
 /// (browser) / BASIC (CLI) login handle the request — so dropping this filter
-/// into an app never breaks the existing login or the `BLADEADMINSESSION` SSO
+/// into an app never breaks the existing login or the `JSESSIONID` SSO
 /// cookie. Turning JWT on or off is a config flag, not a redeploy.
 ///
 /// **Where the config comes from.** This filter lives in the framework jar so

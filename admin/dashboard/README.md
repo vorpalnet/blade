@@ -112,12 +112,13 @@ files were pushed or saved. Hover a row for every change with its time. Restarts
 minute samples; configuration changes from `v_config_changes`, and the operations history from
 `v_ops_events`. Both need the analytics service on the framework that persists those events.
 
-**Who sees what.** Sign-in is the deployment's OpenID Connect provider when
-`blade-oidc.properties` is deployed with the WAR, the WebLogic login otherwise. The grants in
+**Who sees what.** Sign-in is WebLogic's, like every admin application: the login form, or
+SAML 2.0 where the AdminServer is a service provider, and an identity-domain account works
+wherever the realm has the Oracle Identity Cloud Integrator (see [SECURITY.md](../../SECURITY.md)). The grants in
 the dashboard's settings then decide, per group, which domains' servers and which tenants' and
 departments' calls are shown. A department sees only its own parts of a call. The grants start
-out as the four WebLogic admin roles seeing everything; `"grants": null` shows everything to
-everyone signed in, and an empty list shows nothing. Individual calls and what was said are a separate
+out as the four WebLogic admin roles seeing everything; `"grants": null` does the same, and an
+empty list shows nothing. Individual calls and what was said are a separate
 question, answered by the `access` policy: a rule granting `phi:transcript`, the same rules the
 Recordings app reads. It starts out granting it to the four WebLogic administrator groups,
 signed in through WebLogic (`signIn: weblogic`): an identity domain's own `Administrators`

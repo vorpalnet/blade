@@ -192,11 +192,10 @@ public class Access {
 	/// What the person making `req` may see: the calls their groups'
 	/// `grants` show, and the content `policy` grants them.
 	///
-	/// No grants (null) shows every call to everyone signed in, and an empty
-	/// list shows none ([GrantSettings]). Content comes from the policy: no
-	/// policy (null) is open, and an empty one grants none
-	/// ([AccessSettings]). Applications that guard calls start with
-	/// [#defaultGrants] and [#defaultPolicy], so null is never an accident.
+	/// No grants (null) shows every call to a viewer in a WebLogic admin role
+	/// and none to anyone else; an empty list shows none ([GrantSettings]).
+	/// Content comes from `policy`, which callers resolve with
+	/// [AccessSettings#policyOf], so a missing one is the administrators'.
 	///
 	/// A grant's group is held when the request is in that role, or the
 	/// signed-in subject is in that group, so a grant and a policy rule can
@@ -205,8 +204,14 @@ public class Access {
 		SubjectAttributes subject = SubjectAttributes.of(req);
 		Access scope;
 		if (grants == null) {
-			Access every = all();
-			scope = new Access(every.rules, every.platform, null, null, true);
+			scope = Access.of(Collections.<Grant>emptyList());
+			for (String role : ADMIN_ROLES) {
+				if (req.isUserInRole(role)) {
+					Access every = all();
+					scope = new Access(every.rules, every.platform, null, null, true);
+					break;
+				}
+			}
 		} else {
 			List<Grant> held = new ArrayList<>();
 			for (Grant g : grants) {
@@ -227,7 +232,7 @@ public class Access {
 			return of(Collections.<Grant>emptyList()).withContent(SubjectAttributes.of(req),
 					AccessSettings.evaluator(null));
 		}
-		return forRequest(req, settings.getGrants(), settings.getAccess());
+		return forRequest(req, settings.getGrants(), AccessSettings.policyOf(settings));
 	}
 
 	/// A grant's list as a set: null for [#ALL], empty for none.
@@ -326,8 +331,7 @@ public class Access {
 		}
 		lines.add("Servers: " + (access.platform == null ? "all domains"
 				: access.platform.isEmpty() ? "none" : String.join(", ", access.platform)));
-		lines.add("Transcripts and callers: " + (!access.seesContent() ? "no"
-				: access.policy != null && access.policy.isOpen() ? "yes (no access policy)" : "yes"));
+		lines.add("Transcripts and callers: " + (access.seesContent() ? "yes" : "no"));
 		return lines;
 	}
 

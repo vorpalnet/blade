@@ -53,7 +53,11 @@ function aggregate(sources) {
 				className: s.className, methodName: s.methodName, line: s.line,
 				message: s.message, peer: s.peer, leg: s.leg,
 				// the server withheld this step's text (Save needs none withheld)
-				contentHidden: !!s.contentHidden
+				contentHidden: !!s.contentHidden,
+				// a saved call keeps troubleshooting details only, no text
+				trimmed: !!s.trimmed,
+				// the troubleshooting view: shown, with who it was about masked
+				masked: !!s.masked
 			});
 		});
 	});

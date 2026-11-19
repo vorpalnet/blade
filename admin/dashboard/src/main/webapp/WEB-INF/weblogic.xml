@@ -15,7 +15,7 @@
 
 	<wls:session-descriptor>
 		<wls:timeout-secs>3600</wls:timeout-secs>
-		<wls:cookie-name>BLADEADMINSESSION</wls:cookie-name>
+		<wls:cookie-name>JSESSIONID</wls:cookie-name>
 		<wls:cookie-path>/</wls:cookie-path>
 		<!-- Persist sessions to disk so a redeploy of this app does not log the
 		     operator out: WLS serializes active sessions and restores them when

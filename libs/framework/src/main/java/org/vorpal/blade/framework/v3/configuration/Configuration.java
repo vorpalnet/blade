@@ -17,12 +17,13 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 /// [SettingsManager], which hands every load to
 /// [org.vorpal.blade.framework.v3.crud.CrudHook]. The section is absent unless
 /// configured, and an absent section costs one null check per message sent.
-@JsonPropertyOrder({ "version", "notes", "logging", "session", "analytics", "events", "crud" })
+@JsonPropertyOrder({ "version", "notes", "logging", "session", "analytics", "events", "crud", "requireSignIn" })
 public class Configuration extends org.vorpal.blade.framework.v2.config.Configuration
 		implements CrudCapable, Serializable {
 	private static final long serialVersionUID = 1L;
 
 	protected Crud crud;
+	protected Boolean requireSignIn;
 
 	@Override
 	@JsonInclude(JsonInclude.Include.NON_NULL)
@@ -33,5 +34,18 @@ public class Configuration extends org.vorpal.blade.framework.v2.config.Configur
 
 	public void setCrud(Crud crud) {
 		this.crud = crud;
+	}
+
+	/// Whether every HTTP caller must sign in; see
+	/// [org.vorpal.blade.framework.v3.security.RequireSignInFilter]. Absent
+	/// (the default) is off, and an existing file keeps no new field.
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	@JsonPropertyDescription("Ask every HTTP caller of this application to sign in, whatever its web.xml leaves open. CORS preflights (OPTIONS) and the OpenAPI document still pass. Off unless true; takes effect on Publish, no redeploy.")
+	public Boolean getRequireSignIn() {
+		return requireSignIn;
+	}
+
+	public void setRequireSignIn(Boolean requireSignIn) {
+		this.requireSignIn = requireSignIn;
 	}
 }

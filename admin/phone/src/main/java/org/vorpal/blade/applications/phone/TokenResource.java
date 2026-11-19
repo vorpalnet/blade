@@ -28,7 +28,7 @@ import org.vorpal.blade.framework.v3.security.JwtIssuer;
 /// ## Why the page needs a token at all
 ///
 /// The user is already authenticated when they load this page: the container's
-/// FORM login checked them against the WebLogic realm, and `BLADEADMINSESSION`
+/// FORM login checked them against the WebLogic realm, and `JSESSIONID`
 /// carries that fact across the admin tier. None of it reaches the gateway. The
 /// `webrtc` service runs on the engine tier — a different host, a different
 /// port — so the admin session cookie is not sent to it, and the browser

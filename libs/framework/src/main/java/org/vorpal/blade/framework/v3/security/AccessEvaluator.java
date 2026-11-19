@@ -20,18 +20,14 @@ import java.util.Map;
 /// with a rule naming that group, in the open, where an access review can see
 /// it.
 ///
-/// ## No policy is open; a policy fails closed
+/// ## Fail closed, and say why
 ///
-/// A null policy is an application that set none, and it permits every
-/// signed-in caller: an application with nothing to guard needs no `access`
-/// section. Sensitive applications start with rules in their settings, and
-/// settings that never loaded become an empty policy, not a null one
-/// (`v3.access.AccessSettings.policyOf`), so "we could not read the rule"
-/// never means "there is no rule".
-///
-/// Once there is a policy, a null caller, an empty rule list, a rule that
-/// matches nothing: all deny, each with a distinct reason, so the audit
-/// record tells "no rule covered this" from "the policy has no rules".
+/// A null policy, a null caller, an empty rule list, a rule that matches
+/// nothing: all deny, each with a distinct reason, so the audit record tells
+/// "no rule covered this" from "there was no policy loaded". An application
+/// whose settings name no policy is given the administrators' default before
+/// it gets here (`v3.access.AccessSettings.policyOf`), so a missing section is
+/// never open, and "we could not read the rule" never means "there is no rule".
 ///
 /// ## Constructed per policy load, not per request
 ///
@@ -43,18 +39,12 @@ public final class AccessEvaluator {
 
 	private final AccessPolicy policy;
 
-	/// @param policy the loaded policy, or null for none, which permits every
-	///               signed-in caller
+	/// @param policy the loaded policy, or null, which denies everything
 	public AccessEvaluator(AccessPolicy policy) {
 		this.policy = policy;
 		if (policy != null) {
 			policy.initialize();
 		}
-	}
-
-	/// True when there is no policy, so every signed-in caller is permitted.
-	public boolean isOpen() {
-		return policy == null;
 	}
 
 	/// May `subject` perform `permission` on the record described by `record`?
@@ -73,11 +63,11 @@ public final class AccessEvaluator {
 		if (permission == null) {
 			return AccessDecision.deny(null, "no permission was asked for");
 		}
+		if (policy == null) {
+			return AccessDecision.deny(permission, "no access policy is loaded");
+		}
 		if (subject == null) {
 			return AccessDecision.deny(permission, "no authenticated caller");
-		}
-		if (policy == null) {
-			return AccessDecision.permit(permission, "no access policy is set, so access is open");
 		}
 		if (policy.getRules().isEmpty()) {
 			return AccessDecision.deny(permission, "the access policy has no rules");

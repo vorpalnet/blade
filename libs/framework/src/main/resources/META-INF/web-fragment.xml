@@ -60,6 +60,21 @@
         <url-pattern>/*</url-pattern>
     </filter-mapping>
 
+    <!-- Every HTTP caller must sign in, when the application's settings say
+         "requireSignIn": true (off by default): the container's own challenge,
+         even where web.xml leaves the API open. OPTIONS and the OpenAPI
+         document pass. Mapped after CorsFilter so a permitted preflight is
+         answered first. -->
+    <filter>
+        <filter-name>BladeRequireSignInFilter</filter-name>
+        <filter-class>org.vorpal.blade.framework.v3.security.RequireSignInFilter</filter-class>
+        <async-supported>true</async-supported>
+    </filter>
+    <filter-mapping>
+        <filter-name>BladeRequireSignInFilter</filter-name>
+        <url-pattern>/*</url-pattern>
+    </filter-mapping>
+
     <!-- Cross-site request forgery defence: refuses a state-changing request,
          or a WebSocket upgrade, that a browser sends from a page on another
          site. Same-site pages, the origins blade-cors.json allows, and

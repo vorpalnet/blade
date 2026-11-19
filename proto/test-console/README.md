@@ -45,7 +45,7 @@ Ships loose in `dist/proto/` as `blade-test.war` and deploys by hand to the Admi
 As a `proto/` app it is never bundled in an EAR.
 
 - **Context root**: `blade/test-console`
-- **Auth**: FORM, shared `BLADEADMINSESSION` cookie (portal SSO)
+- **Auth**: FORM, shared `JSESSIONID` cookie (portal SSO)
 - **Brand**: chromed by `/blade/portal/brand/brand.css`
 - Appears on the Admin Portal launcher deck via its SettingsManager `about`
   metadata

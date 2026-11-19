@@ -8,6 +8,8 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 
+import org.vorpal.blade.framework.v3.security.OidcLoginFilter;
+
 /// Ends every sign-in this browser holds on the server.
 ///
 /// The admin applications share one session cookie, so a WebLogic login lives
@@ -52,5 +54,15 @@ final class SignOut {
 			log.log(Level.FINE, "invalidateAll unavailable", e);
 			return false;
 		}
+	}
+
+	/// True for a sign-in WebLogic's SAML service provider made: someone is
+	/// signed in on a server that is a SAML service provider, and not by this
+	/// framework's own identity-domain sign-in. A form or basic login cannot be
+	/// told apart from a SAML one (WebLogic reports the descriptor's
+	/// `auth-method`, `CLIENT_CERT,FORM`, for both), so on such a server every
+	/// admin page signs in by SAML and the login form never shows.
+	static boolean samlSignIn(boolean signedIn, String authType, boolean serviceProvider) {
+		return signedIn && serviceProvider && !OidcLoginFilter.AUTH_TYPE.equals(authType);
 	}
 }

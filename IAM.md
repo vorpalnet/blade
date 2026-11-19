@@ -191,6 +191,41 @@ is the reviewer role with no mapping to maintain, and a policy rule naming
 of them being given an account here. A directory that must keep its own group
 names maps them with `role.<group>=Reviewer` in the settings file.
 
+### The admin applications: the identity domain through WebLogic's SAML
+
+The admin applications on the AdminServer take a different road to the same
+identity domain, and it is configuration only. WebLogic's SAML 2.0 service
+provider sends a browser that is not signed in to the identity domain and
+accepts the signed assertion that comes back. The assertion names only the
+user. Oracle's Identity Cloud Integrator, an authentication provider in the
+realm, reads that user's groups from the identity domain, so a group called
+`Admin` is the `Admin` role with no mapping, exactly as above. The group
+`Administrators` holds WebLogic's own Admin role, and so does `Admin`.
+
+`./install.sh <env> sso` sets it up (INSTALLING.md, STEP 8). Three things
+follow from the container's design and are worth knowing:
+
+- A page takes this sign-in only when its `web.xml` protects it, and only
+  when it matches the partner's redirect URIs (`/blade/*` by default). The
+  Dashboard, Trace and the Phone protect `/*` with the role `**`, any
+  signed-in user, and leave their grants to decide what each person sees.
+- The service provider keeps the sign-in in the `JSESSIONID` session and has
+  no setting for another cookie name, so every admin WAR uses that name.
+  Another name loops: the assertion is accepted, the page sees no session,
+  and the browser is sent back to sign in.
+- Signing out must end the identity domain's session too, or the next page
+  signs the browser straight back in. The portal's `/logout` goes through
+  WebLogic's single logout, which returns only to a URI listed exactly in the
+  server's single-logout redirect URIs; the installer lists
+  `/blade/portal/logout`.
+
+The applications on the engines (recordings, audit, the agent console) keep
+`OidcLoginFilter`, since the engines run no service provider. One identity
+domain serves both, so a browser signed in to one side is signed in to the
+other without a prompt. The `weblogic` account keeps WLST and the Remote
+Console, and an environment without an identity domain keeps the WebLogic
+login page.
+
 ### The first-party token path is unchanged
 
 `JwtAuthFilter` and `SECURITY.md` §2a's first-party tokens are unaffected and
@@ -262,13 +297,12 @@ matches nothing rather than matching everything.
 
 ### Reading the rules
 
-- **No policy is open; a policy denies by default.** An application whose
-  settings have no `access` section lets everyone signed in read, so an app
-  with nothing to guard needs none. Once there is a policy, it grants only what
-  a rule grants, and an empty rule list grants nothing. The sensitive apps
-  (dashboard, Trace, Logs, Recordings, Audit) start with rules, so a settings
-  file that leaves `access` out keeps them; only `"access": null` opens one. An
-  app whose settings never loaded refuses everything.
+- **No policy is the administrators'; a policy denies by default.** An application
+  whose settings have no `access` section, or a null one, gets the built-in rule: the
+  WebLogic admin groups, signed in through WebLogic, may read; nobody else. A section
+  cleared by accident never opens an app. Once there is a policy, it grants only what a
+  rule grants, and an empty rule list grants nothing. An app whose settings never loaded
+  refuses everything.
 - **First match wins**, so order is meaning. Write rules most specific first.
 - **Both halves must match.** No `groups` means every caller; no `match` means
   every record; neither means everything, which is a rule worth noticing in a

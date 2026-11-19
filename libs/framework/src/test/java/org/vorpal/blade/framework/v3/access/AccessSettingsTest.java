@@ -52,10 +52,10 @@ class AccessSettingsTest {
 	}
 
 	@Test
-	void openSettingsAreSaidOutLoud() {
+	void sectionsLeftToTheDefaultAreSaidOutLoud() {
 		List<String> w = AccessSettings.warnings(settings(null, null));
-		assertEquals(Arrays.asList("no access policy: every signed-in user may read what was said",
-				"no grants: every signed-in user sees every call"), w);
+		assertEquals(Arrays.asList("no access policy: only the WebLogic administrators may read what was said",
+				"no grants: only the WebLogic admin roles see calls"), w);
 		assertTrue(AccessSettings.warnings(settings(Access.defaultPolicy(), Access.defaultGrants(Grant::new))).isEmpty());
 	}
 
@@ -68,10 +68,13 @@ class AccessSettingsTest {
 	}
 
 	@Test
-	void noGrantsShowsEveryCallToAnyoneSignedIn() {
-		Access a = Access.forRequest(request("pat"), settings(null, null));
-		assertTrue(a.seesAllCalls());
-		assertEquals("Calls: all (no grants)", Access.describe(a).get(0));
+	void noGrantsOrPolicyIsTheAdministrators() {
+		Access pat = Access.forRequest(request("pat"), settings(null, null));
+		assertTrue(pat.rules().isEmpty(), "signing in alone shows nothing");
+		assertFalse(pat.seesContent());
+		Access admin = Access.forRequest(request("weblogic", "Admin"), settings(null, null));
+		assertTrue(admin.seesAllCalls());
+		assertEquals("Calls: all (no grants)", Access.describe(admin).get(0));
 	}
 
 	@Test

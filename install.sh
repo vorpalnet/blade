@@ -63,6 +63,7 @@
 #   ./install.sh <name> wsl         Windows: set up WSL2 (systemd, mirrored network, firewall)
 #   ./install.sh <name> overload    wire OCCAS overload protection to the options service's verdict
 #   ./install.sh <name> ai          write the AI assistant settings (blade-ai.json) into the domain
+#   ./install.sh <name> sso         admin sign-in through an OCI IAM identity domain (SAML; run twice)
 #   ./install.sh <name> geoip       fetch the network maps' geo-IP files when a month old
 #                                   (geoip --force: fetch it now)
 #   flags: -y/--yes (assume yes)  -n/--dry-run  --no-backup  --purge
@@ -722,6 +723,12 @@ load_profile() {
     AI_MODEL="$(d ai.model claude-opus-5-5)"
     AI_BASEURL="$(d ai.baseurl "")"
     AI_MASK="$(d ai.masknumbers true)"
+    # Identity-domain sign-in for the admin applications (STEP 8 'sso' page,
+    # 'ssow' row, do_sso). A blank domain URL means the WebLogic login only.
+    SSO_DOMAIN="$(d sso.identity.domain "")"
+    SSO_SITE="$(d sso.public.url "")"
+    SSO_ENTITY="$(d sso.entity.id "")"
+    SSO_REDIRECTS="$(d sso.redirect.uris "/blade/*")"
     # hosts → arrays. machine.N = name:addr:port:type; pub/fqdn in host.N.*
     H_NAME=(); H_ADDR=(); H_PORT=(); H_TYPE=(); H_PUB=(); H_FQDN=(); H_ROLE=()
     local i=1 m nm na np nt
@@ -1097,6 +1104,33 @@ EOF
     else
         AI_MASK=false
     fi
+    return 0
+}
+
+# ----- Identity-domain sign-in (SAML) -------------------------------------------
+phase_sso() {
+    log ""; log "${C_BOLD}Identity-domain sign-in (OCI IAM, SAML 2.0)${C_RESET}"
+    help <<'EOF'
+The admin applications sign in through an OCI IAM identity domain instead of
+the WebLogic login page. It is configuration only: WebLogic's SAML 2.0 service
+provider on the AdminServer sends a signed-out browser to the identity domain,
+and Oracle's Identity Cloud Integrator in the realm supplies the user's groups,
+which are the BLADE roles. Leave the domain URL blank for the WebLogic login.
+The Integrator needs a client of its own: run
+  misc/oci-weblogic-integrator.sh <env> <domain-url>
+where the OCI CLI is set up. It writes weblogic-integrator.properties beside
+this profile; copy it to the admin host if it ran elsewhere.
+EOF
+    ask SSO_DOMAIN "  identity domain URL (https://idcs-....identity.oraclecloud.com; blank = off)" "$SSO_DOMAIN"
+    [ "${PAGE_ABORT:-0}" = 1 ] && return 0
+    [ -n "$SSO_DOMAIN" ] || { log "  ${C_DIM}off: the WebLogic login only.${C_RESET}"; return 0; }
+    SSO_DOMAIN="${SSO_DOMAIN%/}"
+    ask SSO_SITE "  public admin URL, with the port (what the browser shows)" "${SSO_SITE:-${NGX_ADMIN_SN:+https://${NGX_ADMIN_SN}:443}}"
+    SSO_SITE="${SSO_SITE%/}"
+    ask SSO_ENTITY "  service provider entity ID (the identity domain's SAML app names it)" "${SSO_ENTITY:-blade-${NAME}-admin}"
+    ask SSO_REDIRECTS "  pages that sign in through the identity domain (comma-separated)" "${SSO_REDIRECTS:-/blade/*}"
+    [ -f "${PROFILE_DIR}/weblogic-integrator.properties" ] \
+        || warn "no ${PROFILE_DIR}/weblogic-integrator.properties yet: users would sign in holding no roles."
     return 0
 }
 
@@ -1501,6 +1535,13 @@ save_profile() {
         echo "ai.model=${AI_MODEL}"
         echo "ai.baseurl=${AI_BASEURL}"
         echo "ai.masknumbers=${AI_MASK}"
+        echo "# Identity-domain sign-in (./install.sh <env> sso): the admin applications"
+        echo "# sign in through WebLogic's SAML 2.0 service provider. The Integrator's"
+        echo "# client lives in weblogic-integrator.properties beside this file."
+        echo "sso.identity.domain=${SSO_DOMAIN}"
+        echo "sso.public.url=${SSO_SITE}"
+        echo "sso.entity.id=${SSO_ENTITY}"
+        echo "sso.redirect.uris=${SSO_REDIRECTS}"
     } >> "$DEPLOY_CONF"
     # Restore the secrets captured before the rewrite (ENC()-wrapped, mode 600).
     [ -n "$_secrets" ] && printf '%s\n' "$_secrets" >> "$BLADE_CONF"
@@ -1651,11 +1692,18 @@ build_menu_rows() {
     _row head ""      "STEP 7 · AI assistant (optional; the AdminServer calls Claude)" "" "-"
     _row phase  ai  "AI assistant settings + Anthropic API key" "$aisum" "$p_ai"
     _row action aiw "Write blade-ai.json into the domain"      "$([ "$a_ai" = 1 ] && echo 'on in the domain')" "$a_ai"
-    _row head ""      "STEP 8 · Deploy settings (build profile, SSH, admin URL)" "" "-"
+    local a_sso=0; grep -qs '<service-provider-enabled>true' "$domcfg" && a_sso=1
+    local p_sso ssosum
+    if [ -n "$SSO_DOMAIN" ]; then p_sso=1; ssosum="${SSO_DOMAIN#https://} · ${SSO_REDIRECTS}"
+    else p_sso=-; ssosum="off · WebLogic login only"; fi
+    _row head ""      "STEP 8 · Identity-domain sign-in (optional; SAML, AdminServer running)" "" "-"
+    _row phase  sso  "Identity domain (OCI IAM) for the admin applications" "$ssosum" "$p_sso"
+    _row action ssow "Configure the realm + SAML sign-in (twice: restart between)" "$([ "$a_sso" = 1 ] && echo 'service provider on')" "$a_sso"
+    _row head ""      "STEP 9 · Deploy settings (build profile, SSH, admin URL)" "" "-"
     _row phase runtime "SSH user, admin URL" "${ADMINURL}" "$p_run"
     # App deployment lives in deploy.sh (it reads THIS profile). install.sh stands
     # up the server; it no longer deploys apps.
-    _row head ""      "STEP 9 · Deploy apps → run:  ./deploy.sh ${NAME:-<env>} --all" "" "-"
+    _row head ""      "STEP 10 · Deploy apps → run:  ./deploy.sh ${NAME:-<env>} --all" "" "-"
     # UNINSTALL · listed top-to-bottom in safe teardown order (reverse of STEP 1).
     # The checked set runs in menu order, so ticking any subset tears down safely.
     # Each ✓ means "still present / removable"; each row confirms before deleting.
@@ -1708,6 +1756,8 @@ dispatch_row() {
         geo) do_geoip force       || true ;;
         ai)  phase_ai; _save ;;
         aiw) do_ai                || true ;;
+        sso)  phase_sso; _save ;;
+        ssow) do_sso              || true ;;
         f) do_open_firewall || true ;;
         ngx) do_install_nginx || true ;;
         x) stop_admin  "$MWHOME" "$DOMAIN" "$ADMIN_USER" || true ;;
@@ -5526,6 +5576,231 @@ The lines themselves are options.json "overload", edited in the Configurator.
 TXT
 }
 
+# The 'sso' command: the admin applications sign in through an OCI IAM identity
+# domain, by WebLogic configuration alone. Online WLST against the AdminServer:
+#
+#   realm   Oracle Identity Cloud Integrator 'IdentityDomain' (from
+#           weblogic-integrator.properties), so identity-domain users and their
+#           groups are realm users and groups; SAML2IdentityAsserter, which takes
+#           the identity domain's assertion; DefaultAuthenticator SUFFICIENT, so
+#           either directory may sign a user in. The realm's Admin role gains the
+#           group Admin, and its default already names Administrators, so those
+#           identity-domain groups administer WebLogic.
+#   server  the AdminServer's SAML 2.0 service provider, POST binding, and the
+#           single-logout return /blade/portal/logout (matched exactly; the
+#           portal's sign-out sends slo_redirect_uri with it).
+#   partner the identity domain from its published metadata, for the pages in
+#           sso.redirect.uris. A page signs in this way only when its web.xml
+#           protects it, and its session cookie must be JSESSIONID: the service
+#           provider keeps the sign-in in that session and has no cookie setting.
+#
+# A new realm provider takes effect on restart, and WebLogic starts its /saml2
+# application only at boot, so the first run ends asking for a restart and the
+# partner goes in on the second. Re-runnable. config.xml is backed up first.
+do_sso() {
+    info "Identity-domain sign-in for domain '${DOMAIN}'"
+    [ -n "$SSO_DOMAIN" ] || { warn "no identity domain set: fill in the 'sso' page first."; next_step sso "identity-domain sign-in settings"; return 1; }
+    local site="${SSO_SITE:-${NGX_ADMIN_SN:+https://${NGX_ADMIN_SN}:443}}"
+    [ -n "$site" ] || { warn "no public admin URL: set it on the 'sso' page."; next_step sso "identity-domain sign-in settings"; return 1; }
+    local entity="${SSO_ENTITY:-blade-${NAME}-admin}" idf="${PROFILE_DIR}/weblogic-integrator.properties"
+    local domhome="${DOMAINS_DIR}/${DOMAIN}"
+    if [ "$DRY" = "on" ]; then
+        log "${C_DIM}  [dry-run] online WLST: realm IdentityDomain ($([ -f "$idf" ] && echo "from ${idf}" || echo 'skipped, no client file')) + SAML2IdentityAsserter; AdminServer SAML service provider ${entity} at ${site}/saml2; partner ${SSO_DOMAIN} for ${SSO_REDIRECTS}${C_RESET}"
+        return 0
+    fi
+    admin_running || { warn "the AdminServer is not running: the sign-in is configured online."; next_step s "start the AdminServer"; return 1; }
+    local ihost="" itenant="" iid="" isecret=""
+    if [ -f "$idf" ]; then
+        ihost="$(read_prop "$idf" host)"; itenant="$(read_prop "$idf" tenant)"
+        iid="$(read_prop "$idf" clientId)"; isecret="$(read_prop "$idf" clientSecret)"
+    else
+        warn "no ${idf}: the realm gets no Identity Cloud Integrator, so identity-domain users hold no roles."
+        log "  ${C_DIM}Create it with: misc/oci-weblogic-integrator.sh ${NAME} ${SSO_DOMAIN}${C_RESET}"
+    fi
+    local pw; pw="$(get_admin_pw)" || return 1
+    local aurl="${ADMINURL:-t3://${H_ADDR[0]:-localhost}:7001}"
+    local mw="${MWHOME:-$(read_prop "$OCCAS_CONF" oracle.home)}" jh; jh="$(read_prop "$OCCAS_CONF" java.home)"
+    local work; work="$(mktemp -d /tmp/blade-sso.XXXXXX)" || { warn "mktemp failed"; return 1; }
+    # The identity provider's metadata: its entity ID, sign-in and sign-out
+    # endpoints and signing certificate. Public when the domain's signing
+    # certificate is (misc/oci-identity-domain.sh turns that on).
+    if ! curl -fsS --max-time 30 -o "${work}/idp.xml" "${SSO_DOMAIN}/fed/v1/metadata" \
+        || ! grep -q 'EntityDescriptor' "${work}/idp.xml"; then
+        warn "could not read ${SSO_DOMAIN}/fed/v1/metadata. In the identity domain's settings, allow access to the signing certificate without signing in."
+        rm -rf "$work"; return 1
+    fi
+    local bdir="${DOMAINS_DIR%/*}/config-backups/${DOMAIN}" stamp; stamp="$(date +%Y%m%d-%H%M%S)"
+    as_install_user mkdir -p "$bdir" && as_install_user cp -p "${domhome}/config/config.xml" "${bdir}/config.xml.before-sso-${stamp}" \
+        && log "  ${C_DIM}backed up config.xml to ${bdir}/config.xml.before-sso-${stamp}${C_RESET}"
+    ( umask 077; {
+        printf 'user=%s\n'      "${ADMIN_USER:-weblogic}"
+        printf 'pass=%s\n'      "$pw"
+        printf 'url=%s\n'       "$aurl"
+        printf 'samldir=%s\n'   "${domhome}/config/saml"
+        printf 'site=%s\n'      "$site"
+        printf 'entity=%s\n'    "$entity"
+        printf 'org=%s\n'       "BLADE ${NAME}"
+        printf 'redirects=%s\n' "${SSO_REDIRECTS:-/blade/*}"
+        printf 'env=%s\n'       "$NAME"
+        printf 'ihost=%s\n'     "$ihost"
+        printf 'itenant=%s\n'   "$itenant"
+        printf 'iid=%s\n'       "$iid"
+        printf 'isecret=%s\n'   "$isecret"
+    } > "${work}/sso.in" )
+    cat > "${work}/sso.py" <<'PYSSO'
+import os, shutil
+
+inp = {}
+f = open('sso.in')
+for line in f:
+    line = line.rstrip('\n')
+    if '=' in line:
+        k, v = line.split('=', 1)
+        inp[k] = v
+f.close()
+os.remove('sso.in')
+
+samldir = inp['samldir']
+if not os.path.isdir(samldir):
+    os.makedirs(samldir)
+idp = os.path.join(samldir, 'identity-domain-idp-metadata.xml')
+shutil.copy('idp.xml', idp)
+
+connect(inp['user'], inp['pass'], inp['url'])
+restart = []
+edit()
+try:
+    stopEdit('y')
+except:
+    pass
+startEdit()
+try:
+    realm = cmo.getSecurityConfiguration().getDefaultRealm()
+    if inp['iid']:
+        atn = realm.lookupAuthenticationProvider('IdentityDomain')
+        if atn is None:
+            atn = realm.createAuthenticationProvider('IdentityDomain',
+                'weblogic.security.providers.authentication.OracleIdentityCloudIntegrator')
+            restart.append('Identity Cloud Integrator added')
+        # Each write of the secret re-encrypts it, a realm change (and a
+        # restart) even when the value is the same, and the secret cannot be
+        # read back to compare: write it for a new provider or a new client.
+        if restart or atn.getClientId() != inp['iid']:
+            atn.setClientSecret(inp['isecret'])
+        atn.setHost(inp['ihost'])
+        atn.setPort(443)
+        atn.setSSLEnabled(true)
+        atn.setTenant(inp['itenant'])
+        atn.setClientTenant(inp['itenant'])
+        atn.setClientId(inp['iid'])
+        atn.setControlFlag('SUFFICIENT')
+    if realm.lookupAuthenticationProvider('SAML2IdentityAsserter') is None:
+        realm.createAuthenticationProvider('SAML2IdentityAsserter',
+            'com.bea.security.saml2.providers.SAML2IdentityAsserter')
+        restart.append('SAML 2.0 identity asserter added')
+    dfl = realm.lookupAuthenticationProvider('DefaultAuthenticator')
+    if dfl is not None:
+        dfl.setControlFlag('SUFFICIENT')
+    cd('/Servers/AdminServer/SingleSignOnServices/AdminServer')
+    if not cmo.isServiceProviderEnabled():
+        restart.append('SAML service provider turned on')
+    cmo.setPublishedSiteURL(inp['site'] + '/saml2')
+    cmo.setEntityID(inp['entity'])
+    cmo.setOrganizationName(inp['org'])
+    cmo.setServiceProviderEnabled(true)
+    cmo.setServiceProviderPOSTBindingEnabled(true)
+    cmo.setServiceProviderArtifactBindingEnabled(false)
+    cmo.setServiceProviderPreferredBinding('HTTP/POST')
+    home = inp['site']
+    if home.endswith(':443'):
+        home = home[:-4]
+    cmo.setDefaultURL(home + '/blade/dashboard/')
+    cmo.setServiceProviderSingleLogoutRedirectURIs(['/blade/portal/logout'])
+    save()
+    activate(block='true')
+except Exception, e:
+    cancelEdit('y')
+    raise
+
+serverConfig()
+realm = cmo.getSecurityConfiguration().getDefaultRealm()
+rm = realm.lookupRoleMapper('XACMLRoleMapper')
+if rm is None:
+    print('SSO_NOTE no XACMLRoleMapper: give the group Admin the Admin role by hand')
+else:
+    expr = rm.getRoleExpression(None, 'Admin')
+    if 'Grp(Admin)' not in expr:
+        rm.setRoleExpression(None, 'Admin', expr + '|Grp(Admin)')
+    print('SSO_ROLE Admin = %s' % rm.getRoleExpression(None, 'Admin'))
+
+spmeta = os.path.join(samldir, 'blade-sp-metadata.xml')
+try:
+    serverRuntime()
+    cd('SingleSignOnServicesRuntime/AdminServer')
+    cmo.publish(spmeta, false)
+    print('SSO_SPMETA %s' % spmeta)
+except Exception, e:
+    print('SSO_NOTE service provider metadata not published yet (%s)' % e)
+
+if restart:
+    print('SSO_RESTART %s' % ', '.join(restart))
+else:
+    serverConfig()
+    try:
+        a = cmo.getSecurityConfiguration().getDefaultRealm().lookupAuthenticationProvider('SAML2IdentityAsserter')
+        name = 'identity-domain'
+        if a.idPPartnerExists(name):
+            a.removeIdPPartner(name)
+        p = a.consumeIdPPartnerMetadata(idp)
+        p.setName(name)
+        p.setDescription('OCI IAM identity domain (%s)' % inp['env'])
+        p.setEnabled(true)
+        p.setRedirectURIs([u.strip() for u in inp['redirects'].split(',') if u.strip()])
+        a.addIdPPartner(p)
+        q = a.getIdPPartner(name)
+        print('SSO_PARTNER %s for %s' % (q.getIssuerURI(), ', '.join(list(q.getRedirectURIs()))))
+    except Exception, e:
+        print('SSO_RESTART the SAML asserter is not running yet (%s)' % e)
+disconnect()
+PYSSO
+    chmod 600 "${work}/sso.py"
+    info "Configuring the realm and the AdminServer's SAML service provider via ${aurl} ..."
+    local out
+    out="$(iu_wlst_run "$work" sso.py "$mw" "$jh" 2>&1 | grep -E '^SSO_[A-Z]+ |Error|Exception' || true)"
+    as_install_user rm -rf "$work" 2>/dev/null || rm -rf "$work"
+    printf '%s\n' "$out" | grep -E '^SSO_(ROLE|SPMETA|NOTE) ' | sed 's/^SSO_[A-Z]* /  /'
+    if printf '%s' "$out" | grep -q '^SSO_PARTNER '; then
+        ok "identity domain sign-in on: $(printf '%s\n' "$out" | grep '^SSO_PARTNER ' | sed 's/^SSO_PARTNER //')"
+    elif printf '%s' "$out" | grep -q '^SSO_RESTART '; then
+        warn "restart needed: $(printf '%s\n' "$out" | grep '^SSO_RESTART ' | sed 's/^SSO_RESTART //')."
+        help <<'TXT'
+Restart the AdminServer, and the engines too (the realm is domain-wide, and
+until they restart they hold every new deployment at "prepared"). Then run
+this step again: it adds the identity domain as the SAML partner.
+TXT
+        next_step s "restart the AdminServer"
+        return 0
+    else
+        warn "the SAML configuration produced no result:"
+        printf '%s\n' "$out" | sed 's/^/    /' | tail -8
+        return 1
+    fi
+    help <<TXT
+In the identity domain (OCI console > Identity domain > Integrated applications
+> Add application > SAML application), once per environment:
+  1. Name: ${entity}.
+  2. SSO configuration: import ${domhome}/config/saml/blade-sp-metadata.xml,
+     or type Entity ID ${entity} and Assertion consumer URL
+     ${site}/saml2/sp/acs/post.
+  3. Name ID format Unspecified, Name ID value Username: WebLogic takes the
+     user from it, and the Integrator adds the groups.
+  4. Signed SSO: Assertion. WebLogic accepts only signed assertions.
+  5. Save, Activate, and assign the groups that may sign in.
+Admin WARs must use the JSESSIONID cookie (BLADE's do). Sign out goes through
+the identity domain's single logout and lands on its sign-in page.
+TXT
+}
+
 # ----------------------------------------------------------------------------
 # Step 2 — dynamic-cluster domain from Oracle's template, parameterized.
 # Writes with OverwriteDomain=true (the template's default) — clobbers an
@@ -7122,8 +7397,9 @@ else
         wsl)        [ -f "$OCCAS_CONF" ] && load_profile; do_wsl; exit $? ;;
         overload)   _need_profile; load_profile; do_overload; exit $? ;;
         ai)         _need_profile; load_profile; do_ai; exit $? ;;
+        sso)        _need_profile; load_profile; do_sso; exit $? ;;
         ""|menu|dashboard) : ;;
-        *) die "unknown command '${JUMP}' — try: wizard, preflight, install, uninstall, status, backup, configure, provision, jms, datasource, geoip, wsl, overload, ai" ;;
+        *) die "unknown command '${JUMP}' — try: wizard, preflight, install, uninstall, status, backup, configure, provision, jms, datasource, geoip, wsl, overload, ai, sso" ;;
     esac
     dashboard
 fi

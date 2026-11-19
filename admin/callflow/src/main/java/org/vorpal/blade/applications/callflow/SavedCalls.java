@@ -31,15 +31,24 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// - `summary.json` is what the list of saved calls shows, so listing reads a
 ///   few hundred bytes a call rather than every trace with its sources.
 ///
+/// **Troubleshooting details only.** A saved call keeps each step's timing,
+/// direction, method or status, application and source line, the verdict, the
+/// source files and the route ([#ROUTE]); never message text, callers'
+/// numbers (`parties`) ([#trim]). It outlives the capture buffer, so it
+/// holds nothing that names a caller. A call saved before this is trimmed
+/// when it is read.
+///
 /// Saving a call again replaces it: the buffer may have caught more of it
 /// since. Files are written to a temporary name and moved into place, so a
-/// reader never sees half a file. The folders are readable by their owner only:
-/// a trace holds whole SIP messages, caller numbers included.
+/// reader never sees half a file. The folders are readable by their owner only.
 final class SavedCalls {
 
 	static final String DEFAULT_DIRECTORY = "~/.blade/traces";
 	private static final String TRACE = "trace.json";
 	private static final String SUMMARY = "summary.json";
+	/// The call's route, built when it was saved (`api/traces/route` can no
+	/// longer build it from text the call does not keep).
+	static final String ROUTE = "route.json";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	private SavedCalls() {
@@ -87,10 +96,36 @@ final class SavedCalls {
 		return out;
 	}
 
-	/// One saved call's `trace.json`, or null when there is none.
+	/// One saved call's `trace.json`, trimmed ([#trim]), or null when there is none.
 	static String read(Path root, String id) throws IOException {
 		Path trace = root.resolve(id).resolve(TRACE);
-		return Files.isRegularFile(trace) ? new String(Files.readAllBytes(trace), StandardCharsets.UTF_8) : null;
+		if (!Files.isRegularFile(trace)) {
+			return null;
+		}
+		JsonNode t = MAPPER.readTree(trace.toFile());
+		for (JsonNode src : t.path("sources")) {
+			trim((ObjectNode) src);
+		}
+		return MAPPER.writeValueAsString(t);
+	}
+
+	/// One saved call's route, or null when it was saved without one.
+	static String route(Path root, String id) throws IOException {
+		Path route = root.resolve(id).resolve(ROUTE);
+		return Files.isRegularFile(route) ? new String(Files.readAllBytes(route), StandardCharsets.UTF_8) : null;
+	}
+
+	/// A source as a saved call keeps it: no callers' numbers, and each step
+	/// without its message text, marked `trimmed`.
+	static void trim(ObjectNode src) {
+		src.remove("parties");
+		for (JsonNode s : src.path("steps")) {
+			ObjectNode step = (ObjectNode) s;
+			if (step.hasNonNull("message")) {
+				step.putNull("message");
+				step.put("trimmed", true);
+			}
+		}
 	}
 
 	/// Saves call `id` from the page's `body` (`sources`, `sourceFiles`),
@@ -103,6 +138,12 @@ final class SavedCalls {
 	/// ([TraceAccess#scopesOf]) kept in its summary, so the list can be
 	/// narrowed to the calls a viewer may see without reading every call.
 	static ObjectNode write(Path root, String id, JsonNode body, String savedBy, ArrayNode scopes)
+			throws IOException {
+		return write(root, id, body, savedBy, scopes, null);
+	}
+
+	/// As above, with the call's `route` ([TraceRoute]) kept beside it.
+	static ObjectNode write(Path root, String id, JsonNode body, String savedBy, ArrayNode scopes, JsonNode route)
 			throws IOException {
 		if (body == null || !body.path("sources").isArray()) {
 			throw new IllegalArgumentException("a saved call is {\"sources\":[...], \"sourceFiles\":{...}}");
@@ -130,7 +171,8 @@ final class SavedCalls {
 				continue;
 			}
 			ObjectNode copy = ((ObjectNode) src).deepCopy();
-			copy.set("steps", kept);
+			copy.set("steps", kept.deepCopy());
+			trim(copy);
 			sources.add(copy);
 			apps.add(src.path("app").asText());
 			steps += kept.size();
@@ -158,6 +200,9 @@ final class SavedCalls {
 		createPrivate(root);
 		createPrivate(dir);
 		replace(dir.resolve(TRACE), MAPPER.writeValueAsBytes(trace));
+		if (route != null) {
+			replace(dir.resolve(ROUTE), MAPPER.writeValueAsBytes(route));
+		}
 		replace(dir.resolve(SUMMARY), MAPPER.writeValueAsBytes(summary));
 		return summary;
 	}
@@ -170,6 +215,7 @@ final class SavedCalls {
 		}
 		Files.deleteIfExists(dir.resolve(SUMMARY));
 		Files.deleteIfExists(dir.resolve(TRACE));
+		Files.deleteIfExists(dir.resolve(ROUTE));
 		Files.deleteIfExists(dir);
 		return true;
 	}

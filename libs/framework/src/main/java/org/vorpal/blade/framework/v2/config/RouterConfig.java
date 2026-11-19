@@ -16,8 +16,10 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
 /**
  * Router configuration with selectors, translation maps and a default route.
+ * It extends the v3 base, so a router application gets the v3 sections
+ * (`crud`, `requireSignIn`) with its file unchanged.
  */
-public class RouterConfig extends Configuration implements Serializable {
+public class RouterConfig extends org.vorpal.blade.framework.v3.configuration.Configuration implements Serializable {
 	private static final long serialVersionUID = 1L;
 	@JsonPropertyDescription("List of selectors that extract values from SIP messages for routing lookups")
 	public LinkedList<Selector> selectors = new LinkedList<>();

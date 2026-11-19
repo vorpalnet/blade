@@ -1,6 +1,6 @@
 // FSMAR Flow editor — session-aware request wrapper.
 //
-// The admin session (BLADEADMINSESSION, 1h idle) can expire mid-edit. A
+// The admin session (JSESSIONID, 1h idle) can expire mid-edit. A
 // /fsmar* request then comes back as the FORM auth layer, not our servlet:
 //   - small body  → the login page HTML (status 200 or a followed 302)
 //   - large body  → a WebLogic 500 from FORM auth's save-post buffer (the
@@ -13,11 +13,11 @@
 // re-authenticates in a popup, RETRIES the request. The diagram lives in the
 // mxGraph model (untouched), so nothing is lost — and the retried request now
 // carries a valid session, so it reaches the servlet normally (no save-post,
-// no 500). BLADEADMINSESSION is shared across the admin tier, so logging in
+// no 500). JSESSIONID is shared across the admin tier, so logging in
 // anywhere refreshes it for the editor.
 (function () {
 	// A protected admin page: hitting it unauthenticated triggers FORM login,
-	// and a successful login refreshes the shared BLADEADMINSESSION cookie.
+	// and a successful login refreshes the shared JSESSIONID cookie.
 	var LOGIN_URL = '/blade/portal/';
 
 	var pending = [];   // requests parked during expiry, retried on re-auth

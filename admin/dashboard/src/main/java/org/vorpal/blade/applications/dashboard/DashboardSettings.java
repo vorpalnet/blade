@@ -238,13 +238,13 @@ public class DashboardSettings extends Configuration implements Serializable, or
 		this.cacheMinutes = clamp(cacheMinutes, 0, 60);
 	}
 
-	@JsonPropertyDescription("Who sees which calls and servers: one entry per group. A viewer sees the union of their groups' grants, and a viewer in none sees nothing. It starts with the WebLogic admin roles seeing every call and server; an empty list shows no one anything, and null shows every call and server to everyone signed in. What may be read in a call is 'access', not a grant.")
+	@JsonPropertyDescription("Who sees which calls and servers: one entry per group. A viewer sees the union of their groups' grants, and a viewer in none sees nothing. It starts with the WebLogic admin roles seeing every call and server; an empty list shows no one anything, and null leaves them to the WebLogic admin roles. What may be read in a call is 'access', not a grant.")
 	public java.util.List<DashboardGrant> getGrants() {
 		return grants;
 	}
 
 	public void setGrants(java.util.List<DashboardGrant> grants) {
-		this.grants = grants; // null: no grants, everything shows (GrantSettings)
+		this.grants = grants; // null: no grants, the WebLogic admin roles see everything (GrantSettings)
 	}
 
 	@JsonPropertyDescription("Who may read what was said in the calls they see: transcripts, caller numbers and identities, and accounts. Rules grant phi:transcript. The board asks it of every call a viewer sees at once, so only a rule with no match gives it here. Without it, a viewer sees counts, durations, outcomes and the shape of a call.")
@@ -253,7 +253,7 @@ public class DashboardSettings extends Configuration implements Serializable, or
 	}
 
 	public void setAccess(org.vorpal.blade.framework.v3.security.AccessPolicy access) {
-		this.access = access; // null: no policy, which is open (AccessSettings)
+		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
 	}
 
 	@JsonPropertyDescription("The places on the network map: where this domain's servers run, where calls arrive from, and where they are sent. A balancer site with coordinates is added for it.")

@@ -28,7 +28,7 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 	private String catalogDataSource = "jdbc/BladeAnalytics";
 	private String protectedValueKey = "";
 
-	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything; leaving access out keeps these rules, and only access set to null lets every signed-in user in.")
+	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything; leaving access out keeps these rules, and access set to null leaves it to the WebLogic administrators.")
 	public AccessPolicy getAccess() {
 		return access;
 	}
@@ -55,6 +55,6 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 	}
 
 	public void setAccess(AccessPolicy access) {
-		this.access = access; // null: no policy, which is open (AccessSettings)
+		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
 	}
 }

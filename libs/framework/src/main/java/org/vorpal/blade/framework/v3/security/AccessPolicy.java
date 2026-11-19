@@ -21,10 +21,9 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 ///
 /// `AclConfig` has a `defaultPermission` that an operator may set to `allow`.
 /// This has no such field. A policy with no rules grants nothing, and a rule
-/// list that matches nothing grants nothing. Having no policy at all is the
-/// one open case (`v3.access.AccessSettings`): an application with nothing to
-/// guard leaves `access` out, and a sensitive one ships rules in its
-/// settings, so leaving the section out of its file keeps them.
+/// list that matches nothing grants nothing. An application whose settings
+/// name no policy at all gets the WebLogic administrators' default
+/// (`v3.access.AccessSettings.policyOf`), never an open one.
 ///
 /// ## First match wins, so order is meaning
 ///
@@ -71,7 +70,7 @@ public class AccessPolicy implements Serializable {
 		return unknown;
 	}
 
-	@JsonPropertyDescription("Access rules, in order. The first rule that is about this caller, about this record, and grants the permission being asked for decides; if none does, access is refused. With no access section at all, every signed-in user may read.")
+	@JsonPropertyDescription("Access rules, in order. The first rule that is about this caller, about this record, and grants the permission being asked for decides; if none does, access is refused. With no access section at all, only the WebLogic administrators may read.")
 	public LinkedList<AccessRule> getRules() {
 		return rules;
 	}

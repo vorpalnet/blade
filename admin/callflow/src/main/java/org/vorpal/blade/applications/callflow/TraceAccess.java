@@ -27,24 +27,37 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// tenant and department as the record, so a rule may let a department read
 /// its own parts of a call and not the rest. An HTTP step's text goes with its
 /// call's: shown when some SIP step of the call has its text shown. A step
-/// whose text is withheld keeps its shape (time, direction, method or status,
-/// source line); a recorded call loses its parties (From, To,
-/// P-Asserted-Identity) unless every step shown of it keeps its text. The page
-/// says the text is hidden rather than missing.
+/// whose content is withheld is shown in the troubleshooting view
+/// ([TraceRedaction]): its message with callers' numbers, names, identity
+/// headers and non-SDP bodies masked, marked [#MASKED]. A recorded call loses
+/// its parties (From, To, P-Asserted-Identity) unless every step shown of it
+/// keeps its text.
 final class TraceAccess {
 
 	/// Set on a response whose content was taken out for this viewer.
 	static final String CONTENT_HIDDEN = "contentHidden";
 
+	/// Set on a step whose text is shown in the troubleshooting view
+	/// ([TraceRedaction]): read, with who it was about masked.
+	static final String MASKED = "masked";
+
 	private final Access access;
 	private final String localDomain;
+	private final java.util.List<String> maskHeaders;
 
 	/// @param access      the viewer's access
 	/// @param localDomain the domain this Trace app runs in, for steps that
 	///                    name none
 	TraceAccess(Access access, String localDomain) {
+		this(access, localDomain, null);
+	}
+
+	/// As above; `maskHeaders` names more headers the troubleshooting view
+	/// masks whole (the `maskHeaders` setting).
+	TraceAccess(Access access, String localDomain, java.util.List<String> maskHeaders) {
 		this.access = access;
 		this.localDomain = localDomain;
+		this.maskHeaders = maskHeaders;
 	}
 
 	Access access() {
@@ -97,7 +110,14 @@ final class TraceAccess {
 					boolean read = scoped(step) ? reads(step) : readCalls.contains(call);
 					ObjectNode copy = ((ObjectNode) step).deepCopy();
 					if (!read) {
-						copy.putNull("message");
+						// the troubleshooting view: how the call went, not who it was about
+						String text = step.hasNonNull("message") ? step.get("message").asText() : null;
+						if (text != null) {
+							copy.put("message", TraceRedaction.message(text, maskHeaders));
+							copy.put(MASKED, true);
+						} else {
+							copy.putNull("message");
+						}
 						copy.put(CONTENT_HIDDEN, true);
 						hidden = true;
 						readAll = false;

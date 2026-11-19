@@ -132,9 +132,10 @@
 					</p>
 					<h3>Arming</h3>
 					<p>
-						Pick <strong>From</strong> or <strong>To</strong>, type the
-						number or part of it (the digits match anywhere in the header; a
-						regular expression works too), choose how long, and press
+						Pick the header to match (<strong>From</strong>,
+						<strong>To</strong>, <strong>Request-URI</strong>, or any other
+						header by name), type a regular expression for its value (plain
+						digits match anywhere in it), choose how long, and press
 						<strong>Arm</strong>. The arm catches every matching call until
 						its time is up, 5 minutes unless you choose 1, 15 or 60, so an
 						arm left on by mistake ends by itself. The top bar then reads
@@ -277,7 +278,7 @@
 						the timeline already shows them. Opening the Route tab records the
 						addresses the call named for the dashboard to locate, at the time
 						the call saw them, so opening it again changes nothing. The
-						printable report has the route under the sequence diagram, and a
+						printable report opens with the route, above the call summary, and a
 						saved snapshot carries each call's route and the map with it, so
 						its Route tab works with no server.
 					</p>
@@ -322,19 +323,25 @@
 						with the rest of its call, and its text with the call's.
 					</p>
 					<p>
-						Content is the SIP message text, a recorded call's parties, and the
-						patterns of armed rules. A viewer without it still sees every
-						arrow, its timing and the line that sent it; the Message tab says
-						the text is hidden. Searching recorded calls by number, and seeing
+						Content is who a call was about: callers' numbers and names, a
+						recorded call's parties, and the patterns of armed rules. A viewer
+						without it gets the troubleshooting view: every message, with the
+						user part of each SIP and tel address, display names, the STIR
+						<code>Identity</code>, <code>Subject</code>, runs of seven or more
+						digits outside Via, Call-ID and CSeq, and every body but SDP
+						masked (<code>•••</code>). Methods, status codes, hosts, ports,
+						tags, timers and SDP stay, so a call can be troubleshot without
+						knowing whose it was. A header that carries a person in letters,
+						such as a member ID, is named in the <code>maskHeaders</code>
+						setting and masked whole. The Message tab and the printed report
+						say the view is masked. Searching recorded calls by number, and seeing
 						rule patterns, need a rule with no match: one that lets the viewer
 						read every call they see. Saving or deleting a call needs all of
 						it, text included, so a narrower viewer cannot replace a saved call
 						with the part they were shown. The grants start out as the
-						WebLogic admin roles seeing every call; the policy starts out letting
-						the WebLogic administrator groups read them, as before. That rule
-						holds only for a WebLogic sign-in, because an identity domain's
-						own <code>Administrators</code> group is a different group with
-						the same name.
+						WebLogic admin roles seeing every call; the policy starts out with
+						no rules, so admins troubleshoot in the masked view and nobody
+						reads callers' details until a rule names a group for it.
 						When a viewer's access is limited, the page says what it covers
 						under the toolbar.
 					</p>
@@ -371,8 +378,13 @@
 					<p>
 						The step buffer is memory: it wraps after 2,000 steps per app and
 						empties on a restart or a redeploy. <strong>Save Call</strong>
-						keeps the call you are looking at on the AdminServer's host, under
-						its Vorpal-ID, in the directory the <code>savedTracesDirectory</code>
+						keeps the troubleshooting details of the call you are looking at
+						on the AdminServer's host, under its Vorpal-ID: each step's timing,
+						method or status, application and source line, the verdict, and
+						the route as it was when saved. It never keeps message text or
+						callers' numbers, since a saved call outlives the buffer and
+						should name no caller. Calls saved before this are shown the same
+						way. They are kept in the directory the <code>savedTracesDirectory</code>
 						setting names (<code>~/.blade/traces</code> unless set, in the home
 						of the user WebLogic runs as). Each call is a folder holding its
 						steps from every app and the source behind them, so the Source tab

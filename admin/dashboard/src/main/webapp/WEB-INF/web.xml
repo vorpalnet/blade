@@ -12,29 +12,12 @@
 	</welcome-file-list>
 
 	<!--
-	  Who is asking: OidcLoginFilter signs the browser in with the deployment's
-	  OpenID Connect provider when WEB-INF/blade-oidc.properties is present
-	  (deploy.sh adds it), so a tenant's people need no WebLogic account; a WAR
-	  deployed without the file falls back to the container's login named below.
+	  Who is asking: the container's login (the login-config below), which takes
+	  a WebLogic account, an identity-domain account where the realm has the
+	  Oracle Identity Cloud Integrator, or a SAML 2.0 sign-in.
 	  What they may see: the dashboard's grants, by group (Access). With no
 	  grants configured, only the WebLogic admin roles see anything.
-	  There is deliberately no auth-constraint. The container checks one before
-	  any filter runs, so a constraint would demand the container's own login of
-	  every browser and the OpenID sign-in could never start. The container's
-	  login form stays public: it must answer before anyone is signed in.
 	-->
-	<filter>
-		<filter-name>OidcLoginFilter</filter-name>
-		<filter-class>org.vorpal.blade.framework.v3.security.OidcLoginFilter</filter-class>
-		<init-param>
-			<param-name>publicPaths</param-name>
-			<param-value>/login/*</param-value>
-		</init-param>
-	</filter>
-	<filter-mapping>
-		<filter-name>OidcLoginFilter</filter-name>
-		<url-pattern>/*</url-pattern>
-	</filter-mapping>
 
 	<!-- Static files are re-checked (304 when unchanged), so a redeploy never
 	     pairs a new index.html with a cached old board.js. -->
@@ -46,6 +29,28 @@
 		<filter-name>revalidate</filter-name>
 		<url-pattern>/*</url-pattern>
 	</filter-mapping>
+
+	<!-- The login form answers before anyone is signed in. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>public</web-resource-name>
+			<url-pattern>/login/*</url-pattern>
+		</web-resource-collection>
+	</security-constraint>
+
+	<!-- Everything else needs a sign-in, by any of the container's doors: the
+	     login form, a client certificate, or a SAML 2.0 sign-in where the
+	     AdminServer is a SAML service provider. "**" is any signed-in person,
+	     not a role: what they may see is still the application's own rule. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>app</web-resource-name>
+			<url-pattern>/*</url-pattern>
+		</web-resource-collection>
+		<auth-constraint>
+			<role-name>**</role-name>
+		</auth-constraint>
+	</security-constraint>
 
 	<login-config>
 		<auth-method>CLIENT-CERT,FORM</auth-method>

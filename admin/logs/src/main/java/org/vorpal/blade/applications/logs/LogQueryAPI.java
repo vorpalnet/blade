@@ -64,7 +64,8 @@ public class LogQueryAPI {
 	/// Before the settings load, the default policy answers, which lets the
 	/// WebLogic admin groups read as they always have.
 	static AccessDecision mayRead(SubjectAttributes subject, LogsSettings settings) {
-		AccessPolicy policy = (settings == null) ? Access.defaultPolicy() : settings.getAccess();
+		AccessPolicy policy = (settings == null) ? Access.defaultPolicy()
+				: org.vorpal.blade.framework.v3.access.AccessSettings.policyOf(settings);
 		return new AccessEvaluator(policy).evaluate(subject, DataPermission.TRANSCRIPT, null);
 	}
 

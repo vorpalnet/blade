@@ -15,7 +15,7 @@ synthesized with Web Audio, so no audio assets ship.
 
 The app's only server side is identity, and it exists because the page and the gateway are
 not on the same server. The container's FORM login establishes who the user is *here*; the
-gateway is on another host and port, so neither the `BLADEADMINSESSION` cookie nor an
+gateway is on another host and port, so neither the `JSESSIONID` cookie nor an
 `Authorization` header (which the browser WebSocket API cannot set) reaches it.
 
 So the app mints a short-lived signed token instead:
@@ -26,14 +26,13 @@ So the app mints a short-lived signed token instead:
 | `POST api/v1/token[?aor=]` | signed in, an admin or participant role | Mint a token for the signed-in user |
 | `GET api/v1/jwks.json` | **none** | Public signing keys, fetched by the engine tier |
 
-Signing in goes through the deployment's OpenID Connect provider when the WAR carries
-`WEB-INF/blade-oidc.properties` (deploy.sh adds it from `~/.blade/<env>/oidc/blade-phone.properties`),
-so a person with a directory account and no WebLogic account can get a token. Without the
-file it is the WebLogic login, as before.
+Signing in is WebLogic's, like every admin application: the login form, or SAML 2.0 where
+the AdminServer is a service provider. A person with an identity-domain account and no
+WebLogic account can get a token wherever the realm has the Oracle Identity Cloud Integrator.
 
 The JWKS is deliberately open. The gateway fetches it from a host where it has no admin
-session, exactly as it would fetch an IdP's. It is named exactly in the sign-in filter's public
-paths, not as a prefix, so `api/v1/token` stays behind the sign-in.
+session, exactly as it would fetch an IdP's. It is public by exact path in `web.xml`, not as a
+prefix, so `api/v1/token` stays behind the sign-in.
 
 **The token names the address, and the gateway honors nothing else.** Whatever address is
 registered, the browser cannot claim one it was not issued — that is fixed regardless of the

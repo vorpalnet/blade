@@ -55,6 +55,9 @@
 		rules: document.getElementById('tr-rules'),
 		armForm: document.getElementById('tr-arm-form'),
 		attribute: document.getElementById('tr-attribute'),
+		attributeOther: document.getElementById('tr-attribute-other'),
+		attributeOtherField: document.getElementById('tr-attribute-other-field'),
+		refreshBtn: document.getElementById('tr-refresh'),
 		pattern: document.getElementById('tr-pattern'),
 		minutes: document.getElementById('tr-minutes'),
 		armed: document.getElementById('tr-armed'),
@@ -521,13 +524,17 @@
 				var byLabel = {}, now = Date.now();
 				(data.sources || []).forEach(function (src) {
 					(src.rules || []).forEach(function (r) {
-						if (r.expiresAt > now && !byLabel[r.label]) { byLabel[r.label] = r; }
+						// An app built before arms expired reports no deadline,
+						// and its rule stays until Disarm.
+						var live = r.expiresAt ? r.expiresAt > now : src.enabled && !r.exhausted;
+						if (live && !byLabel[r.label]) { byLabel[r.label] = r; }
 					});
 				});
 				armedUntil = Object.keys(byLabel).map(function (l) {
 					var r = byLabel[l];
 					var plain = (r.pattern || '').replace(/^\.\*(.*)\.\*$/, '$1').replace(/\\Q|\\E/g, '');
-					var text = l === r.attribute + ' ~ ' + plain || l === r.attribute + ' ~ ' + r.pattern ? r.attribute + ' ~ ' + plain : l;
+					var text = r.pattern === '(hidden)' ? r.attribute + ' ~ (hidden)'
+						: l === r.attribute + ' ~ ' + plain || l === r.attribute + ' ~ ' + r.pattern ? r.attribute + ' ~ ' + plain : l;
 					return { text: text, expiresAt: r.expiresAt };
 				});
 				paintArmed();
@@ -538,12 +545,13 @@
 	function paintArmed() {
 		if (!els.armForm || !viewerOperator) { return; }
 		var now = Date.now();
-		armedUntil = armedUntil.filter(function (r) { return r.expiresAt > now; });
+		armedUntil = armedUntil.filter(function (r) { return !r.expiresAt || r.expiresAt > now; });
 		var on = armedUntil.length > 0;
 		els.armed.hidden = !on;
 		els.armForm.hidden = on;
 		if (!on) { return; }
 		els.armedText.textContent = 'Armed · ' + armedUntil.map(function (r) {
+			if (!r.expiresAt) { return r.text + ' · until Disarm'; }
 			var left = Math.ceil((r.expiresAt - now) / 1000);
 			return r.text + ' · ' + Math.floor(left / 60) + ':' + pad(left % 60) + ' left';
 		}).join('  ·  ');
@@ -765,7 +773,7 @@
 			panel.innerHTML = '<p class="vorpal-error" role="alert">The route could not be placed: ' + escapeHtml(route.error) + '</p>';
 			return;
 		}
-		var hidden = (call.steps || []).some(function (s) { return s.contentHidden; });
+		var hidden = (call.steps || []).some(function (s) { return s.contentHidden && !s.masked; });
 		var m = routeModel(d);
 		if (!(d.legs || []).length) {
 			panel.innerHTML = '<p class="cf-muted vorpal-empty">No addresses in this call\'s messages to place.'
@@ -1139,11 +1147,30 @@
 		return m ? m[1] : null;
 	}
 
+	// The header a rule matches: From, To, Request-URI, or any header named
+	// in the Other header box.
+	function setAttribute(attribute) {
+		var listed = ['From', 'To', 'Request-URI'].indexOf(attribute) >= 0;
+		els.attribute.value = listed ? attribute : '__other__';
+		els.attributeOther.value = listed ? '' : attribute;
+		paintAttribute();
+	}
+
+	function paintAttribute() {
+		var other = els.attribute.value === '__other__';
+		els.attributeOtherField.hidden = !other;
+		els.attributeOther.required = other;
+	}
+
+	function chosenAttribute() {
+		return els.attribute.value === '__other__' ? els.attributeOther.value.trim() : els.attribute.value;
+	}
+
 	// Fill in the arm form; the person checks it and presses Arm. Nothing is
 	// armed from a link or a click here.
 	function prefill(attribute, pattern, label, why) {
 		if (!els.armForm) { return; }
-		els.attribute.value = attribute === 'To' ? 'To' : 'From';
+		setAttribute(attribute || 'From');
 		els.pattern.value = pattern || '';
 		els.label.value = label || '';
 		els.armForm.scrollIntoView({ block: 'nearest' });
@@ -1160,7 +1187,7 @@
 				+ (s.server ? '  ·  recorded on ' + s.server : '');
 			els.sourcePath.textContent = httpSource(s);
 			els.sourcePath.hidden = !els.sourcePath.textContent;
-			showMessage(s.message, '(no message was recorded for this step)', s.contentHidden);
+			showMessage(s.message, s.trimmed ? '(not kept: a saved call keeps troubleshooting details only)' : '(no message was recorded for this step)', s.contentHidden, s.masked);
 			if (s.className) { loadSource(s); return; }
 			// Recorded by a framework older than the source pins.
 			if (els.code) { els.code.innerHTML = '<li class="tr-line"><span class="tr-line-text">This HTTP step was recorded without a source position.</span></li>'; }
@@ -1187,7 +1214,7 @@
 				: 'received by ' + s.className + ' — no app-level handler (nothing processed this message)')
 			: s.className + '.' + s.methodName + (s.line > 0 ? ':' + s.line : '');
 		els.sourcePath.hidden = false;
-		showMessage(s.message, '(no raw message was recorded for this step)', s.contentHidden);
+		showMessage(s.message, s.trimmed ? '(not kept: a saved call keeps troubleshooting details only)' : '(no raw message was recorded for this step)', s.contentHidden, s.masked);
 		loadSource(s);
 	}
 
@@ -1355,13 +1382,31 @@
 		})).then(function () { return out; });
 	}
 
+	// Writes the export in the access log first (api/traces/exported): a file
+	// leaving with callers' numbers in it is never made unrecorded.
+	function recordExport(ids, as) {
+		return fetch(API + '/traces/exported?as=' + as + '&calls=' + encodeURIComponent(ids.join(',')),
+			{ headers: { Accept: 'application/json' } }).then(function (r) {
+			if (!r.ok) { throw new Error('the access log did not record it (HTTP ' + r.status + ')'); }
+		});
+	}
+
 	function saveSnapshot() {
 		if (!calls.length) {
 			alert('Nothing to save — capture some calls first.');
 			return;
 		}
 		setStatus('Building snapshot…');
-		Promise.all([
+		var ids = calls.map(function (c) { return c.sessionId; }).filter(function (id) { return /^[0-9A-Fa-f]{1,16}$/.test(id); });
+		(ids.length ? recordExport(ids, 'download') : Promise.resolve()).then(function () {
+			return buildAndDownload();
+		}).catch(function (err) {
+			setStatus('Not downloaded: ' + err.message);
+		});
+	}
+
+	function buildAndDownload() {
+		return Promise.all([
 			fetchText('trace-model.js').then(function (model) {
 				return fetchText('trace-route.js').then(function (routeJs) {
 					return fetchText('traces.js').then(function (js) {
@@ -1382,9 +1427,6 @@
 				mark: parts[3], sourceFiles: parts[4], map: parts[5], routes: parts[6]
 			}));
 			refresh();
-		}).catch(function (err) {
-			setStatus('Error');
-			alert('Snapshot failed: ' + err.message);
 		});
 	}
 
@@ -1535,7 +1577,7 @@
 		els.armForm.addEventListener('submit', function (ev) {
 			ev.preventDefault();
 			if (!els.pattern.value.trim()) { return; }
-			fetch(API + '/traces/arm?attribute=' + encodeURIComponent(els.attribute.value)
+			fetch(API + '/traces/arm?attribute=' + encodeURIComponent(chosenAttribute())
 				+ '&pattern=' + encodeURIComponent(els.pattern.value.trim())
 				+ '&minutes=' + encodeURIComponent(els.minutes.value || '5')
 				+ (els.label.value.trim() ? '&label=' + encodeURIComponent(els.label.value.trim()) : ''), { method: 'POST' })
@@ -1552,6 +1594,7 @@
 				.catch(function (err) { setStatus('Not armed: ' + err.message); });
 		});
 
+		els.attribute.addEventListener('change', paintAttribute);
 		els.disarm.addEventListener('click', function () { armedUntil = []; paintArmed(); post('/traces/disarm'); });
 		els.clear.addEventListener('click', function () {
 			selectedCall = null;
@@ -1592,6 +1635,7 @@
 			callButtons();
 			refresh();
 		};
+		if (els.refreshBtn) { els.refreshBtn.addEventListener('click', refresh); }
 		if (els.srcLive) { els.srcLive.addEventListener('click', function () { showSource('live'); }); }
 		if (els.srcRecorded) { els.srcRecorded.addEventListener('click', function () { showSource('recorded'); }); }
 		if (els.srcSaved) { els.srcSaved.addEventListener('click', function () { showSource('saved'); }); }
@@ -1624,12 +1668,18 @@
 	// The Message tab: the message laid out by messageHtml, or a plain note
 	// when nothing was recorded. Kept so the pretty-print toggle can redraw it.
 	var shownMessage = null, shownNone = '', shownHidden = false;
-	function showMessage(message, none, hidden) {
+	var shownMasked = false;
+	function showMessage(message, none, hidden, masked) {
 		shownMessage = message || null;
 		shownNone = none || '';
 		shownHidden = !!hidden;
+		shownMasked = !!masked;
 		if (!els.message) { return; }
-		if (message) { els.message.innerHTML = messageHtml(message, prettyPrint); }
+		if (message) {
+			// The troubleshooting view says so above the message, in words.
+			els.message.innerHTML = (shownMasked ? '<span class="tr-masked-note">Troubleshooting view: callers\' numbers, names, identity headers and non-SDP bodies are masked (•••).</span>\n' : '')
+				+ messageHtml(message, prettyPrint);
+		}
 		else { els.message.textContent = shownHidden ? '(hidden: your access does not include message text)' : shownNone; }
 	}
 
@@ -1651,7 +1701,7 @@
 		prettyPrint = !prettyPrint;
 		try { localStorage.setItem(PRETTY_KEY, prettyPrint ? 'on' : 'off'); } catch (e) { /* not remembered */ }
 		paintPretty();
-		showMessage(shownMessage, shownNone, shownHidden);
+		showMessage(shownMessage, shownNone, shownHidden, shownMasked);
 		if (els.msgDialog && els.msgDialog.open && els.message) { els.msgPopup.innerHTML = els.message.innerHTML; }
 	}
 	[els.prettyTab, els.prettyPopup].forEach(function (b) { if (b) { b.addEventListener('click', togglePretty); } });

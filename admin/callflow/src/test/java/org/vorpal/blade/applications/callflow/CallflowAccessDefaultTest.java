@@ -7,21 +7,20 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/// A Trace settings file that leaves `access` out keeps the WebLogic
-/// administrators' rule; only `"access": null` opens Trace to everyone signed in.
+/// A Trace settings file that leaves `access` out grants no message text: everyone
+/// who sees a call gets the troubleshooting view; grants keep the admin roles.
 class CallflowAccessDefaultTest {
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	@Test
-	void leavingAccessOutKeepsTheDefaultRule() throws Exception {
+	void leavingAccessOutGivesTheTroubleshootingView() throws Exception {
 		CallflowSettings s = MAPPER.readValue("{}", CallflowSettings.class);
-		assertEquals(1, s.getAccess().getRules().size());
-		assertEquals("weblogic", s.getAccess().getRules().get(0).getSignIn());
+		assertEquals(0, s.getAccess().getRules().size(), "no rule: nobody reads callers' details by default");
 	}
 
 	@Test
-	void accessSetToNullIsOpen() throws Exception {
+	void accessCanBeSetToNull() throws Exception {
 		assertNull(MAPPER.readValue("{\"access\":null}", CallflowSettings.class).getAccess());
 	}
 

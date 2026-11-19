@@ -14,7 +14,7 @@
    a parameter left empty is dropped. The board finds the apps from its
    application list (cards), so an undeployed app gives no link and a new app that
    declares a noun is linked without a change here. All admin apps share one
-   sign-in (the BLADEADMINSESSION cookie), so the board can read their files.
+   sign-in (the JSESSIONID cookie), so the board can read their files.
 
    One named window per app: ten clicks on dropped calls reuse one Trace. */
 

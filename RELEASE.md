@@ -27,6 +27,27 @@ router) is listed at the end. See [UPGRADING.md](UPGRADING.md).
 - **`update.sh` is now `patch.sh`** (and `UPDATING.md` is `PATCHING.md`): it patches the
   OCCAS binaries, and "update" beside "upgrade" said the same thing twice.
 
+### Admin sign-in: the session cookie is JSESSIONID
+
+The admin applications keep their shared sign-in in WebLogic's `JSESSIONID` cookie (path `/`),
+no longer `BLADEADMINSESSION`. WebLogic's SAML 2.0 service provider stores the signed-in user
+under `JSESSIONID` with no setting to change it, so SAML sign-in through an identity domain
+looped forever under the old name. One sign-in still covers every admin application, with
+the weblogic login or the identity domain. Where the AdminServer and an engine share a host
+name, signing in to one tier signs the other out; see [SECURITY.md](SECURITY.md).
+
+Sign out after a SAML sign-in goes through WebLogic's single logout (`/saml2/sp/slo/init`),
+which ends the session at the identity provider too, then back to the portal's sign-out page.
+List `/blade/portal/logout` in the AdminServer's Single Sign-On Services "Service Provider
+Single Logout Redirect URIs"; without it WebLogic sends the browser to its default URL instead.
+
+`./install.sh <env> sso` (STEP 8) sets all of this up: Oracle's Identity Cloud Integrator and
+the SAML 2.0 identity asserter in the realm, the AdminServer's service provider, the
+single-logout return, and the identity domain as partner for `/blade/*`. Run it twice, with a
+restart between. `misc/oci-weblogic-integrator.sh` registers the Integrator's client in the
+identity domain. The Dashboard, Trace and the Phone now protect their pages in `web.xml` and no
+longer name `OidcLoginFilter`, so they sign in the way every other admin application does.
+
 ### Trace: who sees which calls
 
 Trace takes the dashboard's two access settings. Its `grants` say, per group, the domains,
@@ -45,11 +66,36 @@ the dashboard uses it from there.
   `Monitors` groups, which is what those roles saw before. That rule says `signIn: weblogic`:
   an identity domain has an `Administrators` group of its own, the cloud account's
   administrators, and a group name alone does not say which one a sign-in carries. A rule
-  with no `signIn` admits either. A configuration that gave content
+  with no `signIn` admits either. With the Identity Cloud Integrator in the realm, an
+  identity-domain user signs in through the realm too, so `signIn: weblogic` admits the
+  identity domain's `Administrators` as WebLogic administrators, which they then are. A configuration that gave content
   to another group needs a rule for it: a grant naming `radiology-supervisors` with `content: true`
   becomes a rule with `groups: [radiology-supervisors]` and `permit: [phi:transcript]`. A rule may
   match a call's `domain`, `tenant` and `department`; Trace applies that per message, and
   the dashboard, which reads calls in bulk, honors only rules with no `match`.
+- **Trace's troubleshooting view.** A viewer without `phi:transcript` now sees every message
+  with who it was about masked instead of no text: SIP and tel user parts, display names,
+  `Identity`, `Subject`, runs of 7 or more digits outside Via, Call-ID and CSeq, and every
+  non-SDP body (`•••`), plus any header named in the new `maskHeaders` setting. Methods,
+  status codes, hosts, ports, tags, timers and SDP stay. Trace's `access` now starts with no
+  rules, so admins troubleshoot without seeing callers; a rule granting `phi:transcript` to a
+  named group shows full messages. A file with its own `access` section keeps it.
+- **A saved call keeps troubleshooting details only.** Timing, method or status, application
+  and source line, the verdict, and the route as built when it was saved (`route.json`);
+  never message text or callers' numbers. Calls saved before are trimmed when read; their
+  files still hold the full text until they are saved again or deleted.
+- **Every export is logged.** Trace's Download and Print each write `export:trace` in the
+  access log, one event per call, before the file or page is made, and make neither when
+  that fails.
+- **`requireSignIn`: an app's HTTP callers must sign in, whatever its `web.xml` leaves
+  open.** A new v3 `Configuration` setting, off unless `true`, applied on Publish. The
+  framework's `RequireSignInFilter` asks the container to authenticate an unsigned caller
+  (`request.authenticate`), so the app's own BASIC challenge answers 401. `OPTIONS` (CORS
+  preflights) and the OpenAPI document still pass. For an app whose constraints leave its
+  API open: proved on WebLogic with an open constraint beside a role constraint, an
+  unauthenticated GET went from 200 to 401. v2 `RouterConfig` now extends the v3
+  `Configuration`, so router apps gain the v3 sections (`crud`, `requireSignIn`) with their
+  files unchanged.
 - **Trace arms by number, for a few minutes.** Arm From or To with a number (digits match
   anywhere) for 1, 5, 15 or 60 minutes; the arm ends by itself and the calls it caught stay
   in the list. Max Calls, Call-ID, Origin-IP and other-header matches are gone, and a pattern
@@ -81,18 +127,14 @@ the dashboard uses it from there.
   slash), every reply carries `Vary: Origin`, only an `OPTIONS` carrying
   `Access-Control-Request-Method` is treated as a preflight, and Chrome's private-network
   preflight is granted.
-- **No access section means open.** Each app with a policy now declares it through one
-  framework interface (`v3.access.AccessSettings`). An app whose settings have no `access`
-  lets everyone signed in read; once there is a policy it denies by default, and an empty
-  rule list grants nothing. The sensitive apps (dashboard, Trace, Logs, Recordings, Audit)
-  start with their rules, so a file that leaves `access` out keeps them, and only
-  `"access": null` opens one. An app whose settings never loaded refuses everything.
-  Grants follow the same rule (`GrantSettings`): `"grants": null` shows every call to everyone
-  signed in, an empty list shows none, and the dashboard and Trace start with the four
-  WebLogic admin roles seeing everything, written into their settings. Each load logs what
-  a config leaves open, and any permit name that grants nothing (`phi:transcripts`).
-  The account menu says so too: "Calls: all (no grants)", "Transcripts and callers: yes
-  (no access policy)".
+- **A missing access section is the administrators'.** Each app with a policy declares it
+  through one framework interface (`v3.access.AccessSettings`, and `GrantSettings` for
+  grants). Settings with no `access`, or a null one, get the built-in rule: the WebLogic
+  admin groups, signed in through WebLogic, may read; null `grants` show every call to the
+  WebLogic admin roles and none to anyone else. A section cleared by accident never opens
+  an app. An empty rule list or grant list allows nothing, and settings that never loaded
+  refuse everything. Each load logs a section left to the default and any permit name that
+  grants nothing (`phi:transcripts`).
 - **Grants also match a sign-in's groups,** not only its roles, so a grant and a policy rule
   can name the same group the same way (`Administrators`, or an identity-domain group).
 - **Trace takes the identity-domain sign-in,** as the dashboard does: `deploy.sh` adds the

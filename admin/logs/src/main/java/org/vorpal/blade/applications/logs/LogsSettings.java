@@ -30,7 +30,7 @@ public class LogsSettings extends Configuration implements Serializable, org.vor
 	}
 
 	public LogsSettings setAccess(AccessPolicy access) {
-		this.access = access; // null: no policy, which is open (AccessSettings)
+		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
 		return this;
 	}
 }

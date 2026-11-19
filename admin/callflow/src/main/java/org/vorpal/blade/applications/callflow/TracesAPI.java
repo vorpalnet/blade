@@ -67,7 +67,8 @@ public class TracesAPI {
 		CallflowSettings settings = CallflowStartup.settings();
 		org.vorpal.blade.framework.v3.access.Access access = org.vorpal.blade.framework.v3.access.Access
 				.forRequest(request, settings);
-		return new TraceAccess(access, org.vorpal.blade.framework.v2.config.SettingsManager.getDomainName());
+		return new TraceAccess(access, org.vorpal.blade.framework.v2.config.SettingsManager.getDomainName(),
+				settings == null ? null : settings.getMaskHeaders());
 	}
 
 	/// What this viewer sees, in words, and whether they read every call they
@@ -207,6 +208,38 @@ public class TracesAPI {
 		}
 	}
 
+	/// Records in the access log that this viewer took calls out of Trace:
+	/// `calls`, comma-separated Vorpal-IDs, `as` `download` (a snapshot file)
+	/// or `print` (the report). The file and the printed page leave the server
+	/// with whole SIP messages and callers' numbers in them, so each is written
+	/// down before it is made (`export:trace`, one event per call); the page
+	/// makes neither when this fails. A GET, like the reads it follows, so a
+	/// read-only Monitor's export is recorded too.
+	@GET
+	@javax.ws.rs.Path("/exported")
+	@Produces(MediaType.APPLICATION_JSON)
+	@Operation(summary = "Record in the access log that calls were downloaded or printed.")
+	public Response exported(@QueryParam("calls") String calls, @QueryParam("as") String as) {
+		if (!"download".equals(as) && !"print".equals(as)) {
+			return bad("'as' is download or print");
+		}
+		List<String> ids = new ArrayList<>();
+		for (String c : (calls == null ? "" : calls).split(",")) {
+			String id = SavedCalls.vorpalId(c);
+			if (id == null) {
+				return bad("'calls' is a comma-separated list of Vorpal-IDs");
+			}
+			ids.add(id);
+		}
+		if (ids.isEmpty() || ids.size() > 1000) {
+			return bad("'calls' names between 1 and 1000 calls");
+		}
+		for (String id : ids) {
+			accessed("export:trace", as, id);
+		}
+		return Response.ok(mapper.createObjectNode().put("recorded", ids.size()).toString()).build();
+	}
+
 	/// One call's route through the network, placed on the dashboard's sites
 	/// ([TraceRoute], [DashboardSites]): call `call` (its Vorpal-ID) from
 	/// `from`, the live capture buffer (`live`, the default), the flight
@@ -254,6 +287,14 @@ public class TracesAPI {
 			case "saved": {
 				String trace = SavedCalls.read(savedDirectory(), vorpalId);
 				raw = trace == null ? mapper.createObjectNode() : (ObjectNode) mapper.readTree(trace);
+				ObjectNode check = raw.deepCopy();
+				viewer.apply(check);
+				String kept = SavedCalls.route(savedDirectory(), vorpalId);
+				if (kept != null && stepsOf(check, vorpalId).size() > 0) {
+					// the route as it was built when the call was saved
+					accessed("read:trace", "call", vorpalId);
+					return Response.ok(kept).build();
+				}
 				break;
 			}
 			default:
@@ -407,9 +448,15 @@ public class TracesAPI {
 				return Response.status(Response.Status.FORBIDDEN).type(MediaType.TEXT_PLAIN)
 						.entity("Saving this call needs a grant that shows all of it, content included").build();
 			}
+			// The route, built now while the call's text is in hand: the saved
+			// call keeps troubleshooting details only, not the text it is built from.
+			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.read();
+			ObjectNode full = TraceRoute.of(stepsOf((ObjectNode) posted, vorpalId), sites, mapper);
+			located(full, full, sites);
 			ObjectNode summary = SavedCalls.write(savedDirectory(), vorpalId, posted,
 					(user == null) ? null : user.getName(), TraceAccess.scopesOf(posted.path("sources"),
-							org.vorpal.blade.framework.v2.config.SettingsManager.getDomainName()));
+							org.vorpal.blade.framework.v2.config.SettingsManager.getDomainName()),
+					full);
 			accessed("admin:trace", "call", vorpalId);
 			return Response.ok(summary.toString()).build();
 		} catch (IllegalArgumentException | com.fasterxml.jackson.core.JsonProcessingException e) {
@@ -498,8 +545,10 @@ public class TracesAPI {
 
 	/// Arm a rule on every app in the domain, one deadline for all of them.
 	///
-	/// `attribute` is `From` or `To`; `pattern` is the number (digits match
-	/// anywhere in it, `5551234` meaning `.*5551234.*`) or a full regex.
+	/// `attribute` is the header the rule matches (`From`, `To`, any other
+	/// header by name) or `Request-URI`; `pattern` is a regular expression
+	/// matched against its whole value, and plain digits match anywhere in it
+	/// (`5551234` meaning `.*5551234.*`).
 	/// `minutes` (default 5, at most 60) is how long the rule matches new
 	/// calls: an arm a tester forgets ends by itself, and the calls it caught
 	/// stay in the buffer. An app built before rules expired reads the minutes
@@ -518,17 +567,17 @@ public class TracesAPI {
 			return Operators.refused("Arming a trace rule");
 		}
 		String match = isBlank(attribute) ? null : attribute.trim();
-		if (!"From".equals(match) && !"To".equals(match)) {
-			return bad("'attribute' is From or To");
+		if (match == null || !match.matches("[A-Za-z0-9!#$%&'*+.^_`|~-]+")) {
+			return bad("'attribute' is a header name, such as From or To, or Request-URI");
 		}
 		if (isBlank(pattern)) {
-			return bad("Missing 'pattern': the number to trace, or part of it");
+			return bad("Missing 'pattern': the regular expression to match");
 		}
 		String regex = armPattern(pattern);
 		try {
 			Pattern compiled = Pattern.compile(regex);
 			if (compiled.matcher("").matches() && compiled.matcher("sip:someone@example.com").matches()) {
-				return bad("That pattern matches every call. Give the number, or part of it, to trace");
+				return bad("That pattern matches every call. Narrow it to the calls to trace");
 			}
 		} catch (Exception e) {
 			return bad("Bad pattern: " + e.getMessage());

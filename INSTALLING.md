@@ -101,6 +101,10 @@ Everything below is how the installer delivers those five properties.
   editor ("Ask Claude") and the Configurator ("Use AI"). It takes an
   Anthropic API key and writes the domain's `blade-ai.json`. Headless:
   `./install.sh <env> ai`.
+- **Identity-domain sign-in (optional):** STEP 8 signs the admin applications
+  in through an OCI IAM identity domain instead of the WebLogic login page,
+  with WebLogic's own SAML 2.0 service provider. Headless:
+  `./install.sh <env> sso`, run twice with a restart between.
 
 ### Windows, for development
 
@@ -295,12 +299,32 @@ need not be running. The write merges, so a field set only in the Configurator
 survives. Only the AdminServer calls the API; engines never do. Off by default,
 and the change applies on the next draft, with no restart.
 
-**STEP 8 — Deploy settings.** The build mode (dev or prod), SSH user, and the admin URL that
+**STEP 8 — Identity-domain sign-in (optional).** The **sso** page takes the
+identity domain's URL, the admin URL the browser sees (with its port), the
+service provider's entity ID (default `blade-<env>-admin`) and the pages that
+sign in this way (default `/blade/*`). Before **ssow**, run
+`misc/oci-weblogic-integrator.sh <env> <domain-url>` wherever the OCI CLI works:
+it registers the client WebLogic uses to read the domain's users and groups and
+writes `~/.blade/<env>/weblogic-integrator.properties`, which belongs on the
+admin host. **ssow** is online WLST and backs up `config.xml` to
+`config-backups/<domain>/` first. It adds Oracle's Identity Cloud Integrator and
+the SAML 2.0 identity asserter to the realm, turns on the AdminServer's service
+provider, and publishes its metadata to `config/saml/blade-sp-metadata.xml`.
+A new realm provider needs a restart, and so does the service provider, so the
+first run stops there. Restart the AdminServer and the engines, then run **ssow**
+again to add the identity domain as the identity provider. Last, in the identity
+domain, add a SAML application from that metadata file: Name ID is the user
+name, assertions signed, and the groups that may sign in assigned. Identity-domain
+groups are realm groups, so `Admin` and `Administrators` hold WebLogic's Admin
+role and BLADE's roles are the groups of the same names. The `weblogic` account
+keeps WLST and the Remote Console. [IAM.md](IAM.md) §2 explains the sign-in.
+
+**STEP 9 — Deploy settings.** The build mode (dev or prod), SSH user, and the admin URL that
 `deploy.sh` will use. `install.sh` computes the admin URL from the live domain
 (preferring `t3s` when SSL is on) and writes it, plus the WebLogic target names,
 into the profile.
 
-**STEP 9 — Deploy to WebLogic.** After `./build.sh`, deploy everything. This step
+**STEP 10 — Deploy to WebLogic.** After `./build.sh`, deploy everything. This step
 delegates to `deploy.sh` — the single deploy authority — which pushes the shared
 library first, then the EARs and service WARs in dependency order. See
 [DEPLOYING.md](DEPLOYING.md).

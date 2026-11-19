@@ -192,6 +192,8 @@ public abstract class SettingsManager<T> extends org.vorpal.blade.framework.v2.c
 	@Override
 	public final void initialize(T config) throws ServletParseException {
 		CrudHook.publish(config);
+		org.vorpal.blade.framework.v3.security.RequireSignInFilter.setRequired(config instanceof Configuration
+				&& Boolean.TRUE.equals(((Configuration) config).getRequireSignIn()));
 		if (config instanceof org.vorpal.blade.framework.v3.access.AccessSettings) {
 			java.util.logging.Logger log = getSipLogger();
 			for (String warning : org.vorpal.blade.framework.v3.access.AccessSettings

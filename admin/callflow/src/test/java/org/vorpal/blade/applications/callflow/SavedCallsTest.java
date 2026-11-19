@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /// A call saved from the page comes back as the page sent it, holding only that
 /// call's steps, and its folder name can only ever be a Vorpal-ID.
@@ -50,6 +51,30 @@ class SavedCallsTest {
 		JsonNode list = SavedCalls.list(root);
 		assertEquals(1, list.path("calls").size());
 		assertEquals("8F641CF7", list.path("calls").get(0).path("id").asText());
+	}
+
+	@Test
+	void aSavedCallKeepsTroubleshootingDetailsOnly(@TempDir Path root) throws Exception {
+		JsonNode posted = MAPPER.readTree("{\"sources\":[{\"app\":\"gateway\",\"server\":\"engine0\","
+				+ "\"parties\":{\"from\":\"sip:+15551234@carrier.example.net\"},\"verdict\":{\"fault\":\"downstream\"},\"steps\":["
+				+ "{\"sessionId\":\"8F641CF7\",\"epochMillis\":1,\"direction\":\"in\",\"kind\":\"request\",\"label\":\"INVITE\","
+				+ "\"peer\":\"198.51.100.7:5060\",\"message\":\"INVITE sip:+15550000@x SIP/2.0\\r\\nFrom: <sip:+15551234@y>\\r\\n\\r\\n\"},"
+				+ "{\"sessionId\":\"8F641CF7\",\"epochMillis\":2,\"direction\":\"out\",\"kind\":\"request\",\"label\":\"INVITE\","
+				+ "\"peer\":\"203.0.113.9:5060\",\"className\":\"org.example.Gateway\",\"line\":42}]}]}");
+		ObjectNode route = MAPPER.createObjectNode();
+		route.putArray("hops").addObject().put("address", "198.51.100.7");
+		SavedCalls.write(root, "8F641CF7", posted, "jeff", null, route);
+		String text = SavedCalls.read(root, "8F641CF7");
+		JsonNode src = MAPPER.readTree(text).path("sources").get(0);
+		assertTrue(src.path("steps").get(0).path("message").isNull(), "no message text");
+		assertTrue(src.path("steps").get(0).path("trimmed").asBoolean());
+		assertEquals("198.51.100.7:5060", src.path("steps").get(0).path("peer").asText(), "the far end is network equipment, kept");
+		assertEquals("203.0.113.9:5060", src.path("steps").get(1).path("peer").asText(), "the next hop is kept");
+		assertEquals(42, src.path("steps").get(1).path("line").asInt(), "the source line is kept");
+		assertFalse(src.has("parties"), "no callers' numbers");
+		assertEquals("downstream", src.path("verdict").path("fault").asText(), "the verdict is kept");
+		assertFalse(text.contains("5551234"), "the caller's number appears nowhere");
+		assertTrue(SavedCalls.route(root, "8F641CF7").contains("198.51.100.7"), "the route is kept");
 	}
 
 	@Test

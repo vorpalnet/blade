@@ -82,8 +82,8 @@ class OidcViewerAccessTest {
 	}
 
 	@Test
-	void withNoGrantsAtAllEverySignInSeesEveryCall() {
+	void withNoGrantsAtAllAnIdentityDomainSignInSeesNoCalls() {
 		Access a = Access.forRequest(signedIn("lee", "radiology-supervisors"), null, policy());
-		assertEquals("Calls: all (no grants)", Access.describe(a).get(0));
+		assertEquals("Calls: none", Access.describe(a).get(0), "no grants leaves calls to the WebLogic admin roles");
 	}
 }

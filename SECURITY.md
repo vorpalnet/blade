@@ -47,7 +47,14 @@ stay consistent.
 
 - **FORM** (browser) — `auth-method` `CLIENT-CERT,FORM`, form page under
   `/login/login.jsp`. Single sign-on across the admin tier via the
-  `BLADEADMINSESSION` cookie (`cookie-path` `/`, shared across `blade-admin.ear`).
+  `JSESSIONID` cookie (`cookie-path` `/`, shared across `blade-admin.ear`).
+  The name is WebLogic's own on purpose: WebLogic's SAML 2.0 service provider
+  keeps the signed-in user in `JSESSIONID` and has no setting to change it, so
+  an admin app under any other cookie name never sees a SAML sign-in and sends
+  the browser back to the identity provider forever. One cost: a browser keeps
+  one `JSESSIONID` per host name whatever the port, so where the AdminServer
+  and an engine share a host name (a laptop on 7001 and 8001), signing in to
+  one tier signs the other out. Give the tiers their own host names.
 - **BASIC** (CLI) — exactly one carve-out: the Configurator's `/api/v1/*`, so
   `blade-validate.sh` can pass an `Authorization: Basic` header instead of
   driving `j_security_check`. Implemented by
@@ -134,6 +141,17 @@ is guarded by review against this snippet plus a build/CI grep: every admin WAR
 except the allowlist above must contain an `<auth-constraint>`. (See the
 **Verification** section.)
 
+### Requiring sign-in where web.xml leaves an API open
+
+A constraint with no `auth-constraint` opens its paths, even beside another
+constraint that names a role: the servlet specification combines them that way,
+and WebLogic does (an unauthenticated GET answered 200). Such a descriptor cannot
+be fixed by configuration, so an app's v3 settings take `"requireSignIn": true`:
+the framework's `RequireSignInFilter` then asks the container to authenticate any
+unsigned caller, who gets the app's own BASIC challenge (401). `OPTIONS` and the
+OpenAPI document pass. Off unless set; Publish turns it on or off, no redeploy.
+The app needs a `login-config` for the container to ask with.
+
 ### Calling a REST API from a page on another site (CORS)
 
 A page served from another web server (a customer's portal calling tpcc,
@@ -206,6 +224,12 @@ In the `security` app config: set `jwt.issuer`, `jwt.jwksUri`, `jwt.audience`,
 > settings, so `JwtAuthFilter` guards the `security` app itself. To put an admin
 > WAR behind the corporate identity provider, browser sign-in included, name the
 > framework's `OidcLoginFilter` in its `web.xml`. See **[IAM.md](IAM.md)** §2.
+>
+> The admin applications on the AdminServer take the other route: WebLogic's own
+> SAML 2.0 service provider in front of their ordinary `auth-constraint`, with the
+> identity domain's users and groups in the realm through the Oracle Identity Cloud
+> Integrator. Configuration only; their Sign out goes through WebLogic's single
+> logout (`admin/portal` `Logout`).
 
 ---
 
@@ -219,7 +243,7 @@ BLADE minting its own, for a hop no session cookie can make.
 The WebRTC phone (`admin/phone`) is an ordinary admin app behind the FORM login,
 so by the time the page loads, the container has already established who the user
 is. None of that reaches the `webrtc` gateway. The gateway runs on the **engine**
-tier — a different host and port — so `BLADEADMINSESSION` is not sent to it, and
+tier — a different host and port — so `JSESSIONID` is not sent to it, and
 the browser's WebSocket API cannot attach an `Authorization` header to a handshake
 even if there were a session to attach.
 
@@ -396,7 +420,7 @@ HTTPS is proven — enforcement by port, not by descriptor.
   never leak into URLs. Deliberately absent: `CONFIDENTIAL`
   transport-guarantees (would break or redirect developer HTTP — and with
   no SSL port configured, WebLogic 500s instead of redirecting) and
-  `<cookie-secure>true</cookie-secure>` (the `BLADEADMINSESSION` cookie
+  `<cookie-secure>true</cookie-secure>` (the `JSESSIONID` cookie
   would never ride plain HTTP, so FORM login on :7001 loops forever). Once
   a deployment is TLS-only the cookie only ever rides TLS anyway; a
   customer wanting the belt-and-suspenders secure flag can add it with a
@@ -555,7 +579,7 @@ Locally verifiable (CI / build box):
 After deploying to an OCCAS domain, check:
 
 - The four roles resolve to real realm groups; FORM/BASIC still authenticate on
-  the three newly-constrained WARs; `BLADEADMINSESSION` SSO still spans the tier.
+  the three newly-constrained WARs; `JSESSIONID` SSO still spans the tier.
 - JWT SSO against the real IdP (issuer/JWKS/aud and the role-bearing claim).
 - SIP: mTLS/SIPS handshake on the SBC↔engine channel; and, if digest is enabled,
   that a `407` is issued and validated against the JDBC digest store.

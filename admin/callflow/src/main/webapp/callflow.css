@@ -79,6 +79,8 @@
  * detail views use; the one shown carries the tab's active weight and
  * aria-pressed, never colour alone. */
 .tr-source { align-self: flex-end; }
+.tr-refresh { align-self: flex-end; }
+.tr-arm-form label[hidden] { display: none; }
 /* While armed, the form gives way to what is armed and how long it has left. */
 .tr-armed { display: flex; align-items: center; gap: 12px; margin-left: auto; }
 .tr-armed-text { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -368,3 +370,6 @@
 	padding-top: 8px; border-top: 1px solid var(--vorpal-divider); font-size: 13px; }
 .tr-route-facts dt { color: var(--vorpal-slate-600); }
 .tr-route-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* The troubleshooting view's note, above a masked message. */
+.tr-masked-note { display: block; margin-bottom: 6px; font-family: var(--vorpal-font-sans); font-style: italic; color: var(--vorpal-slate-600); white-space: normal; }

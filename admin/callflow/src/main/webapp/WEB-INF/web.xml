@@ -17,32 +17,13 @@
 	</listener>
 
 	<!--
-	  Who is asking: OidcLoginFilter signs the browser in with the deployment's
-	  OpenID Connect provider when WEB-INF/blade-oidc.properties is present
-	  (deploy.sh adds it), so a tenant's people need no WebLogic account; a WAR
-	  deployed without the file falls back to the container's login named below.
+	  Who is asking: the container's login (the login-config below), which takes
+	  a WebLogic account, an identity-domain account where the realm has the
+	  Oracle Identity Cloud Integrator, or a SAML 2.0 sign-in.
 	  What they may see: Trace's grants and access policy (TraceAccess). What
 	  they may change: arming, clearing and saving, and reading the source, need
 	  a WebLogic admin role, checked by each endpoint (Operators).
-	  There is deliberately no auth-constraint. The container checks one before
-	  any filter runs, so a constraint would demand the container's own login of
-	  every browser and the OpenID sign-in could never start. login.jsp and
-	  denied.jsp stay public: the login form must answer before anyone is
-	  signed in, or the FORM login forward loops. Their CSS, logo and favicon
-	  come from /blade/portal/brand/*.
 	-->
-	<filter>
-		<filter-name>OidcLoginFilter</filter-name>
-		<filter-class>org.vorpal.blade.framework.v3.security.OidcLoginFilter</filter-class>
-		<init-param>
-			<param-name>publicPaths</param-name>
-			<param-value>/login.jsp,/denied.jsp</param-value>
-		</init-param>
-	</filter>
-	<filter-mapping>
-		<filter-name>OidcLoginFilter</filter-name>
-		<url-pattern>/*</url-pattern>
-	</filter-mapping>
 
 	<!-- A refusal sent as an error page gets the master page naming the
 	     roles that do (admin/portal/denied.jsp). -->
@@ -50,6 +31,31 @@
 		<error-code>403</error-code>
 		<location>/denied.jsp</location>
 	</error-page>
+
+	<!-- The login form answers before anyone is signed in, and the refusal page
+	     must show without a login loop. Their CSS, logo and favicon come from
+	     /blade/portal/brand/*. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>public</web-resource-name>
+			<url-pattern>/login.jsp</url-pattern>
+			<url-pattern>/denied.jsp</url-pattern>
+		</web-resource-collection>
+	</security-constraint>
+
+	<!-- Everything else needs a sign-in, by any of the container's doors: the
+	     login form, a client certificate, or a SAML 2.0 sign-in where the
+	     AdminServer is a SAML service provider. "**" is any signed-in person,
+	     not a role: what they may see is still the application's own rule. -->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>app</web-resource-name>
+			<url-pattern>/*</url-pattern>
+		</web-resource-collection>
+		<auth-constraint>
+			<role-name>**</role-name>
+		</auth-constraint>
+	</security-constraint>
 
 	<login-config>
 		<auth-method>CLIENT-CERT,FORM</auth-method>
