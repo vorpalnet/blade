@@ -43,9 +43,17 @@ final class BalancerEvents {
 	}
 
 	static void up(String endpoint, EndpointHealth health) {
+		up(endpoint, health.getNote());
+	}
+
+	/// Up for a reason other than an answer: the endpoint left the
+	/// configuration, or this node restarted and starts every endpoint up. A
+	/// Down this node announced earlier otherwise stays open on the dashboard
+	/// forever, because no answer will ever come to clear it.
+	static void up(String endpoint, String note) {
 		Events.publish(BladeEventTypes.ENDPOINT_UP, endpoint, data -> data
 				.put("endpoint", endpoint)
-				.put("note", health.getNote())
+				.put("note", note)
 				.put("node", SettingsManager.getServerName()));
 	}
 }

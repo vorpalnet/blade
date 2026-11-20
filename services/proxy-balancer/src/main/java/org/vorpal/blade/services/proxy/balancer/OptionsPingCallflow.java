@@ -47,6 +47,13 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 	private static volatile String timerId;
 	private static final AtomicInteger generation = new AtomicInteger();
 
+	/// Whether this node has said, since it started, that it starts every
+	/// endpoint up. Health is held in memory, so a restart forgets a Down it
+	/// announced, and with pinging off nothing would ever announce the Up.
+	/// Said on the first tick rather than at start, when the event bus may
+	/// not be connected yet.
+	private static final java.util.concurrent.atomic.AtomicBoolean restartSaid = new java.util.concurrent.atomic.AtomicBoolean();
+
 	/// Begin the ping cycle. The timer lives on its own never-expiring app
 	/// session; each firing pings and schedules the next.
 	public void start() throws ServletException, IOException {
@@ -92,6 +99,9 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 				return;
 			}
 			try {
+				if (restartSaid.compareAndSet(false, true)) {
+					sayRestarted();
+				}
 				pingAll();
 			} catch (Exception e) {
 				// the cycle must survive anything a ping throws
@@ -99,6 +109,15 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 			}
 			scheduleNext(appSession, gen);
 		});
+	}
+
+	/// Every endpoint this node still holds up: up, since this node restarted.
+	private static void sayRestarted() {
+		for (Entry<String, EndpointHealth> entry : ProxyBalancerServlet.settingsManager.getCurrent().endpointHealth.entrySet()) {
+			if (entry.getValue().getStatus() == EndpointHealth.Status.up) {
+				BalancerEvents.up(entry.getKey(), "this server restarted; health is measured again from here");
+			}
+		}
 	}
 
 	private void pingAll() throws ServletException, IOException {

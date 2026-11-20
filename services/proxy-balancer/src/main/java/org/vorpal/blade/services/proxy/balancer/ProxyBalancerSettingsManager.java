@@ -53,6 +53,13 @@ public class ProxyBalancerSettingsManager extends SettingsManager<BalancerConfig
 		for (String name : config.getEndpoints().keySet()) {
 			config.endpointHealth.put(name, nodeHealth.computeIfAbsent(name, (k) -> new EndpointHealth()));
 		}
+		// An endpoint removed while down is never answered again, so nothing
+		// else would close its Down on the dashboard.
+		for (Entry<String, EndpointHealth> was : nodeHealth.entrySet()) {
+			if (!config.getEndpoints().containsKey(was.getKey()) && was.getValue().getStatus() != EndpointHealth.Status.up) {
+				BalancerEvents.up(was.getKey(), "removed from the configuration");
+			}
+		}
 		nodeHealth.keySet().retainAll(config.getEndpoints().keySet());
 
 		// a dangling reference routes nothing — say so at publish time, loudly
