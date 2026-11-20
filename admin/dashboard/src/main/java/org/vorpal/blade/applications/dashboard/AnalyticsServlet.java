@@ -139,7 +139,8 @@ public class AnalyticsServlet extends HttpServlet {
 			}
 			String key = filter.key(name);
 			Cached hit = fresh ? null : cache.get(key);
-			if (hit == null || System.currentTimeMillis() - hit.asOf > (LIVE.contains(name) ? Math.min(ttl, LIVE_TTL_MS) : reuse)) {
+			if (hit == null || System.currentTimeMillis() - hit.asOf > (LIVE.contains(name) ? Math.min(ttl, LIVE_TTL_MS) : reuse)
+					|| (name.startsWith("ops.") && hit.asOf < OpsServlet.clearedAt + OpsServlet.CLEAR_SETTLES_MS)) {
 				if (reports == null && unavailable == null) {
 					try {
 						reports = store().reports(dataSource(settings));

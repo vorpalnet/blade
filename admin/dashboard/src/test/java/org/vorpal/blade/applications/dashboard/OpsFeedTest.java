@@ -10,8 +10,8 @@ import org.vorpal.blade.framework.v3.events.CloudEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-/// What is wrong now follows the latest event per thing per node; the feed
-/// keeps everything, newest first, and stays bounded.
+/// What is wrong now follows the latest event per thing per node, and an
+/// endpoint or trunk that keeps going down is raised as flapping.
 class OpsFeedTest {
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -35,13 +35,12 @@ class OpsFeedTest {
 	}
 
 	@Test
-	void aRemoteCutOffIsInTheFeedNotKeptAsState() {
+	void aRemoteCutOffIsNotKeptAsState() {
 		OpsFeed feed = new OpsFeed();
 		ObjectNode down = MAPPER.createObjectNode();
 		down.put("kind", "rest").put("remote", "api.example.com").put("application", "irouter").put("node", "engine0")
 				.put("reason", "HTTP 503");
 		feed.apply(CloudEvent.create(BladeEventTypes.REMOTE_DOWN, "/blade/test", "api.example.com", down));
-		assertEquals(BladeEventTypes.REMOTE_DOWN, feed.snapshot().path("recent").get(0).path("type").asText());
 		assertEquals(true, feed.snapshot().path("remotesDown").isMissingNode(),
 				"which breakers are open is read live from the applications, never kept from events");
 	}
@@ -76,39 +75,13 @@ class OpsFeedTest {
 	}
 
 	@Test
-	void theFeedIsNewestFirstAndBounded() {
-		OpsFeed feed = new OpsFeed();
-		for (int i = 0; i < OpsFeed.RECENT + 5; i++) {
-			feed.apply(event(BladeEventTypes.SIP_DENIED, "sourceAddress", "10.0.0." + i, "engine0"));
-		}
-		ObjectNode snapshot = feed.snapshot();
-		assertEquals(OpsFeed.RECENT, snapshot.path("recent").size());
-		assertEquals("10.0.0." + (OpsFeed.RECENT + 4),
-				snapshot.path("recent").get(0).path("sourceAddress").asText());
-		assertEquals(BladeEventTypes.SIP_DENIED, snapshot.path("recent").get(0).path("type").asText());
-	}
-
-	@Test
-	public void aQueuesDepthIsStateNotNews() {
+	public void aQueuesDepthIsKeptPerQueueAndNode() {
 		OpsFeed feed = new OpsFeed();
 		com.fasterxml.jackson.databind.node.ObjectNode data = new ObjectMapper()
 				.createObjectNode().put("queue", "sales").put("depth", 3).put("node", "engine0");
 		feed.apply(CloudEvent.create(BladeEventTypes.QUEUE_DEPTH, "test", "sales",
 				data));
 		assertEquals(1, feed.snapshot().path("queues").size());
-		assertEquals(0, feed.snapshot().path("recent").size(), "the queues view shows it; the feed would drown in it");
-	}
-
-	@Test
-	public void aDroppedCallIsNews() {
-		assertTrue(OpsFeed.TYPES.contains(BladeEventTypes.CALL_DROPPED), "subscribed");
-		OpsFeed feed = new OpsFeed();
-		com.fasterxml.jackson.databind.node.ObjectNode data = new ObjectMapper().createObjectNode()
-				.put("vorpalId", "0000ABCD").put("ageSeconds", 3600);
-		data.putArray("legs").addObject().put("role", "caller").put("state", "EARLY").put("inviteOpen", true);
-		feed.apply(CloudEvent.create(BladeEventTypes.CALL_DROPPED, "test", "0000ABCD", data));
-		assertEquals(1, feed.snapshot().path("recent").size(), "listed in Recent");
-		assertEquals("EARLY", feed.snapshot().path("recent").get(0).path("legs").get(0).path("state").asText());
 	}
 
 	@Test
@@ -117,5 +90,63 @@ class OpsFeedTest {
 		ObjectNode problem = MAPPER.createObjectNode().put("key", "overload");
 		assertEquals("warning", OpsFeed.notifyKind(warning));
 		assertEquals("problem", OpsFeed.notifyKind(problem));
+	}
+
+	/// Three new Downs for one endpoint on one server within the hour raise it
+	/// as flapping; a Down restating one already open does not count; after an
+	/// admin clears the flap, it takes three more before it comes back.
+	@Test
+	void anEndpointThatKeepsGoingDownIsRaisedAsFlappingUntilClearedByHand() {
+		OpsFeed feed = new OpsFeed();
+		java.util.List<String> raised = new java.util.ArrayList<>();
+		feed.raise = (key, summary, open) -> raised.add(key);
+		feed.settings = () -> null;
+		long t0 = java.time.Instant.parse("2026-11-20T03:00:00Z").toEpochMilli();
+		java.util.function.BiConsumer<String, Long> at = (type, ms) -> {
+			CloudEvent e = event(type, "endpoint", "uas1", "engine0");
+			e.setTime(java.time.Instant.ofEpochMilli(ms).toString());
+			feed.apply(e);
+		};
+		String key = "flapping:endpoint:uas1:engine0";
+
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0);
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 60_000); // the same outage restated
+		at.accept(BladeEventTypes.ENDPOINT_UP, t0 + 120_000);
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 600_000);
+		at.accept(BladeEventTypes.ENDPOINT_UP, t0 + 660_000);
+		assertTrue(raised.isEmpty(), "two downs are not flapping");
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 1_200_000);
+		assertEquals(java.util.List.of(key), raised, "the third down within the hour is");
+		at.accept(BladeEventTypes.ENDPOINT_UP, t0 + 1_260_000);
+		assertEquals(0, feed.snapshot().path("endpointsDown").size(), "up clears the down");
+
+		ObjectNode cleared = MAPPER.createObjectNode();
+		cleared.put("key", key).put("application", "blade-dashboard").put("node", "AdminServer");
+		feed.apply(CloudEvent.create(BladeEventTypes.PROBLEM_CLEARED, "/blade/test", key, cleared));
+		raised.clear();
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 1_300_000);
+		at.accept(BladeEventTypes.ENDPOINT_UP, t0 + 1_360_000);
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 1_400_000);
+		at.accept(BladeEventTypes.ENDPOINT_UP, t0 + 1_460_000);
+		assertTrue(raised.isEmpty(), "a clear starts the count over");
+		at.accept(BladeEventTypes.ENDPOINT_DOWN, t0 + 1_500_000);
+		assertEquals(java.util.List.of(key), raised, "and three more bring it back");
+	}
+
+	@Test
+	void downsSpreadWiderThanTheWindowAreNotFlapping() {
+		OpsFeed feed = new OpsFeed();
+		java.util.List<String> raised = new java.util.ArrayList<>();
+		feed.raise = (key, summary, open) -> raised.add(key);
+		feed.settings = () -> null;
+		long t0 = java.time.Instant.parse("2026-11-20T03:00:00Z").toEpochMilli();
+		for (int i = 0; i < 5; i++) {
+			for (String type : new String[] { BladeEventTypes.TRUNK_FAILED, BladeEventTypes.TRUNK_REGISTERED }) {
+				CloudEvent e = event(type, "gateway", "carrier-a", "engine0");
+				e.setTime(java.time.Instant.ofEpochMilli(t0 + i * 31 * 60_000L).toString());
+				feed.apply(e);
+			}
+		}
+		assertTrue(raised.isEmpty(), "a failure every 31 minutes is never three in an hour");
 	}
 }

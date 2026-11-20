@@ -9,7 +9,7 @@
 
    Each key is a noun the board asks for: call, recorded, traceRule, log,
    config, endpoint. `"embed": true` says the app can show itself in a frame
-   (?embed=1), so the board offers a quick look beside it. A `{name}` is
+   (?embed=1). A `{name}` is
    filled from what the board knows, encoded;
    a parameter left empty is dropped. The board finds the apps from its
    application list (cards), so an undeployed app gives no link and a new app that

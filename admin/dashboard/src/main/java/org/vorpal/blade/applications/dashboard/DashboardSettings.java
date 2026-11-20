@@ -35,6 +35,8 @@ public class DashboardSettings extends Configuration implements Serializable, or
 	private int healthyPercent = 90;
 	private int unhealthyPercent = 60;
 	private int leakHours = 24;
+	private int flapDowns = 3;
+	private int flapWindowMinutes = 60;
 	private int splitCallSeconds = 60;
 	private int sampleFreshMinutes = 3;
 	private int liveRefreshSeconds = 5;
@@ -137,6 +139,24 @@ public class DashboardSettings extends Configuration implements Serializable, or
 			url = url.substring(0, url.length() - 1);
 		}
 		this.engineBaseUrl = url == null || url.isEmpty() ? null : url;
+	}
+
+	@JsonPropertyDescription("How many times an endpoint or trunk must go down on one server, within flapWindowMinutes, to be raised as flapping under Operations › Issues. Unlike a down, which clears when it comes back, flapping stays until an admin clears it. Three, so one planned restart is not taken for flapping.")
+	public int getFlapDowns() {
+		return flapDowns;
+	}
+
+	public void setFlapDowns(int flapDowns) {
+		this.flapDowns = clamp(flapDowns, 2, 100);
+	}
+
+	@JsonPropertyDescription("The window, in minutes, in which flapDowns downs make an endpoint or trunk flapping.")
+	public int getFlapWindowMinutes() {
+		return flapWindowMinutes;
+	}
+
+	public void setFlapWindowMinutes(int flapWindowMinutes) {
+		this.flapWindowMinutes = clamp(flapWindowMinutes, 1, 24 * 60);
 	}
 
 	@JsonPropertyDescription("Days before a TLS certificate expires at which it is raised as a problem under Operations › Issues. The dashboard reads the certificate every HTTPS and SIP-TLS listener presents, once an hour.")

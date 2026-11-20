@@ -237,6 +237,9 @@ INSERT INTO v_ops_events VALUES ('t2', TIMESTAMP '2026-10-03 10:00:00', 'trunkFa
 INSERT INTO v_ops_events VALUES ('t3', TIMESTAMP '2026-10-03 10:05:00', 'trunkRegistered', 'engine0', 'gateway', 'trunk_a', NULL, NULL, 'sip.example.net', NULL, NULL, NULL, NULL, NULL, 'south-1');
 INSERT INTO v_ops_events VALUES ('t4', TIMESTAMP '2026-10-03 10:30:00', 'trunkFailed', 'engine0', 'gateway', 'trunk_a', 'Unauthorized', NULL, 'sip.example.net', 401, NULL, NULL, NULL, NULL, 'south-1');
 INSERT INTO v_ops_events VALUES ('t5', TIMESTAMP '2026-10-03 10:30:00', 'trunkRegistered', 'engine0', 'gateway', 'trunk_b', NULL, NULL, 'sip.example.org', NULL, NULL, NULL, NULL, NULL, 'south-1');
+-- A trunk failure cleared by hand on the dashboard: the clear is a trunkUnregistered.
+INSERT INTO v_ops_events VALUES ('u1', TIMESTAMP '2026-10-03 10:00:00', 'trunkFailed', 'engine0', 'gateway', 'trunk_c', 'Forbidden', NULL, 'sip.example.com', 403, NULL, NULL, NULL, NULL, 'north-1');
+INSERT INTO v_ops_events VALUES ('u2', TIMESTAMP '2026-10-03 10:40:00', 'trunkUnregistered', 'engine0', 'gateway', 'trunk_c', 'cleared by jeff on the dashboard', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'north-1');
 
 -- What the flight recorder found: c1 and c2 refused by one server, c2 also
 -- left unrelayed by listener, c3 never answered by another.

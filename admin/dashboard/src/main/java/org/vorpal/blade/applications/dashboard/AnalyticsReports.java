@@ -25,6 +25,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
@@ -365,7 +366,7 @@ public class AnalyticsReports {
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
 			"health.publishing-daily", "health.stored", "health.database", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
-			"changes", "ops.events", "ops.issues", "ops.trunks", "ops.queues", "calls.list", "calls.causes", "calls.peers", "metrics.summary",
+			"changes", "ops.issues", "ops.trunks", "ops.queues", "calls.list", "calls.causes", "calls.peers", "metrics.summary",
 			"metrics.counters", "metrics.timings", "risk.verdicts", "risk.calibration"));
 
 	// Lifecycle names as the views carry them: the short names, plus the camelCase
@@ -508,7 +509,6 @@ public class AnalyticsReports {
 			case "platform.heap": return platformPeak(em, f, "heapUsedPct", "peak heap %");
 			case "platform.cpu": return platformPeak(em, f, "cpuPct", "peak cpu %");
 			case "changes": return changes(em, f);
-			case "ops.events": return opsEvents(em, f);
 			case "ops.issues": return opsIssues(em, f);
 			case "ops.trunks": return opsTrunks(em, f);
 			case "ops.queues": return opsQueues(em, f);
@@ -1655,15 +1655,35 @@ public class AnalyticsReports {
 		if (only == null) {
 			q.setMaxResults(500);
 		}
-		Table t = new Table("worst band", "call", "first assessed", "peak score", "assessments");
+		List<Object[]> kept = new ArrayList<>();
 		for (Object[] r : q.getResultList()) {
-			if (only != null && (!only.contains((String) r[1]) || t.rows.size() >= 500)) {
+			if (only != null && (!only.contains((String) r[1]) || kept.size() >= 500)) {
 				continue;
 			}
-			t.row(label(r[0]), label(r[1]), stamp(r[2], f), r[3] == null ? null : round(((Number) r[3]).doubleValue()),
-					r[4] == null ? null : num(r[4]));
+			kept.add(r);
+		}
+		Map<String, String> vorpal = vorpalIds(em, kept.stream().map(r -> (String) r[1]).filter(Objects::nonNull)
+				.collect(Collectors.toList()));
+		Table t = new Table("worst band", "call", "first assessed", "peak score", "assessments");
+		for (Object[] r : kept) {
+			t.row(label(r[0]), label(vorpal.get(r[1])), stamp(r[2], f),
+					r[3] == null ? null : round(((Number) r[3]).doubleValue()), r[4] == null ? null : num(r[4]));
 		}
 		return t;
+	}
+
+	/// The X-Vorpal-ID each call is known by, keyed by the analytics call id.
+	/// The views' `call_id` is the database's own session number, which no
+	/// one reads; the board and Trace name a call by its X-Vorpal-ID, as Calls
+	/// shows it.
+	private static Map<String, String> vorpalIds(EntityManager em, List<String> callIds) {
+		Map<String, String> out = new HashMap<>();
+		for (int i = 0; i < callIds.size(); i += 500) {
+			em.createQuery("SELECT c.callId, c.vorpalId FROM CallRow c WHERE c.callId IN :ids", Object[].class)
+					.setParameter("ids", callIds.subList(i, Math.min(i + 500, callIds.size()))).getResultList()
+					.forEach(r -> out.put((String) r[0], (String) r[1]));
+		}
+		return out;
 	}
 
 	// ── conversation ─────────────────────────────────────────────────────────
@@ -2289,43 +2309,17 @@ public class AnalyticsReports {
 		return t;
 	}
 
-	/// The operations events a raise opens and its clear closes, by family.
+	/// The operations events a raise opens and its clear closes, by family. A
+	/// trunk taken out of registration is no longer failing, as [OpsFeed] has it,
+	/// and it is the clear the dashboard publishes for a trunk cleared by hand.
 	static final Map<String, String> RAISES = Map.of("endpointDown", "endpoint", "remoteDown", "remote",
 			"trunkFailed", "trunk", "problemRaised", "problem");
 	static final Map<String, String> CLEARS = Map.of("endpointUp", "endpoint", "remoteUp", "remote",
-			"trunkRegistered", "trunk", "problemCleared", "problem");
+			"trunkRegistered", "trunk", "trunkUnregistered", "trunk", "problemCleared", "problem");
 
 	/// How far before the window an issue may have been raised and still be
 	/// open in it.
 	static final long ISSUE_LOOKBACK_MS = 30L * 86_400_000L;
-
-	/// Every operations event in the window, newest first, as the board's live
-	/// feed shows them (`type` is the full event type): what went down and came
-	/// back, problems raised and cleared, the minutes a queue held callers.
-	/// From `v_ops_events`; narrowed to a server and a weekday and hour when
-	/// the viewer chose them. At most 500.
-	private Table opsEvents(EntityManager em, Filter f) {
-		TypedQuery<Object[]> q = em.createQuery("SELECT o.occurredAt, o.eventType, o.node, o.application, o.subject,"
-				+ " o.detail, o.remoteKind, o.registrar, o.statusCode, o.lowWaiting, o.highWaiting, o.waitingNow,"
-				+ " o.openPage FROM OpsEventRow o WHERE " + sampled("o", "o.occurredAt", "o.node", f)
-				+ " ORDER BY o.occurredAt DESC", Object[].class);
-		bindSampled(q, f);
-		q.setMaxResults(5000);
-		Table t = new Table("at", "type", "node", "application", "subject", "detail", "kind", "registrar", "status",
-				"low", "high", "depth", "open");
-		for (Object[] r : q.getResultList()) {
-			Instant at = instant(r[0]).toInstant();
-			if (!f.inSlice(at)) {
-				continue;
-			}
-			t.row(at.toEpochMilli(), BladeEventTypes.forEventName((String) r[1]), r[2], r[3], r[4], r[5], r[6], r[7],
-					r[8], r[9], r[10], r[11], r[12]);
-			if (t.rows.size() >= 500) {
-				break;
-			}
-		}
-		return t;
-	}
 
 	/// Each trunk a gateway registers, per server, over the window: its state
 	/// at the end of it and since when, how many times it registered and

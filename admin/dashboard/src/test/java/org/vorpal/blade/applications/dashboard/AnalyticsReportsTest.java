@@ -405,8 +405,9 @@ class AnalyticsReportsTest {
 	void highRiskCallsWorstFirstWithoutClear() {
 		AnalyticsReports.Table t = run("highrisk.calls");
 		assertEquals(2, t.rows.size(), "CLEAR and sample rows are out");
-		assertEquals(Arrays.asList("SUSPECT", "c1"), t.rows.get(0).subList(0, 2));
-		assertEquals(Arrays.asList("WATCH", "c2"), t.rows.get(1).subList(0, 2));
+		// A call reads as its X-Vorpal-ID, as Calls shows it, never the database's session number.
+		assertEquals(Arrays.asList("SUSPECT", "000000C1"), t.rows.get(0).subList(0, 2));
+		assertEquals(Arrays.asList("WATCH", "000000C2"), t.rows.get(1).subList(0, 2));
 	}
 
 	@Test
@@ -563,20 +564,6 @@ class AnalyticsReportsTest {
 	}
 
 	@Test
-	void operationsInThePastComeFromTheDatabase() {
-		AnalyticsReports.Table t = reports.run("ops.events", filter(7, false, "east-1"));
-		assertEquals(5, t.rows.size(), "o1 to o5; o6 is older than the week, o7 another domain's");
-		assertEquals(Arrays.asList(Instant.parse("2026-10-03T11:01:00Z").toEpochMilli(),
-				org.vorpal.blade.framework.v3.events.BladeEventTypes.QUEUE_DEPTH, "engine0", "queue", "sales"),
-				t.rows.get(0).subList(0, 5));
-		assertEquals(Arrays.asList(org.vorpal.blade.framework.v3.events.BladeEventTypes.TRUNK_FAILED),
-				reports.run("ops.events", filter(7, false, "east-1").onServer("engine1")).rows.stream()
-						.map(r -> r.get(1)).collect(java.util.stream.Collectors.toList()));
-		assertEquals(2, reports.run("ops.events", filter(7, false, "east-1").atHour(6, 11)).rows.size(),
-				"Saturday 11:00: the queue's two minutes");
-	}
-
-	@Test
 	void issuesAreWhatWasOpenInTheWindow() {
 		AnalyticsReports.Table week = reports.run("ops.issues", filter(7, false, "east-1"));
 		assertEquals(Arrays.asList("type", "subject", "node", "application", "detail", "from", "until", "open", "kind"),
@@ -591,6 +578,14 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList("flowroute", "prompts"), reports.run("ops.issues", filter(0, false, "east-1")).rows
 				.stream().map(r -> r.get(1)).collect(java.util.stream.Collectors.toList()),
 				"in the last hour: carrier-a was back long before");
+	}
+
+	@Test
+	void aTrunkTakenOutOfRegistrationIsNoLongerFailing() {
+		AnalyticsReports.Table week = reports.run("ops.issues", filter(7, false, "north-1"));
+		assertEquals(1, week.rows.size());
+		assertEquals(Instant.parse("2026-10-03T10:40:00Z").toEpochMilli(), week.rows.get(0).get(6),
+				"a trunk cleared by hand on the dashboard closes at its trunkUnregistered");
 	}
 
 	@Test

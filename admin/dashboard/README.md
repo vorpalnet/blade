@@ -45,9 +45,11 @@ take a while over a long span. Charts cut the range into minutes, quarter-hours,
 or days by its length. Every panel shows the range, Servers included: over a past range
 it shows each server's last state, its peak heap and CPU, its restarts and its most
 stuck threads, from the minute samples. A view that can only show now (the connection
-pools, the network map, the live event feed) says "live" in its header. Operations in
-the past comes from the database: the issues open at some time in the range (down to
-back, raised to cleared), each queue's busy minutes, and every operations event. Servers
+pools, the network map, the open issues) says "live" in its header. Operations in the
+past comes from the database: Issues lists only what was still open when the range ended.
+An endpoint or trunk that goes down three times within an hour on one server is raised as
+flapping (`flapDowns`, `flapWindowMinutes`): its downs clear themselves, the flapping stays
+until an admin clears it. Queues gives each queue's busy minutes. Servers
 › Bus says whether the board can be trusted: how fresh the stored events are, each
 subscription's backlog, and the events the bus parked, which an Admin or Operator deletes.
 Servers › Apps lists each application's state and framework build per server, and says when a
@@ -91,20 +93,28 @@ site claims are listed under the map.
 - Times are the viewer's: the browser's zone unless another is picked beside the
   clock. The data is UTC; days and hours are cut in the chosen zone.
 
-**Every problem opens the app that fixes it.** A dropped call opens Trace at that call; a
-configuration change, the Configurator at its application; a remote cut off or a trunk failing,
-Logs on that server at that minute with the name searched for; a server's name, its server log;
-its stuck threads, the container's stuck-thread warnings (the ↗ beside a server's name opens
-its log; the name itself narrows the board); the failed and dropped calls, their traces in
-Trace. Each app says what it opens in an `opens.json` beside its pages, and the
-board finds the apps from the portal's card list: an app not deployed gives no link, and a new
-app that declares what it opens is linked without a change here. Links open in one window per
-app. An app that can show itself embedded (Logs, the Configurator) also gets a **peek** button
-that opens it in a drawer beside the board. An application can raise a problem of its own with
+**Every issue says where to look next.** Click an issue under Operations and Outcomes shows it
+in full, with its links: the server's log at that minute first (with the endpoint or trunk
+searched for), then the page that fixes it when there is one (the Balancer for an endpoint, the
+gateway's settings for a trunk, the page a problem names). The rows themselves link nowhere but
+to the next panel, except a dropped call, whose ↗ opens Trace at that call as a call under
+Calls does. In Servers, the ↗ beside a server's name opens its log (the name itself narrows the
+board), and stuck threads open the container's stuck-thread warnings. Each app says what it
+opens in an `opens.json` beside its pages, and the board finds the apps from the portal's card
+list: an app not deployed gives no link, and a new app that declares what it opens is linked
+without a change here. Links open in one window per app. An application can raise a problem of its own with
 the page that fixes it (`Problems.raise` in the framework), or a warning when nothing has failed
 yet (`Problems.warn`); it shows under Issues until cleared, a warning worded as one. The options
 service raises both for its engine's overload: refusing new calls, and the garbage collection,
 heap or lock failures that come before it.
+
+**Clearing an issue by hand.** Click the issue under Operations, then **Clear** in Outcomes. The
+dashboard publishes the event that would have cleared it (`problem.cleared`, `endpoint.up` or
+`trunk.unregistered`, with who cleared it), so the live board and the history both close it and
+the record keeps the raise. Applications report on the change, so an issue that is still true
+shows again only when its application next reports it. A service cut off by a breaker has no
+Clear: it is read live from the breaker. Clearing needs the WebLogic Admin or Operator role, as
+deleting a parked event does.
 
 **What changed.** Operations has a Changes tab, newest first: one row a day, or one a minute
 over a day or less, saying which servers and applications restarted and which configuration

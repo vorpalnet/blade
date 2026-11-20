@@ -22,7 +22,7 @@
 	var DECIMAL = d3.format(',.2~f');
 
 	function fmt(v) {
-		if (v == null) return '—';
+		if (v == null) return 'n/a';
 		if (typeof v !== 'number') return String(v);
 		return Number.isInteger(v) ? COUNT(v) : DECIMAL(v);
 	}
@@ -410,7 +410,6 @@
 		});
 		var body = t.createTBody();
 		var bandCol = result.columns.findIndex(function (c) { return /band/.test(c); });
-		var scoreCol = result.columns.findIndex(function (c) { return /score/.test(c); });
 		shown.forEach(function (row) {
 			var tr = body.insertRow();
 			/* opts.rowOpen(row): where a row leads, {href, target, app} or null.
@@ -419,7 +418,7 @@
 			var link = opts.rowOpen ? opts.rowOpen(row) : null;
 			row.forEach(function (v, i) {
 				var td = tr.insertCell();
-				if (i === bandCol && v) td.appendChild(bandPill(v, scoreCol >= 0 ? row[scoreCol] : null));
+				if (i === bandCol && BAND_TOKENS[v]) td.appendChild(bandPill(v)); // a score has its own column
 				else td.textContent = fmt(v);
 				if (typeof v === 'number') td.className = 'num';
 				if (i === 0 && link) {

@@ -9,6 +9,9 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.vorpal.blade.framework.v3.events.BladeEventTypes;
+import org.vorpal.blade.framework.v3.events.Events;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,12 +20,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// ([OpsFeed]), and the calls waiting in a queue now, from the queue
 /// application's gauges.
 ///
-/// URL: `/blade/dashboard/ops`.
+/// URL: `/blade/dashboard/ops`. `GET` reads; `POST` clears one issue by hand
+/// ([#doPost]).
 @WebServlet("/ops")
 public class OpsServlet extends HttpServlet {
 
 	private static final long serialVersionUID = 1L;
 	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(OpsServlet.class.getName());
 
 	@Override
 	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
@@ -35,7 +40,82 @@ public class OpsServlet extends HttpServlet {
 		ObjectNode out = OpsFeed.FEED.snapshot();
 		out.set("queuedNow", queuedNow());
 		out.set("remotesDown", remotesDown());
+		out.put("mayClear", BusServlet.mayDelete(req));
 		resp.getWriter().write(out.toString());
+	}
+
+	/// When an issue was last cleared by hand. Until the clear has crossed the
+	/// bus and been stored ([#CLEAR_SETTLES_MS]), [AnalyticsServlet] reads the
+	/// operations reports afresh rather than from its cache, so every range
+	/// shows the clear once it lands.
+	static volatile long clearedAt;
+	static final long CLEAR_SETTLES_MS = 30_000L;
+
+	/// Clears one issue by hand: publishes the event that would have cleared it
+	/// (`problem.cleared`, `endpoint.up`, `trunk.unregistered`), carrying the
+	/// raise's subject, server and application so both the live feed and the
+	/// stored history pair it with the raise, plus who cleared it. Nothing is
+	/// deleted: the raise and the hand clear both stay on record.
+	///
+	/// A clear says nothing about the cause. Applications report on the
+	/// change, so an issue still true shows again only when its application
+	/// next reports it. A service cut off by a breaker is not cleared here: it
+	/// is read live from the breaker and goes when the breaker closes.
+	///
+	/// Body: `{"type": <the raise's event type>, "subject", "node",
+	/// "application"}`. Needs the `Admin` or `Operator` role and the
+	/// `X-Blade-Board` header, as deleting a parked event does.
+	@Override
+	protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+		if (Access.refusePlatform(req, resp, getServletContext())) {
+			return;
+		}
+		resp.setContentType("application/json");
+		resp.setCharacterEncoding("UTF-8");
+		if (!BusServlet.mayDelete(req) || req.getHeader("X-Blade-Board") == null) {
+			resp.setStatus(HttpServletResponse.SC_FORBIDDEN);
+			resp.getWriter().write("{\"error\":\"clearing an issue needs the Admin or Operator role\"}");
+			return;
+		}
+		JsonNode in = MAPPER.readTree(req.getInputStream());
+		String type = in.path("type").asText(""), subject = in.path("subject").asText(""),
+				node = in.path("node").asText(""), application = in.path("application").asText(null);
+		String clear, field;
+		switch (type) {
+		case BladeEventTypes.PROBLEM_RAISED:
+			clear = BladeEventTypes.PROBLEM_CLEARED;
+			field = "key";
+			break;
+		case BladeEventTypes.ENDPOINT_DOWN:
+			clear = BladeEventTypes.ENDPOINT_UP;
+			field = "endpoint";
+			break;
+		case BladeEventTypes.TRUNK_FAILED:
+			clear = BladeEventTypes.TRUNK_UNREGISTERED;
+			field = "gateway";
+			break;
+		default:
+			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+			resp.getWriter().write("{\"error\":\"only a problem, an endpoint down or a trunk failing clears by hand\"}");
+			return;
+		}
+		if (subject.isEmpty() || node.isEmpty()) {
+			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+			resp.getWriter().write("{\"error\":\"subject and node name the issue\"}");
+			return;
+		}
+		String user = req.getRemoteUser();
+		boolean sent = Events.publish(clear, subject, data -> data.put(field, subject).put("node", node)
+				.put("application", application).put("clearedBy", user)
+				.put("note", "cleared by " + user + " on the dashboard"));
+		if (!sent) {
+			resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+			resp.getWriter().write("{\"error\":\"the event bus did not take the clear\"}");
+			return;
+		}
+		clearedAt = System.currentTimeMillis();
+		logger.info("dashboard: " + user + " cleared " + type + " " + subject + " on " + node);
+		resp.getWriter().write("{\"cleared\":true}");
 	}
 
 	/// The services an application has cut off right now: every breaker that

@@ -1,6 +1,5 @@
 package org.vorpal.blade.applications.dashboard;
 
-import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,18 +13,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
-/// The platform's operations events as the dashboard shows them: what is wrong
-/// now, and what just happened.
+/// What is wrong on the platform now, as the dashboard's Operations panel
+/// shows it live.
 ///
-/// **What is wrong now** is kept as state, keyed so the latest event wins: an
-/// endpoint is down until its `endpoint.up`, a trunk is failing until its
-/// `trunk.registered`, and a queue's depth is its last minute's report, per node
-/// because every node keeps its own view. **What just happened** is the last
-/// [#RECENT] events, newest first, leaving out a queue's minute-by-minute depth,
-/// which the queues view shows already and which would push every change out of
-/// the list on a busy system. A service cut off
-/// by a breaker (`remote.down`) is in the feed only: [OpsServlet] reads which
-/// breakers are open now from the applications themselves.
+/// Kept as state, keyed so the latest event wins: an endpoint is down until
+/// its `endpoint.up`, a trunk is failing until its `trunk.registered`, a
+/// problem is open until it is cleared, and a queue's depth is its last
+/// minute's report, per node because every node keeps its own view. A service
+/// cut off by a breaker (`remote.down`) only sends a notice: [OpsServlet]
+/// reads which breakers are open now from the applications themselves. An
+/// endpoint or trunk that keeps going down is raised as flapping ([Flapping]).
 ///
 /// Held in memory on this server only, fed by a subscription
 /// `DashboardSettingsStartup` opens once the settings exist. Live, not durable:
@@ -38,9 +35,6 @@ final class OpsFeed implements EventSubscriber.Handler {
 
 	/// The one feed this application keeps, read by [OpsServlet].
 	static final OpsFeed FEED = new OpsFeed();
-
-	/// How many recent events the feed keeps.
-	static final int RECENT = 100;
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -62,18 +56,25 @@ final class OpsFeed implements EventSubscriber.Handler {
 	/// `queue|node` → the latest `queue.depth`.
 	private final Map<String, ObjectNode> queues = new ConcurrentHashMap<>();
 
-	private final ArrayDeque<ObjectNode> recent = new ArrayDeque<>();
+	/// How often each endpoint and trunk went down: flapping is raised from it.
+	private final Flapping flapping = new Flapping();
 
-	/// The events the panel shows. A phone registering or publishing presence is
-	/// not among them: each is routine, one per phone every few minutes, and on a
-	/// system with thousands of phones they would be the whole feed. A dropped
-	/// call is: each one is a bug's footprint, and rare.
+	/// How a flap is raised: [Problems#raise], or a test's own.
+	interface Raise {
+		void raise(String key, String summary, String open);
+	}
+
+	Raise raise = Problems::raise;
+
+	/// The flap thresholds: [DashboardSettings#getFlapDowns] Downs within
+	/// [DashboardSettings#getFlapWindowMinutes].
+	java.util.function.Supplier<DashboardSettings> settings = () -> Notifier.settings == null ? null : Notifier.settings.get();
+
+	/// The events that open, close or measure an issue, and a queue's depth.
 	static final List<String> TYPES = java.util.Arrays.asList(BladeEventTypes.QUEUE_DEPTH,
 			BladeEventTypes.ENDPOINT_DOWN, BladeEventTypes.ENDPOINT_UP, BladeEventTypes.REMOTE_DOWN,
 			BladeEventTypes.REMOTE_UP, BladeEventTypes.TRUNK_REGISTERED, BladeEventTypes.TRUNK_FAILED,
-			BladeEventTypes.TRUNK_UNREGISTERED, BladeEventTypes.SIP_DENIED, BladeEventTypes.CONFIG_SAVED,
-			BladeEventTypes.CONFIG_PUBLISHED, BladeEventTypes.CALL_DROPPED, BladeEventTypes.PROBLEM_RAISED,
-			BladeEventTypes.PROBLEM_CLEARED);
+			BladeEventTypes.TRUNK_UNREGISTERED, BladeEventTypes.PROBLEM_RAISED, BladeEventTypes.PROBLEM_CLEARED);
 
 	@Override
 	public void handle(List<CloudEvent> batch) {
@@ -94,6 +95,7 @@ final class OpsFeed implements EventSubscriber.Handler {
 		case BladeEventTypes.ENDPOINT_DOWN:
 			if (endpointsDown.put(data.path("endpoint").asText() + "|" + node, stamped(event, data)) == null) {
 				Notifier.notify("endpoint", true, data.path("endpoint").asText(), node, data.path("note").asText(null));
+				flapped(event, "endpoint", data.path("endpoint").asText(), node, "/blade/configurator/configurator.html?schema=proxy-balancer");
 			}
 			break;
 		case BladeEventTypes.ENDPOINT_UP:
@@ -105,6 +107,7 @@ final class OpsFeed implements EventSubscriber.Handler {
 			if (trunksFailing.put(data.path("gateway").asText() + "|" + node, stamped(event, data)) == null) {
 				Notifier.notify("trunk", true, data.path("gateway").asText(), node,
 						(data.hasNonNull("status") ? data.path("status").asText() + " " : "") + data.path("reason").asText(""));
+				flapped(event, "trunk", data.path("gateway").asText(), node, "/blade/configurator/configurator.html?schema=gateway");
 			}
 			break;
 		case BladeEventTypes.TRUNK_REGISTERED:
@@ -130,6 +133,9 @@ final class OpsFeed implements EventSubscriber.Handler {
 			break;
 		case BladeEventTypes.PROBLEM_CLEARED: {
 			ObjectNode was = problems.remove(problemKey(data, node));
+			if (data.path("key").asText("").startsWith("flapping:")) {
+				flapping.reset(data.path("key").asText());
+			}
 			if (was != null) {
 				Notifier.notify(notifyKind(was), false, data.path("key").asText(), node, null);
 			}
@@ -137,17 +143,28 @@ final class OpsFeed implements EventSubscriber.Handler {
 		}
 		case BladeEventTypes.QUEUE_DEPTH:
 			queues.put(data.path("queue").asText() + "|" + node, stamped(event, data));
-			return;
+			break;
 		default:
 			break;
 		}
-		ObjectNode item = stamped(event, data);
-		item.put("type", event.getType());
-		synchronized (recent) {
-			recent.addFirst(item);
-			while (recent.size() > RECENT) {
-				recent.removeLast();
-			}
+	}
+
+	/// A new Down: raise the flap once it is the threshold's within the window,
+	/// and restate it on each Down after that.
+	private void flapped(CloudEvent event, String kind, String subject, String node, String open) {
+		DashboardSettings s = settings.get();
+		int downs = s == null ? 3 : s.getFlapDowns();
+		int minutes = s == null ? 60 : s.getFlapWindowMinutes();
+		long at;
+		try {
+			at = java.time.Instant.parse(event.getTime()).toEpochMilli();
+		} catch (RuntimeException unstamped) {
+			at = System.currentTimeMillis();
+		}
+		String key = Flapping.problemKey(kind, subject, node);
+		if (flapping.down(key, at, downs, minutes * 60_000L)) {
+			raise.raise(key, subject + " on " + node + " went down " + downs + " times in " + minutes
+					+ " minutes. It stays here until you clear it, and comes back if it keeps going down.", open);
 		}
 	}
 
@@ -158,10 +175,6 @@ final class OpsFeed implements EventSubscriber.Handler {
 		out.set("trunksFailing", array(trunksFailing));
 		out.set("queues", array(queues));
 		out.set("problems", array(problems));
-		ArrayNode feed = out.putArray("recent");
-		synchronized (recent) {
-			recent.forEach(feed::add);
-		}
 		return out;
 	}
 

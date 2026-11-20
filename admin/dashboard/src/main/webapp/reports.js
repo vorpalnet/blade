@@ -231,7 +231,7 @@
 	}
 
 	function asOf(ms) {
-		return ms ? time(ms, { hour: '2-digit', minute: '2-digit' }) : '—';
+		return ms ? time(ms, { hour: 'numeric', minute: '2-digit' }) : 'n/a';
 	}
 
 	/* ── one section of a detail page ──────────────────────────────────── */

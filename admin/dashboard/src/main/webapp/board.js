@@ -159,6 +159,17 @@
 		if (next.slice && next.slice.from && (next.slice.until < rangeStart(next) || next.slice.from > rangeEnd(next))) next.slice = null;
 		state = next;
 		var rangeChanged = prev.range !== next.range || prev.from !== next.from || prev.until !== next.until;
+		/* An Operations row was chosen from the list a range and a server
+		   made: a new range, or a server or site it is not on, lets it go. */
+		var dropped = false;
+		if (next.event && (rangeChanged || prev.server !== next.server || prev.site !== next.site)) {
+			var on = chosenServers();
+			if (rangeChanged || (on && next.event.node && on.indexOf(next.event.node) < 0)) { next.event = null; dropped = true; }
+		}
+		if (dropped && P.outcomes && P.outcomes.current === 'problem') {
+			P.outcomes.select(outcomesBefore || 'ended');
+			outcomesBefore = null;
+		}
 		var sliceChanged = JSON.stringify(prev.slice) !== JSON.stringify(next.slice);
 		var groups = {};
 		if (rangeChanged) { ['base', 'outcomes', 'servers', 'traffic', 'ops', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
@@ -178,7 +189,17 @@
 	function dayText(ms) {
 		return new Date(ms).toLocaleDateString([], { timeZone: R.zone(), weekday: 'short', month: 'numeric', day: 'numeric' }).replace(',', '');
 	}
-	function clockText(ms) { return R.time(ms, { hour: '2-digit', minute: '2-digit' }); }
+	/* One clock everywhere on the board: "3:56 AM" in the viewer's zone. */
+	function clockText(ms) { return R.time(ms, { hour: 'numeric', minute: '2-digit' }); }
+	/* A report's "2026-11-18 09:16:06", already in the viewer's zone, as
+	   "11/18 9:16 AM": the range already says the year. */
+	function stampText(v) {
+		var m = typeof v === 'string' && /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(v);
+		if (!m) return v;
+		var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
+		return d.toLocaleDateString([], { timeZone: 'UTC', month: 'numeric', day: 'numeric' }) + ' '
+			+ d.toLocaleTimeString([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+	}
 	/* "Thu 10/8 14:00–14:15", or across days "Thu 10/8 14:00 – Fri 10/9 09:00". */
 	function spanText(from, until) {
 		var end = until + 1;
@@ -220,7 +241,7 @@
 	/* The time an Operations row covers: from when it was raised to when it
 	   cleared, or now if it is still open. */
 	function eventWindow(e) {
-		var from = new Date(e.time).getTime();
+		var from = new Date(e.windowFrom || e.time).getTime();
 		var until = e.until ? new Date(e.until).getTime() : Date.now();
 		return isNaN(from) ? null : { from: from, until: Math.max(until, from + 1000) };
 	}
@@ -300,7 +321,7 @@
 			var t = el('div', 'kpi');
 			var l = el('div', 'kpi__l', k.label);
 			if (k.ranged) { var r = el('span', 'kpi__range'); l.appendChild(r); k.rangeEl = r; }
-			var v = el('div', 'kpi__v', '—');
+			var v = el('div', 'kpi__v', '…');
 			var s = el('div', 'kpi__s', '');
 			t.appendChild(l); t.appendChild(v); t.appendChild(s);
 			host.appendChild(t);
@@ -339,7 +360,7 @@
 	/* alert: the tile is outlined and its line says what is wrong. */
 	function kpi(id, value, sub, alert) {
 		var e = kpiEls[id];
-		e.v.textContent = value == null ? '—' : (typeof value === 'number' ? C.fmt(value) : value);
+		e.v.textContent = value == null ? 'n/a' : (typeof value === 'number' ? C.fmt(value) : value);
 		e.s.textContent = sub || '';
 		e.tile.classList.toggle('kpi--alert', !!alert);
 	}
@@ -352,6 +373,9 @@
 	   names are the framework's (CallLadder.Verdict). */
 	function causeText(key) {
 		var k = String(key).split('|'), finding = k[1], m = k[2] || 'request', st = k[3] ? k[3] + ' ' : '', who = k[4];
+		/* "(none)" is the report's word for a value the recorder did not keep:
+		   a downstream with no address is the far end, as Trace calls it. */
+		who = who === '(none)' ? 'the far end (address not recorded)' : String(who).replace(/ on \(none\)$/, '');
 		switch (finding) {
 		case 'silent': return who + ' never answered the ' + m;
 		case 'timeout': return who + ' never answered the ' + m + '; the container gave up (' + st.trim() + ')';
@@ -489,7 +513,7 @@
 		if (!view) return;
 		// A live refresh redraws the view from scratch: a list the reader has
 		// scrolled keeps its place, unless the tab changed.
-		var list = this.body.querySelector(':scope > .bus, .net__list');
+		var list = this.body.querySelector(':scope > .bus, :scope > .ops-list, .net__list');
 		var top = list && this.drawn === view.key ? list.scrollTop : 0;
 		this.drawn = view.key;
 		this.body.textContent = '';
@@ -499,7 +523,7 @@
 		this.showChips();
 		try { view.draw(this.body); } catch (e) { C.message(this.body, 'error', String(e.message || e)); }
 		this.sayNarrowed(view);
-		list = top && this.body.querySelector(':scope > .bus, .net__list');
+		list = top && this.body.querySelector(':scope > .bus, :scope > .ops-list, .net__list');
 		if (list) list.scrollTop = top;
 	};
 
@@ -507,7 +531,7 @@
 	   is not read as "nothing at all". */
 	Panel.prototype.sayNarrowed = function (view) {
 		var empty = this.body.querySelector('.empty');
-		if (!empty || !view || view.narrow === false || empty.querySelector('.empty__why')) return;
+		if (!empty || !view || view.narrow === false || empty.querySelector('.empty__why') || /^Loading/.test(empty.textContent)) return;
 		var by = this.narrows.map(function (k) { return CHIP[k](); }).filter(Boolean);
 		if (by.length) empty.appendChild(el('span', 'empty__why', 'Narrowed to ' + by.join(' · ') + '. Let go of it (✕) to see everything.'));
 	};
@@ -546,7 +570,7 @@
 		var w = state.event && eventWindow(state.event);
 		if (!w) return null;
 		var today = dayText(Date.now());
-		var t = function (ms) { var c = R.time(ms, { hour: 'numeric', minute: '2-digit' }); return dayText(ms) === today ? c : dayText(ms) + ' ' + c; };
+		var t = function (ms) { var c = clockText(ms); return dayText(ms) === today ? c : dayText(ms) + ' ' + c; };
 		return t(w.from) + (state.event.until ? ' to ' + t(w.until) : ' to now');
 	}
 	Panel.prototype.showChips = function () {
@@ -726,12 +750,12 @@
 			row.appendChild(st);
 			serverName(row, n);
 			if (n.up === false) {
-				['', '', '', '', ''].forEach(function () { row.appendChild(el('span', 'srv__n', '—')); });
+				['', '', '', '', ''].forEach(function () { row.appendChild(el('span', 'srv__n', '')); });
 				list.appendChild(row);
 				return;
 			}
 			row.appendChild(heapCell(n.heapUsedPct, n.heapUsedPct != null ? n.heapUsedPct + '%' : 'n/a'));
-			row.appendChild(el('span', 'srv__n', n.cpuPct == null ? '—' : n.cpuPct + '%'));
+			row.appendChild(el('span', 'srv__n', n.cpuPct == null ? 'n/a' : n.cpuPct + '%'));
 			row.appendChild(el('span', 'srv__n', num(n.sipSessions)));
 			var threads = n.sampled ? '' : num(n.threadsTotal);
 			if (n.threadsStuck > 0) threads += (threads ? ' · ' : '') + n.threadsStuck + ' stuck';
@@ -772,7 +796,7 @@
 		var refused = rejectedSince(n);
 		var o = n.sipQueues && n.sipQueues.overload;
 		var refusing = o && o.refusing;
-		if (!f && !refused && !refusing) return el('span', 'srv__n', '—');
+		if (!f && !refused && !refusing) return el('span', 'srv__n', 'n/a');
 		var full = refused > 0 || (f && f.pct >= 100), busy = f && f.busy && f.pct >= f.busy;
 		var c = el('span', 'srv__n' + (full || busy || refusing ? ' warn' : ''),
 			refused ? refused + ' refused' : refusing ? 'refusing' : f.pct + '%' + (full ? ' full' : busy ? ' busy' : ''));
@@ -847,7 +871,7 @@
 				row.appendChild(st);
 				serverName(row, n);
 				row.appendChild(heapCell(n.heap == null ? null : Math.round(n.heap), n.heap == null ? 'n/a' : Math.round(n.heap) + '%'));
-				row.appendChild(el('span', 'srv__n', n.cpu == null ? '—' : Math.round(n.cpu) + '%'));
+				row.appendChild(el('span', 'srv__n', n.cpu == null ? 'n/a' : Math.round(n.cpu) + '%'));
 				row.appendChild(el('span', 'srv__n' + (n.restarts > 0 ? ' warn' : ''), n.restarts ? n.restarts + '×' : 'none'));
 				row.appendChild(el('span', 'srv__n' + (n.stuck > 0 ? ' warn' : ''), n.stuck > 0 ? n.stuck + ' stuck' : 'none'));
 				list.appendChild(row);
@@ -882,7 +906,7 @@
 			(n.jdbc || []).forEach(function (d) {
 				var st = String(d.state || '');
 				rows.push([n.server, d.name + (st && st !== 'Running' ? ' · ' + st.toUpperCase() : ''),
-					(d.active == null ? '—' : d.active) + ' of ' + (d.capacity == null ? '—' : d.capacity), d.waiting,
+					(d.active == null ? 'n/a' : d.active) + ' of ' + (d.capacity == null ? 'n/a' : d.capacity), d.waiting,
 					d.failures ? d.failures + (d.failuresAt ? ', last ' + R.time(d.failuresAt) : '') : 'none']);
 			});
 		});
@@ -1006,7 +1030,7 @@
 					tr.appendChild(el('td', 'num', C.fmt(r[pc('events published')])));
 					tr.appendChild(el('td', 'num', C.fmt(r[pc('publishes failed')])));
 					var ms = r[pc('mean send ms')];
-					tr.appendChild(el('td', 'num', ms == null ? '—' : ms + ' ms'));
+					tr.appendChild(el('td', 'num', ms == null ? 'n/a' : ms + ' ms'));
 				});
 				box.appendChild(st2);
 			}
@@ -1056,15 +1080,15 @@
 		box.appendChild(ph);
 		if (parked.length) {
 			var pt = el('table', 'bus__table'), phd = el('tr');
-			['sent', 'event', 'subject', 'server', ''].forEach(function (h) { phd.appendChild(el('th', '', h)); });
+			['sent', 'event', 'subject', 'sent from', ''].forEach(function (h) { phd.appendChild(el('th', '', h)); });
 			pt.appendChild(el('thead')).appendChild(phd);
 			var pb = pt.appendChild(el('tbody'));
 			parked.forEach(function (m) {
 				var tr = pb.appendChild(el('tr'));
-				tr.appendChild(el('td', '', m.at ? dayText(m.at) + ' ' + clockText(m.at) : '—'));
+				tr.appendChild(el('td', '', m.at ? dayText(m.at) + ' ' + clockText(m.at) : 'n/a'));
 				tr.appendChild(el('td', '', String(m.type || '').replace(/^org\.vorpal\.blade\./, '')));
-				tr.appendChild(el('td', '', m.subject || '—'));
-				tr.appendChild(el('td', '', m.server || '—'));
+				tr.appendChild(el('td', '', m.subject || 'n/a'));
+				tr.appendChild(el('td', '', m.server || 'n/a'));
 				var act = tr.appendChild(el('td'));
 				if (lastBus.mayDelete && m.id) act.appendChild(deleteButton(m.id, 'Delete'));
 				tr.title = (m.reason || '') + (m.eventId ? '\nevent ' + m.eventId : '')
@@ -1129,12 +1153,12 @@
 				var near = (cpsShare || 0) >= 80 || (sesShare || 0) >= 80;
 				var tr = tb.appendChild(el('tr', near ? 'bus__row--bad' : ''));
 				tr.appendChild(el('td', 'bus__nowrap', r[1] + (near ? ' · NEAR CAPACITY' : '')));
-				tr.appendChild(el('td', 'num bus__nowrap', r[2] == null ? '—' : String(r[2])));
-				tr.appendChild(el('td', 'num bus__nowrap', cpsShare == null ? '—' : cpsShare + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[4] == null ? '—' : C.fmt(r[4])));
-				tr.appendChild(el('td', 'num bus__nowrap', sesShare == null ? '—' : sesShare + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[5] == null ? '—' : r[5] + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[6] == null ? '—' : r[6] + '%'));
+				tr.appendChild(el('td', 'num bus__nowrap', r[2] == null ? 'n/a' : String(r[2])));
+				tr.appendChild(el('td', 'num bus__nowrap', cpsShare == null ? 'n/a' : cpsShare + '%'));
+				tr.appendChild(el('td', 'num bus__nowrap', r[4] == null ? 'n/a' : C.fmt(r[4])));
+				tr.appendChild(el('td', 'num bus__nowrap', sesShare == null ? 'n/a' : sesShare + '%'));
+				tr.appendChild(el('td', 'num bus__nowrap', r[5] == null ? 'n/a' : r[5] + '%'));
+				tr.appendChild(el('td', 'num bus__nowrap', r[6] == null ? 'n/a' : r[6] + '%'));
 				tr.title = (r[3] ? 'Busiest minute ' + dayText(r[3]) + ' ' + clockText(r[3]) + '. ' : '')
 					+ (CAPACITY.cps ? 'Measured to carry ' + CAPACITY.cps + ' new calls a second and ' + C.fmt(CAPACITY.sessions) + ' at once.' : 'Capacity not measured.');
 			});
@@ -1219,7 +1243,7 @@
 				tr.appendChild(el('td', '', a.app));
 				tr.appendChild(el('td', 'bus__nowrap', a.state));
 				tr.appendChild(el('td', '', a.fw + (odd ? '  ·  DIFFERS' : '')));
-				tr.appendChild(el('td', '', drifted ? a.config.toUpperCase().replace(/^DIFFERS AT /, 'DIFFERS at ') : (a.config || '—')));
+				tr.appendChild(el('td', '', drifted ? a.config.toUpperCase().replace(/^DIFFERS AT /, 'DIFFERS at ') : (a.config || 'n/a')));
 				tr.title = bad ? 'WebLogic has this application ' + a.state + ' here, not ACTIVE: it takes no calls.'
 					: odd ? 'Built with another framework than most applications on ' + s.server + ' (' + usual + '): a rollout half done.'
 					: drifted ? 'The configuration it runs is not the AdminServer\'s file (' + a.config + '): a push that failed, a file edited by hand, or an application that never reloaded.'
@@ -1233,91 +1257,38 @@
 	/* ── operations ────────────────────────────────────────────────────── */
 
 	var OPS_WORDS = {
-		'org.vorpal.blade.endpoint.down': 'down', 'org.vorpal.blade.endpoint.up': 'up',
-		'org.vorpal.blade.remote.down': 'cut off', 'org.vorpal.blade.remote.up': 'back',
-		'org.vorpal.blade.trunk.failed': 'trunk down', 'org.vorpal.blade.trunk.registered': 'trunk up',
-		'org.vorpal.blade.trunk.unregistered': 'trunk off', 'org.vorpal.blade.queue.depth': 'queue',
-		'org.vorpal.blade.sip.denied': 'refused',
-		'org.vorpal.blade.config.saved': 'config', 'org.vorpal.blade.config.published': 'pushed',
-		'org.vorpal.blade.call.dropped': 'dropped', 'org.vorpal.blade.problem.raised': 'problem',
-		'org.vorpal.blade.problem.cleared': 'solved'
+		'org.vorpal.blade.endpoint.down': 'down', 'org.vorpal.blade.remote.down': 'cut off',
+		'org.vorpal.blade.trunk.failed': 'trunk down', 'org.vorpal.blade.queue.depth': 'queue',
+		'org.vorpal.blade.problem.raised': 'problem'
 	};
 	/* A problem raised as a warning (Problems.warn) reads as one: nothing has
 	   failed yet. */
 	function opsWord(e) {
+		if (e.type === 'org.vorpal.blade.problem.raised' && /^flapping:/.test(e.key || '')) return 'flapping';
 		if (e.type === 'org.vorpal.blade.problem.raised' && e.kind === 'warning') return 'warning';
 		return OPS_WORDS[e.type] || 'event';
 	}
-	var OPS_BAD = { down: 1, 'trunk down': 1, refused: 1, 'cut off': 1, dropped: 1, problem: 1 };
+	var OPS_BAD = { down: 1, 'trunk down': 1, 'cut off': 1, problem: 1, flapping: 1 };
 
 	/* Where a problem is solved: the admin app that can show why, already at
 	   the call, log, file or time (links.js; each app declares what it opens).
 	   A problem an application raised names its own page. */
 	var L = window.BladeLinks;
 	function solveLink(e) {
-		var at = e.time ? new Date(e.time).getTime() : null;
 		switch (e.type) {
 		case 'org.vorpal.blade.problem.raised':
-			return /^\/blade\/[\w-]/.test(e.open || '')
-				? { href: e.open, target: 'blade-' + e.open.split('/')[2], app: (e.application || 'its') + ' admin page' } : null;
-		case 'org.vorpal.blade.call.dropped':
-			return e.vorpalId ? L.to('call', { call: e.vorpalId }) : null;
-		case 'org.vorpal.blade.config.saved':
-		case 'org.vorpal.blade.config.published':
-			return L.to('config', { application: e.application || String(e.file || '').replace(/^.*\//, '').replace(/\.json$/, '') });
+			if (!/^\/blade\/[\w-]/.test(e.open || '')) return null;
+			var where = e.open.split('/')[2];
+			return { href: e.open, target: 'blade-' + where,
+				app: where === 'configurator' ? (e.application || 'its') + ' settings' : (e.application || 'its') + ' admin page' };
 		case 'org.vorpal.blade.endpoint.down':
-		case 'org.vorpal.blade.endpoint.up':
-			return L.to('endpoint', { endpoint: e.endpoint }) || L.to('log', { server: e.node, at: at, q: e.endpoint });
-		case 'org.vorpal.blade.remote.down':
-		case 'org.vorpal.blade.remote.up':
-			return L.to('log', { server: e.node, app: e.application, at: at, q: e.remote });
+			return L.to('endpoint', { endpoint: e.endpoint });
 		case 'org.vorpal.blade.trunk.failed':
-		case 'org.vorpal.blade.trunk.registered':
-		case 'org.vorpal.blade.trunk.unregistered':
-			return L.to('log', { server: e.node, app: 'gateway', at: at, q: e.gateway });
+			// A trunk is fixed in the gateway's settings: its account and registrar.
+			return L.to('config', { application: 'gateway' });
 		default:
 			return null;
 		}
-	}
-
-	/* ── the peek drawer ──
-	   A quick look at an app that can show itself embedded (it declares
-	   "embed" in its opens.json), beside the board; "Open in its own window"
-	   is one click away. New windows stay the default: the drawer opens only
-	   from its own button. */
-	var drawer = null;
-	function peek(link) {
-		if (!drawer) {
-			drawer = el('aside', 'drawer');
-			drawer.setAttribute('aria-label', 'Quick look');
-			var head = el('div', 'drawer__head');
-			drawer.title_ = el('span', 'drawer__title', '');
-			drawer.own = el('a', 'drawer__own', 'Open in its own window ↗');
-			var close = el('button', 'drawer__close', 'Close ✕');
-			close.type = 'button';
-			close.addEventListener('click', function () { drawer.hidden = true; drawer.frame.src = 'about:blank'; });
-			head.appendChild(drawer.title_); head.appendChild(drawer.own); head.appendChild(close);
-			drawer.frame = el('iframe', 'drawer__frame');
-			drawer.frame.title = 'Quick look';
-			drawer.appendChild(head); drawer.appendChild(drawer.frame);
-			document.body.appendChild(drawer);
-			document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !drawer.hidden) close.click(); });
-		}
-		var hash = link.href.indexOf('#'), base = hash < 0 ? link.href : link.href.slice(0, hash);
-		drawer.frame.src = base + (base.indexOf('?') < 0 ? '?' : '&') + 'embed=1' + (hash < 0 ? '' : link.href.slice(hash));
-		drawer.title_.textContent = link.app;
-		drawer.own.href = link.href; drawer.own.target = link.target;
-		drawer.hidden = false;
-	}
-
-	/* A "peek" button for a link whose app can show itself embedded, or null. */
-	function peekButton(link) {
-		if (!link || !link.embed) return null;
-		var b = el('button', 'peek', 'peek');
-		b.type = 'button';
-		b.title = 'Quick look at ' + link.app + ' beside the board';
-		b.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); peek(link); });
-		return b;
 	}
 
 	/* When an event happened, in the viewer's zone: the clock time today, the
@@ -1342,51 +1313,31 @@
 
 	function opsSummary(e) {
 		switch (e.type) {
-		case 'org.vorpal.blade.endpoint.down':
-		case 'org.vorpal.blade.endpoint.up': return e.endpoint + (e.note ? ' · ' + e.note : '');
-		case 'org.vorpal.blade.remote.down':
-		case 'org.vorpal.blade.remote.up': return (e.kind ? e.kind + ' ' : '') + e.remote + (e.application ? ' · ' + e.application : '') + (e.reason ? ' · ' + e.reason : '');
+		case 'org.vorpal.blade.endpoint.down': return e.endpoint + (e.note ? ' · ' + e.note : '');
+		case 'org.vorpal.blade.remote.down': return (e.kind ? e.kind + ' ' : '') + e.remote + (e.application ? ' · ' + e.application : '') + (e.reason ? ' · ' + e.reason : '');
 		case 'org.vorpal.blade.trunk.failed': return e.gateway + ' · ' + (e.status || '') + ' ' + (e.reason || '');
-		case 'org.vorpal.blade.trunk.registered':
-		case 'org.vorpal.blade.trunk.unregistered': return e.gateway + (e.registrar ? ' · ' + e.registrar : '');
 		case 'org.vorpal.blade.queue.depth': return e.queue + ' · ' + e.depth + ' waiting (low ' + e.low + ', high ' + e.high + ')';
-		case 'org.vorpal.blade.sip.denied': return e.method + ' from ' + e.sourceAddress;
-		case 'org.vorpal.blade.config.saved': return e.file + ' ' + e.change + ' by ' + e.actor + ' (' + e.editor + ')';
-		case 'org.vorpal.blade.config.published': return e.file + ' → ' + (e.pushedTo || []).join(', ') + ((e.failed && e.failed.length) ? ' · FAILED on ' + e.failed.join(', ') : '');
-		/* Each leg as it stood when the call expired: "caller EARLY, waiting". */
-		case 'org.vorpal.blade.call.dropped': return (e.appName || 'call') + ' · ' + (e.legs || []).map(function (l) {
-			return l.role + ' ' + l.state + (l.inviteOpen ? ', waiting' : '');
-		}).join(' · ') + (e.vorpalId ? ' · call ' + e.vorpalId : '');
 		case 'org.vorpal.blade.problem.raised': return (e.application ? e.application + ' · ' : '') + (e.summary || e.key);
-		case 'org.vorpal.blade.problem.cleared': return (e.application ? e.application + ' · ' : '') + e.key;
 		default: return e.type;
 		}
 	}
 
-	/* Rows that fit, newest first, then a count of the rest. `when(e)` words
-	   the right column (default: when it happened); the full line and the full
+	/* Every row, newest first, in a list that scrolls. `when(e)` words the
+	   right column (default: when it happened); the full line and the full
 	   date are on hover either way. */
 	function opsRows(body, items, word, empty, when) {
 		if (!items.length) return C.message(body, 'empty', empty);
 		var box = el('div', 'ops-list');
 		body.appendChild(box);
-		var shown = 0;
 		for (var i = 0; i < items.length; i++) {
 			var e = items[i], w = word(e);
-			var link = solveLink(e), on = !!state.event && eventKey(state.event) === eventKey(e);
+			var on = !!state.event && eventKey(state.event) === eventKey(e);
 			var row = el('div', 'ops-row' + (on ? ' ops-row--on' : '')), main = opsSummary(e) + (e.node ? ' · ' + e.node : '');
 			var at = e.time ? new Date(e.time).getTime() : null;
 			row.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
 			row.appendChild(el('span', 'ops-row__main', main));
 			row.appendChild(el('span', 'ops-row__when', at == null ? '' : when ? when(e) : opsWhen(at)));
-			if (link) {
-				var go = el('a', 'ops-row__go', '↗');
-				go.href = link.href; go.target = link.target; go.title = 'Open in ' + link.app;
-				go.addEventListener('click', function (ev) { ev.stopPropagation(); });
-				row.appendChild(go);
-			}
-			var pb = peekButton(link);
-			if (pb) row.appendChild(pb);
+			// A row's click shows it in Outcomes, where its links are.
 			row.title = w + ' · ' + main + (at == null ? '' : '\n'
 				+ new Date(at).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }))
 				+ (e.until ? ' until ' + new Date(e.until).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }) : '')
@@ -1395,10 +1346,7 @@
 				row.addEventListener('click', function () { pickEvent(wasOn ? null : picked); });
 			})(e, on);
 			box.appendChild(row);
-			if (box.scrollHeight > body.clientHeight - 20) { box.removeChild(row); break; }
-			shown++;
 		}
-		if (shown < items.length) body.appendChild(el('div', 'panel__more', (items.length - shown) + ' more'));
 	}
 
 	/* Outcomes › Problem: the Operations row chosen, in full; with none chosen
@@ -1433,6 +1381,16 @@
 	   panel in reading order; letting go returns Outcomes to the tab it had. */
 	var outcomesBefore = null;
 	function pickEvent(e) {
+		/* Parked events are older than the problem they raise, which is raised
+		   again each time the board starts: the calls they touched are found
+		   from the oldest of them. */
+		if (e && e.application === 'blade-dashboard' && e.key === 'bus:parked' && !e.windowFrom) {
+			return (lastBus ? Promise.resolve() : loadBus()).then(function () {
+				var ats = ((lastBus && lastBus.parked) || []).map(function (m) { return new Date(m.at).getTime(); }).filter(isFinite);
+				e.windowFrom = ats.length ? Math.min.apply(null, ats) : e.time;
+				pickEvent(e);
+			}, function () { e.windowFrom = e.time; pickEvent(e); });
+		}
 		if (e) {
 			if (P.outcomes.current !== 'problem') outcomesBefore = P.outcomes.current;
 			choose({ event: e });
@@ -1444,9 +1402,8 @@
 		}
 	}
 
-	/* How an issue goes away. Nothing here dismisses one by hand: each is
-	   cleared by whatever raised it once the condition is gone, so the list
-	   never hides something still wrong. */
+	/* How an issue goes away on its own: whatever raised it clears it once the
+	   condition is gone. Clear (clearButton) closes one by hand. */
 	function clearsWhen(e) {
 		var key = String(e.key || '');
 		switch (e.type) {
@@ -1454,6 +1411,7 @@
 		case 'org.vorpal.blade.remote.down': return 'Clears when that domain reports to this one again.';
 		case 'org.vorpal.blade.trunk.failed': return 'Clears when the trunk registers again.';
 		}
+		if (key.indexOf('flapping:') === 0) return 'Nothing clears it but you: clear it once it is fixed.';
 		if (key === 'bus:parked') return 'Clears within a minute of the error queue emptying: delete the events below once you know why they failed.';
 		if (key === 'overload') return 'Clears once the engine has taken calls again for 30 seconds.';
 		if (key.indexOf('overload.') === 0) return 'Clears when the reading falls below 80% of its warning line.';
@@ -1478,12 +1436,14 @@
 		var head = el('p', 'evd__head');
 		head.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
 		head.appendChild(el('span', 'evd__summary', opsSummary(e)));
+		var clearable = !e.until && CLEARABLE[e.type] && lastOps && lastOps.mayClear;
+		if (clearable) head.appendChild(clearButton(e));
 		box.appendChild(head);
 		var facts = el('dl', 'evd__facts');
 		var fact = function (k, v) { if (v == null || v === '') return; facts.appendChild(el('dt', '', k)); facts.appendChild(el('dd', '', String(v))); };
 		var stamp = function (ms) { return new Date(ms).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }); };
 		fact('application', e.application);
-		fact('server', e.node);
+		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised on' : 'server', e.node);
 		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised' : 'when', at == null ? null : stamp(at));
 		if (e.until) fact('until', stamp(new Date(e.until).getTime()));
 		else if (at != null && liveFeed()) fact('open for', clock((Date.now() - at) / 1000));
@@ -1494,12 +1454,14 @@
 		fact('endpoint', e.endpoint);
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
-		if (e.superseded) box.appendChild(el('p', 'evd__clears', 'No longer checked: the board raised this under a listener address it no longer reads. ' + e.superseded + ', so nothing is wrong now.'));
-		else if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
+		if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
 		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
+		if (clearable) box.appendChild(el('p', 'evd__clears', 'Clear closes it now. ' + reappears(e)));
+		/* The server's log at that moment first: it says why, whatever the
+		   issue. Then the page that fixes it, when there is one. */
 		var more = el('p', 'evd__links'), link = solveLink(e);
-		var log = e.node ? L.to('log', { server: e.node, at: at }) : null;
-		[link, log && { href: log.href, target: log.target, app: e.node + "'s server log at that time" }].forEach(function (l) {
+		var log = e.node ? L.to('log', { server: e.node, at: at, q: e.endpoint || e.gateway || null }) : null;
+		[log && { href: log.href, target: log.target, app: e.node + "'s server log at that time" }, link].forEach(function (l) {
 			if (!l) return;
 			var a = el('a', 'evd__link', 'Open ' + l.app + ' ↗');
 			a.href = l.href; a.target = l.target;
@@ -1516,6 +1478,55 @@
 		body.appendChild(box);
 	}
 
+	/* The issues a hand can clear: each closes with the event that would have
+	   cleared it (OpsServlet.doPost). A service cut off by a breaker is read
+	   live from the breaker and goes when it closes. */
+	var CLEARABLE = { 'org.vorpal.blade.problem.raised': 1, 'org.vorpal.blade.endpoint.down': 1, 'org.vorpal.blade.trunk.failed': 1 };
+
+	/* Clears on the first click, as Delete does: the raise stays on record
+	   beside who cleared it. */
+	/* What brings a cleared issue back. */
+	function reappears(e) {
+		if (/^flapping:/.test(e.key || '')) return 'If it keeps going down, it shows again as flapping.';
+		return 'If it is still wrong, it shows again when ' + (e.application || e.appName || 'its application') + ' next reports it.';
+	}
+
+	function clearButton(e) {
+		var b = el('button', 'bus__del evd__clear', 'Clear');
+		b.type = 'button';
+		b.title = 'Close this issue. ' + reappears(e);
+		b.addEventListener('click', function () {
+			b.disabled = true;
+			fetch('ops', { method: 'POST', credentials: 'same-origin',
+				headers: { 'X-Blade-Board': '1', 'Content-Type': 'application/json' },
+				body: JSON.stringify({ type: e.type, subject: e.subject || subjectOf(e), node: e.node, application: e.application || e.appName || null })
+			}).then(function (r) { return r.json(); }).then(function (j) {
+				if (j.error) { b.disabled = false; return setStatus('error', j.error); }
+				cleared(e);
+			}, function () { b.disabled = false; setStatus('error', 'The clear did not reach the dashboard.'); });
+		});
+		return b;
+	}
+
+	/* A cleared issue leaves the board at once; the live state and the
+	   stored issues follow from the clear event. */
+	function cleared(e) {
+		var same = function (x) { return x.type === e.type && subjectOf(x) === (e.subject || subjectOf(e)) && x.node === e.node; };
+		if (lastOps) ['problems', 'endpointsDown', 'trunksFailing'].forEach(function (k) {
+			lastOps[k] = (lastOps[k] || []).filter(function (x) { return !same(Object.assign({ type: OPS_TYPE[k] }, x)); });
+		});
+		var now = Date.now();
+		rowsOf(D.ops && D.ops['ops.issues']).forEach(function (r) {
+			if (r[0] === e.type && r[1] === (e.subject || subjectOf(e)) && r[2] === e.node && r[6] == null) r[6] = now;
+		});
+		if (state.event && same(state.event)) pickEvent(null);
+		drawAll();
+		/* The stored issues show the clear once analytics has stored it, a
+		   few seconds on; the server reads it afresh meanwhile. */
+		[3000, 10000].forEach(function (ms) { setTimeout(function () { loadOps(); loadGroup('ops'); }, ms); });
+	}
+	var OPS_TYPE = { problems: 'org.vorpal.blade.problem.raised', endpointsDown: 'org.vorpal.blade.endpoint.down', trunksFailing: 'org.vorpal.blade.trunk.failed' };
+
 	/* The live feed's events, narrowed to the chosen server or site. */
 	function onServer(items) {
 		var s = chosenServers();
@@ -1530,7 +1541,7 @@
 			.concat((lastOps.problems || []).map(function (e) { e.type = 'org.vorpal.blade.problem.raised'; return e; })));
 	}
 
-	/* An operations event from the database (ops.events, ops.issues) in the
+	/* An operations event from the database (ops.issues) in the
 	   shape the live feed gives it, so one renderer words both. */
 	function opsEvent(type, at, node, application, subject, detail, extra) {
 		var e = { type: type, time: at, node: node, application: application };
@@ -1543,13 +1554,6 @@
 		}
 		Object.keys(extra || {}).forEach(function (k) { if (extra[k] != null) e[k] = extra[k]; });
 		return e;
-	}
-
-	function pastEvents() {
-		return rowsOf(D.ops && D.ops['ops.events']).map(function (r) {
-			return opsEvent(r[1], r[0], r[2], r[3], r[4], r[5], { kind: r[6], registrar: r[7], status: r[8], low: r[9], high: r[10],
-				depth: r[11], open: r[12] });
-		});
 	}
 
 	/* The range's issues, one row per thing that went wrong: an issue raised
@@ -1576,8 +1580,11 @@
 			out.forEach(function (e) { if (!e.until && !live[[e.type, e.subject, e.node].join('|')]) e.gone = true; });
 			out.forEach(markSuperseded);
 		}
-		var open = function (e) { return e.until || e.gone ? 0 : 1; };
-		return out.sort(function (a, b) { return open(b) - open(a) || b.time - a.time; });
+		/* Issues lists only what was still open when the range ended: not one
+		   cleared by then, nor one the board no longer checks. */
+		var end = rangeEnd();
+		return out.filter(function (e) { return !(e.until && e.until <= end) && !e.superseded; })
+			.sort(function (a, b) { return b.time - a.time; });
 	}
 
 	/* A certificate problem the board raised under a listener address it no
@@ -1621,10 +1628,9 @@
 		}
 		guard(D.ops && D.ops['ops.issues'], body, function () {
 			opsRows(body, pastIssues(), opsWord,
-				'Nothing was down and no problem was open at this time.',
+				'No issue was open at the end of this time.',
 				function (e) {
-					var last = e.until ? duration(e.until - e.time) + ', from ' + clockText(e.time)
-						: 'since ' + opsWhen(e.time) + (e.superseded ? ', no longer checked' : e.gone ? ', never cleared' : ', still open');
+					var last = 'since ' + opsWhen(e.time) + (e.until ? ', cleared ' + opsWhen(e.until) : e.gone ? ', never cleared' : ', still open');
 					return e.times > 1 ? C.fmt(e.times) + ' times · last ' + last : last;
 				});
 		});
@@ -1639,7 +1645,7 @@
 		guard(D.ops && D.ops['ops.queues'], body, function (res) {
 			if (!res.rows.length) return C.message(body, 'empty', 'No queue held a caller at this time.');
 			fitTable(body, { columns: res.columns, rows: res.rows.map(function (r) {
-				return [r[0], r[1], r[2], r[3], r[4], r[5] == null ? '—' : opsWhen(r[5])];
+				return [r[0], r[1], r[2], r[3], r[4], r[5] == null ? 'n/a' : opsWhen(r[5])];
 			}) });
 		});
 	}
@@ -1652,7 +1658,7 @@
 			: status === 404 ? 'the registrar does not know the account'
 			: status === 408 ? 'the registrar did not answer'
 			: status >= 500 ? 'the registrar failed' : null;
-		return (status ? status + ' ' : '') + (why || reason || '—');
+		return (status ? status + ' ' : '') + (why || reason || 'no reason given');
 	}
 
 	/* Each trunk over the range (ops.trunks): its state at the end of it and
@@ -1672,7 +1678,7 @@
 				var state = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
 				var row = el('div', 'ops-row ops-row--static');
 				row.appendChild(el('span', 'ops-row__what' + (state !== 'registered' || flapping ? ' bad' : ''),
-					flapping ? 'flapping' : state === 'registered' ? 'up' : state));
+					flapping ? 'failing often' : state === 'registered' ? 'up' : state));
 				row.appendChild(el('span', 'ops-row__main', r[col('trunk')] + ' · ' + r[col('server')]));
 				var failure = r[col('last status')] != null || r[col('last reason')] ? trunkFailure(r[col('last status')], r[col('last reason')]) : null;
 				row.appendChild(el('span', 'ops-row__when', 'since ' + opsWhen(r[col('since')]) + ' · registered ' + C.fmt(r[col('registered')])
@@ -1681,16 +1687,6 @@
 				box.appendChild(row);
 			});
 			body.appendChild(box);
-		});
-	}
-
-	function drawRecent(body) {
-		if (!opsAllowed(body)) return;
-		if (liveFeed()) {
-			return opsRows(body, onServer(lastOps ? lastOps.recent : []), opsWord, 'No operations events yet.');
-		}
-		guard(D.ops && D.ops['ops.events'], body, function () {
-			opsRows(body, pastEvents(), opsWord, 'No operations events at this time.');
 		});
 	}
 
@@ -1882,7 +1878,7 @@
 		},
 		ops: function () {
 			var r = RIGHTS.platform ? ['changes', 'ops.trunks'] : [];
-			if (RIGHTS.platform && !liveFeed()) r.push('ops.events', 'ops.issues', 'ops.queues');
+			if (RIGHTS.platform && !liveFeed()) r.push('ops.issues', 'ops.queues');
 			return { r: r, q: sliceQuery() + scopeQuery() + serverQuery() };
 		},
 		apps: function () {
@@ -1992,8 +1988,12 @@
 		var model = window.BladeNetwork.model(lastNetwork, lastNodes, Date.now());
 		var trouble = model.sites.filter(function (s) { return s.state === 'down' || s.state === 'warn'; })
 			.sort(function (a, b) { return window.BladeNetwork.rank(b.state) - window.BladeNetwork.rank(a.state); });
-		P.traffic.sub.textContent = trouble.length
-			? (trouble[0].state === 'down' ? 'down: ' : 'trouble: ') + trouble[0].name + ' · ' + trouble[0].summary
+		/* With a server chosen, the map is zoomed to its site: the line speaks
+		   for that site alone. */
+		var mine = state.server && model.sites.filter(function (s) { return s.name === siteOfServer(state.server); })[0];
+		var word = function (s) { return s.state === 'down' ? 'down' : s.state === 'warn' ? 'trouble' : 'working'; };
+		P.traffic.sub.textContent = mine ? state.server + ' is at ' + mine.name + ' · ' + word(mine) + (mine.summary ? ' · ' + mine.summary : '')
+			: trouble.length ? word(trouble[0]) + ': ' + trouble[0].name + ' · ' + trouble[0].summary
 			: 'every site working · refusals over the last ' + lastNetwork.windowMinutes + ' min';
 		var foot = [];
 		var unplaced = lastNetwork.unplaced || {};
@@ -2008,20 +2008,20 @@
 		var endpoints = window.BladeNetwork.endpointMembers(unplaced, Date.now())
 			.filter(function (m) { return nowhere(uris[m.label] || m.label); });
 		if (origins.length) {
-			foot.push('Calls from addresses no site claims: ' + origins.map(function (o) { return o.origin + ' (' + o.calls + ')'; }).join(', '));
+			foot.push('Calls from addresses not on the map: ' + origins.map(function (o) { return o.origin + ' (' + o.calls + ')'; }).join(', '));
 		}
 		if (failures.length) {
-			foot.push('Refused by servers no site claims: ' + failures.map(function (f) {
+			foot.push('Refused by servers not on the map: ' + failures.map(function (f) {
 				return f.server + ' ' + f.calls + ' × ' + f.status + ' ' + f.meaning + (f.reason ? ' "' + f.reason + '"' : '');
 			}).join(', '));
 		}
 		if (remotes.length) {
-			foot.push('Services failing that no site claims: ' + remotes.map(function (r) {
+			foot.push('Failing services not on the map: ' + remotes.map(function (r) {
 				return r.kind + ' ' + r.remote + ' (' + r.failures + ' of ' + r.calls + ')';
 			}).join(', '));
 		}
 		if (endpoints.length) {
-			foot.push('Balancer endpoints no site claims: ' + endpoints.map(function (m) {
+			foot.push('Balancer endpoints not on the map: ' + endpoints.map(function (m) {
 				return m.label + ' (' + m.note + ')';
 			}).join(', '));
 		}
@@ -2122,11 +2122,10 @@
 		P.ops = new Panel('ops', 'Operations', null, true, ['server', 'site', 'slice']);
 		P.ops.setViews([
 			{ key: 'issues', label: 'Issues', live: liveFeed,
-				sub: function () { return liveFeed() ? 'open now' : 'open in the range'; }, tip: 'An issue stays until it is cleared', draw: drawIssues },
+				sub: function () { return liveFeed() ? 'open now' : 'open at the end of the range'; }, tip: 'An issue stays until it is cleared', draw: drawIssues },
 			{ key: 'queues', label: 'Queues', live: liveFeed,
 				sub: function () { return liveFeed() ? 'last minute' : 'minutes with callers'; }, tip: 'Per node: the minutes each queue held callers', draw: drawQueues },
-			{ key: 'recent', label: 'Recent', live: liveFeed, sub: 'newest first', draw: drawRecent },
-			{ key: 'trunks', label: 'Trunks', sub: 'down or flapping first',
+			{ key: 'trunks', label: 'Trunks', sub: 'down or failing often first',
 				tip: 'Each trunk a gateway registers: its state and since when, how often it registered and failed in the range, and its last failure in words', draw: drawTrunks },
 			{ key: 'changes', label: 'Changes', sub: 'newest first', tip: 'Restarts and configuration changes; hover a row for each one and its time', draw: drawChanges }
 		]);
@@ -2216,7 +2215,7 @@
 
 		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'site', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
-			{ key: 'list', label: 'Calls', sub: '↗ opens a failed or dropped call in Trace', tip: 'Newest first. The arrow after a failed or dropped call opens what the flight recorder kept of it in Trace', fetch: function () { loadGroup('calls'); },
+			{ key: 'list', label: 'Calls', sub: '↗ opens Trace', tip: 'Newest first. The arrow after a failed or dropped call opens what the flight recorder kept of it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
 					if (!RIGHTS.content) return C.message(body, 'empty', 'Reading individual calls is not in your access.');
 					/* The flight recorder keeps a trace of every failed and dropped call. */
@@ -2246,11 +2245,13 @@
 					body.appendChild(box);
 					guard(D.calls && D.calls['calls.list'], box, function (res) {
 						if (!res.rows.length) return C.message(box, 'empty', state.number ? 'No call to or from a number ending ' + state.number.slice(-4) + ' in this range. Widen the range to look further back.' : 'No calls at this time.');
-						var at = res.columns.indexOf('started'), len = res.columns.indexOf('length');
+						var at = res.columns.indexOf('started'), len = res.columns.indexOf('length'), band = res.columns.indexOf('worst band');
 						var shortened = { columns: res.columns, rows: res.rows.map(function (r) {
 							var c = r.slice();
 							// "2026-11-18 09:16:06" reads as "11/18 09:16": the range already says the year.
-							if (at >= 0 && typeof c[at] === 'string') c[at] = c[at].replace(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d).*$/, '$1/$2 $3');
+							if (at >= 0) c[at] = stampText(c[at]);
+							// No band: the call was never assessed, which a blank would hide.
+							if (band >= 0 && c[band] == null) c[band] = 'not assessed';
 							// A length in seconds reads as a clock, as the median call does: 374021 is 103:53:41.
 							if (len >= 0 && typeof c[len] === 'number') c[len] = clock(c[len]);
 							return c;
@@ -2280,7 +2281,8 @@
 					guard(D.calls && D.calls['highrisk.calls'], body, function (res) {
 						var t = pick(res, ['worst band', 'peak score', 'call', 'first assessed']);
 						fitTable(body, { columns: t.columns, rows: t.rows.map(function (r) {
-							return [r[0], r[1], r[2], typeof r[3] === 'string' ? r[3].replace(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d).*$/, '$1/$2 $3') : r[3]];
+							// "(none)": no call on record carries the scored session's X-Vorpal-ID.
+							return [r[0], r[1], r[2] === '(none)' ? 'not recorded' : r[2], stampText(r[3])];
 						}) });
 					});
 				} }
@@ -2453,7 +2455,7 @@
 	/* The time now in the viewer's zone. Every time on the board is in that
 	   zone; the select beside the clock changes it. */
 	function tick() {
-		document.getElementById('clock').textContent = R.time(Date.now(), { hour: '2-digit', minute: '2-digit' });
+		document.getElementById('clock').textContent = clockText(Date.now());
 	}
 
 	/* A new zone: the live chart's times and every analytics bucket move. */
