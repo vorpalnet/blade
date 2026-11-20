@@ -440,7 +440,7 @@
 	Panel.prototype.setViews = function (views) {
 		var self = this;
 		this.views = views;
-		if (!views.some(function (v) { return v.key === self.current; })) {
+		if (!views.some(function (v) { return v.key === self.current && v.remember !== false; })) {
 			this.current = (views.filter(function (v) { return v.first; })[0] || views[0]).key;
 		}
 		this.tabs.textContent = '';
@@ -458,7 +458,9 @@
 	Panel.prototype.select = function (key) {
 		var view = this.views.filter(function (v) { return v.key === key; })[0];
 		if (!view) return;
-		this.current = key; store('tab.' + this.name, key);
+		this.current = key;
+		// A view that shows only what was chosen elsewhere is not where the panel reopens.
+		if (view.remember !== false) store('tab.' + this.name, key);
 		Array.prototype.forEach.call(this.tabs.children, function (c) { c.className = c.textContent === view.label ? 'on' : ''; });
 		this.draw();
 		if (view.fetch) view.fetch();
@@ -1412,7 +1414,7 @@
 			P.outcomes.select('problem');
 		} else {
 			choose({ event: null });
-			if (P.outcomes.current === 'problem' && outcomesBefore) P.outcomes.select(outcomesBefore);
+			if (P.outcomes.current === 'problem' && !(state.server && liveFeed())) P.outcomes.select(outcomesBefore || 'ended');
 			outcomesBefore = null;
 		}
 	}
@@ -2111,7 +2113,7 @@
 			{ key: 'apps', label: 'By application', sub: 'per application', draw: function (body) {
 				guard(D.outcomes && D.outcomes['outcomes.by-application'], body, function (res) { fitTable(body, res); });
 			} },
-			{ key: 'problem', label: 'Problem', narrow: false,
+			{ key: 'problem', label: 'Problem', narrow: false, remember: false,
 				sub: function () { return state.event ? 'chosen in Operations' : state.server ? 'open on ' + state.server : 'click an issue in Operations'; },
 				tip: 'The Operations row you clicked, in full, and where to look next', draw: drawProblem }
 		]);
