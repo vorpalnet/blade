@@ -159,12 +159,13 @@
 		var rangeChanged = prev.range !== next.range || prev.from !== next.from || prev.until !== next.until;
 		var sliceChanged = JSON.stringify(prev.slice) !== JSON.stringify(next.slice);
 		var groups = {};
-		if (rangeChanged) { ['base', 'servers', 'traffic', 'ops', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
-		if (prev.server !== next.server) { groups.traffic = 1; groups.ops = 1; }
+		if (rangeChanged) { ['base', 'outcomes', 'servers', 'traffic', 'ops', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
+		if (prev.server !== next.server) { ['traffic', 'ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (sliceChanged) groups.ops = 1;
 		if (prev.outcome !== next.outcome) { groups.apps = 1; groups.calls = 1; }
 		if (prev.app !== next.app || prev.cause !== next.cause || prev.peer !== next.peer || prev.number !== next.number) groups.calls = 1;
 		if (rangeChanged) { buildRange(); labelRanges(); relinkAll(); scheduleAnalytics(); }
+		if (prev.server !== next.server) serverPicked(next.server);
 		Object.keys(groups).forEach(function (g) { D[g] = undefined; loadGroup(g); });
 		drawAll();
 	}
@@ -188,6 +189,9 @@
 		if (state.range === 'custom') return spanText(state.from, state.until - 1);
 		return state.range === '1' ? 'last 24 hours' : 'last ' + state.range + ' days';
 	}
+
+	/* The server chosen in Servers, for the reports that follow it. */
+	function serverQuery() { return state.server ? '&server=' + encodeURIComponent(state.server) : ''; }
 
 	function rangeQuery() {
 		if (state.range === 'custom') return '&from=' + state.from + '&until=' + state.until;
@@ -1324,6 +1328,33 @@
 		if (shown < items.length) body.appendChild(el('div', 'panel__more', (items.length - shown) + ' more'));
 	}
 
+	/* Outcomes › Problem: the Operations row chosen, in full; with none chosen
+	   and a server chosen, every issue open on that server, each in full. */
+	function drawProblem(body) {
+		if (state.event) return drawEventDetail(body, state.event);
+		if (!state.server) return C.message(body, 'empty', 'Click an issue under Operations, or a server under Servers, to see it here.');
+		if (!liveFeed()) return C.message(body, 'empty', 'Open issues are read live. Choose Live to see what is open on ' + state.server + ', or click an issue under Operations.');
+		var open = liveIssues();
+		if (!open.length) return C.message(body, 'empty', 'Nothing is open on ' + state.server + '.');
+		var box = el('div', 'evd-list');
+		open.forEach(function (e) { drawEventDetail(box, e); });
+		body.appendChild(box);
+	}
+
+	/* A server chosen with issues open on it shows them in Outcomes › Problem,
+	   the way an Operations row does; letting the server go returns Outcomes
+	   to the tab it had. */
+	function serverPicked(server) {
+		if (!P.outcomes || state.event) return;
+		if (server && liveFeed() && liveIssues().length) {
+			if (P.outcomes.current !== 'problem') outcomesBefore = P.outcomes.current;
+			P.outcomes.select('problem');
+		} else if (!server && P.outcomes.current === 'problem' && outcomesBefore) {
+			P.outcomes.select(outcomesBefore);
+			outcomesBefore = null;
+		}
+	}
+
 	/* Picks an Operations row and shows it in Outcomes › Problem, the next
 	   panel in reading order; letting go returns Outcomes to the tab it had. */
 	var outcomesBefore = null;
@@ -1698,8 +1729,12 @@
 	   which a hidden tab is not. */
 	var GROUPS = {
 		base: function () {
-			return { r: ['calls.summary', 'outcomes.summary', 'outcomes.ended', 'outcomes.usual', 'outcomes.daily', 'outcomes.by-application',
-				'duration.summary', 'risk.summary'], q: rangeQuery() + scopeQuery() };
+			return { r: ['calls.summary', 'outcomes.summary', 'duration.summary', 'risk.summary'], q: rangeQuery() + scopeQuery() };
+		},
+		/* Outcomes follows the chosen server; the headline tiles (base) do not. */
+		outcomes: function () {
+			return { r: ['outcomes.ended', 'outcomes.usual', 'outcomes.daily', 'outcomes.by-application'],
+				q: rangeQuery() + scopeQuery() + serverQuery() };
 		},
 		/* Every domain's servers, so the Servers panel can offer each domain. */
 		servers: function () {
@@ -1717,13 +1752,13 @@
 		},
 		apps: function () {
 			return { r: ['calls.by-application', 'duration.bands', 'health.coverage', 'calls.causes', 'calls.peers'],
-				q: rangeQuery() + scopeQuery() + (state.outcome ? '&outcome=' + state.outcome : '') };
+				q: rangeQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '') };
 		},
 		calls: function () {
 			var r = ['highrisk.by-band', 'risk.daily'];
 			if (P.risk && P.risk.current === 'flagged') r.push('highrisk.calls');
 			if (P.risk && P.risk.current === 'list' && RIGHTS.content) r.push('calls.list');
-			return { r: r, q: rangeQuery() + scopeQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
+			return { r: r, q: rangeQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
 				+ (state.app ? '&app=' + encodeURIComponent(state.app) : '')
 				+ (state.cause ? '&cause=' + encodeURIComponent(state.cause) : '')
 				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : ''),
@@ -1731,7 +1766,7 @@
 		}
 	};
 	/* The panels each group fills. */
-	var DRAWS = { base: ['outcomes'], servers: ['cluster', 'apps'], traffic: ['traffic'], ops: ['ops'], apps: ['apps', 'ops'], calls: ['risk'] };
+	var DRAWS = { base: [], outcomes: ['outcomes'], servers: ['cluster', 'apps'], traffic: ['traffic'], ops: ['ops'], apps: ['apps', 'ops'], calls: ['risk'] };
 
 	var seq = {};
 	function loadGroup(name) {
@@ -1781,6 +1816,15 @@
 	/* /network, read on the live cycle while its tab shows; the zoomed place
 	   is kept across refreshes so a refresh does not throw the viewer out. */
 	var lastNetwork = null, netAtlases = { us: null, world: null }, netAtlasLoading = false, netZoomed = null;
+	/* The server the map last zoomed for. Choosing a server in Servers zooms
+	   the map to its site once; the viewer may zoom elsewhere after that. */
+	var netZoomedFor = null;
+
+	/* The site a server is listed under in the dashboard settings. */
+	function siteOfServer(server) {
+		var site = lastNetwork && (lastNetwork.sites || []).filter(function (s) { return (s.servers || []).indexOf(server) >= 0; })[0];
+		return site ? site.name : null;
+	}
 
 	function loadNetwork() {
 		if (!RIGHTS.platform || remoteScope()) return Promise.resolve();
@@ -1851,8 +1895,14 @@
 		var noCoords = model.sites.filter(function (s) { return s.lat == null || s.lon == null; });
 		if (noCoords.length) foot.push('No coordinates: ' + noCoords.map(function (s) { return s.name + ' (' + s.state + ')'; }).join(', '));
 		if (lastNetwork.analyticsError) foot.push('Call data unavailable: ' + lastNetwork.analyticsError);
+		var jump;
+		if (state.server !== netZoomedFor) {
+			jump = state.server ? siteOfServer(state.server) : (netZoomedFor ? null : undefined);
+			netZoomedFor = state.server;
+		}
 		C.networkMap(body, netAtlases, model, {
-			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, foot: foot.join(' · ')
+			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, foot: foot.join(' · '),
+			zoomSite: jump, focus: state.server
 		});
 	}
 
@@ -1913,7 +1963,7 @@
 					});
 				});
 			} },
-			{ key: 'network', label: 'Network', sub: 'sites and routes', live: true, narrow: false, first: true, draw: drawNetwork,
+			{ key: 'network', label: 'Network', sub: 'sites and routes', live: true, first: true, draw: drawNetwork,
 				fetch: function () { loadNetwork().catch(function () {}); } }
 		]);
 
@@ -1936,10 +1986,10 @@
 			if (state.slice && !live) this.range.hidden = true;
 		};
 
-		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true);
+		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server']);
 		P.outcomes.setViews([
 			{ key: 'ended', label: 'Ended', sub: 'click one to narrow', tip: 'Each call counted once. Click an outcome to narrow Applications and Calls to it', draw: function (body) {
-				guard(D.base && D.base['outcomes.ended'], body, function (res) {
+				guard(D.outcomes && D.outcomes['outcomes.ended'], body, function (res) {
 					var by = {};
 					res.rows.forEach(function (r) { by[r[0]] = r[1] || 0; });
 					var total = Object.keys(by).reduce(function (n, k) { return n + by[k]; }, 0);
@@ -1948,7 +1998,7 @@
 					/* The same window one to four weeks back: "usually 2%". A bad
 					   outcome well above its usual share says UNUSUAL. */
 					var usual = {};
-					((D.base['outcomes.usual'] || {}).rows || []).forEach(function (r) { if (r[1] != null) usual[r[0]] = r[1]; });
+					((D.outcomes['outcomes.usual'] || {}).rows || []).forEach(function (r) { if (r[1] != null) usual[r[0]] = r[1]; });
 					var unusual = function (r) {
 						var o = r[0].toLowerCase(), u = usual[o], share = 100 * r[1] / total;
 						return u != null && (o === 'failed' || o === 'dropped' || o === 'declined' || o === 'abandoned')
@@ -1975,22 +2025,20 @@
 				});
 			} },
 			{ key: 'daily', label: 'Over time', sub: 'how calls ended', draw: function (body) {
-				guard(D.base && D.base['outcomes.daily'], body, function (res) {
+				guard(D.outcomes && D.outcomes['outcomes.daily'], body, function (res) {
 					C.multiLine(body, seriesOf(res, OUTCOME_NAMES),
 						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }) });
 				});
 			} },
 			{ key: 'apps', label: 'By application', sub: 'per application', draw: function (body) {
-				guard(D.base && D.base['outcomes.by-application'], body, function (res) { fitTable(body, res); });
+				guard(D.outcomes && D.outcomes['outcomes.by-application'], body, function (res) { fitTable(body, res); });
 			} },
-			{ key: 'problem', label: 'Problem', sub: function () { return state.event ? 'chosen in Operations' : 'click an issue in Operations'; },
-				tip: 'The Operations row you clicked, in full, and where to look next', draw: function (body) {
-				if (!state.event) return C.message(body, 'empty', 'Click an issue under Operations to see it here.');
-				drawEventDetail(body, state.event);
-			} }
+			{ key: 'problem', label: 'Problem', narrow: false,
+				sub: function () { return state.event ? 'chosen in Operations' : state.server ? 'open on ' + state.server : 'click an issue in Operations'; },
+				tip: 'The Operations row you clicked, in full, and where to look next', draw: drawProblem }
 		]);
 
-		P.apps = new Panel('apps', 'Applications', 'health', true, ['outcome']);
+		P.apps = new Panel('apps', 'Applications', 'health', true, ['server', 'outcome']);
 		P.apps.setViews([
 			{ key: 'calls', label: 'Calls', sub: 'click one to narrow', tip: 'A call through two applications counts for each. Click an application to narrow Calls to it', draw: function (body) {
 				guard(D.apps && D.apps['calls.by-application'], body, function (res) {
@@ -2012,7 +2060,7 @@
 			} }
 		]);
 
-		P.risk = new Panel('risk', 'Calls', 'risk', true, ['outcome', 'app', 'cause', 'peer', 'number']);
+		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
 			{ key: 'list', label: 'Calls', sub: 'click one for Trace', tip: 'Newest first. Click a call to open it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {

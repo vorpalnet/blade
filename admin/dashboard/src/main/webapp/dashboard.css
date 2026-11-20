@@ -200,6 +200,9 @@ h1 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -.0
 
 /* Outcomes › an Operations event in full */
 .evd { display: flex; flex-direction: column; gap: 10px; font-size: 12px; overflow: auto; max-height: 100%; }
+.evd-list { display: flex; flex-direction: column; gap: 14px; overflow: auto; max-height: 100%; }
+.evd-list .evd { overflow: visible; max-height: none; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.evd-list .evd:last-child { border-bottom: 0; }
 .evd__head { display: flex; gap: 10px; align-items: baseline; margin: 0; }
 .evd__summary { color: var(--ink); line-height: 1.4; }
 .evd__facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; }
@@ -336,6 +339,7 @@ table.report tr:hover td { background: var(--panel-2); }
 .net-backdrop { fill: var(--bg); opacity: .88; }
 .net-spoke { stroke-width: 2; opacity: .8; }
 .net-member { fill: var(--ink); font-size: 16px; }
+.net-member--on { font-weight: 800; }
 .net-member-note { fill: var(--ink-2); font-size: 13px; }
 .net__back { position: absolute; top: 4px; left: 4px; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
 .net__legend, .net__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11px; color: var(--ink-2); }

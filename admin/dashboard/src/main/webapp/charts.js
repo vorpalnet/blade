@@ -478,7 +478,9 @@
 	   note, kind }] }], links: [{ from, to, state, note }] }; a state is up, warn,
 	   down or none. atlases: { us, world }. opts.zoomed: the key of the place
 	   to show zoomed in (kept by the caller across refreshes); opts.onZoom(key)
-	   is told when the viewer zooms in or out. opts.foot: a line under it. */
+	   is told when the viewer zooms in or out. opts.zoomSite: a site's name to
+	   zoom to now, animated (null zooms out, undefined leaves it); opts.focus:
+	   a member to mark when its place is zoomed in. opts.foot: a line under it. */
 	var NET_RANK = { down: 3, warn: 2, up: 1, none: 0 };
 	var NET_WORD = { up: 'working', warn: 'trouble', down: 'down', none: 'no data' };
 
@@ -623,8 +625,15 @@
 					(m.kind === 'sip' || m.kind === 'server' ? peers : others).push(row);
 				});
 			});
+			/* Too many to draw: the servers stay as spokes, the SIP peers join
+			   the list. Only if the servers alone are too many do they go too. */
 			var crowded = peers.length > networkMap.maxSpokes;
-			if (crowded) { others = peers.concat(others); peers = []; }
+			if (crowded) {
+				var servers = peers.filter(function (m) { return m.kind === 'server'; });
+				others = peers.filter(function (m) { return m.kind !== 'server'; }).concat(others);
+				peers = servers.length <= networkMap.maxSpokes ? servers : [];
+				if (!peers.length) others = servers.concat(others);
+			}
 			/* The spokes: the servers and SIP peers, framed tight so their names read. */
 			var cx = W / 2, cy = H / 2, ring = peers.length ? Math.min(170, 60 + peers.length * 16) : 0;
 			var hw = ring + 250, hh = Math.max(ring + 60, hw * 0.62);
@@ -639,8 +648,10 @@
 				var g = d.append('g').attr('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
 				netMark(g, m.state, 9);
 				var right = Math.cos(a) >= -0.01;
-				g.append('text').attr('class', 'net-member').attr('x', right ? 15 : -15).attr('dy', '-0.1em')
-					.attr('text-anchor', right ? 'start' : 'end').text(m.label);
+				var focus = opts.focus && m.label === opts.focus;
+				g.append('text').attr('class', 'net-member' + (focus ? ' net-member--on' : ''))
+					.attr('x', right ? 15 : -15).attr('dy', '-0.1em')
+					.attr('text-anchor', right ? 'start' : 'end').text((focus ? '▸ ' : '') + m.label);
 				g.append('text').attr('class', 'net-member-note').attr('x', right ? 15 : -15).attr('dy', '1.1em')
 					.attr('text-anchor', right ? 'start' : 'end').text(m.where + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
 				g.append('title').text(m.site + ' · ' + m.label + ': ' + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
@@ -668,6 +679,12 @@
 			foot.className = 'net__foot';
 			foot.textContent = opts.foot;
 			wrap.appendChild(foot);
+		}
+		if (opts.zoomSite !== undefined) {
+			zoomTo(opts.zoomSite ? places.filter(function (p) {
+				return p.sites.some(function (s) { return s.name === opts.zoomSite; });
+			})[0] || null : null, true);
+			return;
 		}
 		var zoomed = opts.zoomed && places.filter(function (p) { return p.key === opts.zoomed; })[0];
 		if (zoomed) zoomTo(zoomed, false);
