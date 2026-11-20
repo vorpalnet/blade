@@ -667,5 +667,5 @@ table.report .row__go:hover { text-decoration: underline; }
 
 /* Stacked bars: each part after the first carries a texture in ink. */
 .seg-tex-over { pointer-events: none; }
-.seg-tex circle { fill: var(--ink); fill-opacity: .55; }
-.seg-tex path { stroke: var(--ink); stroke-opacity: .55; stroke-width: 1; fill: none; }
+.seg-tex circle { fill: var(--ink); fill-opacity: .8; }
+.seg-tex path { stroke: var(--ink); stroke-opacity: .8; stroke-width: 1.4; fill: none; }

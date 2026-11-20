@@ -112,7 +112,8 @@
 	/* Vertical bars: rows of [label, value]. One accent for every bar. */
 	function bar(el, rows, opts) {
 		opts = opts || {};
-		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
+		// Bars of nothing but zero say nothing: say why it is empty instead.
+		if (!rows || !rows.length || !rows.some(function (r) { return +r[1]; })) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 40, r: 8, t: 16, b: 24 });
 		var x = d3.scaleBand().domain(rows.map(function (r) { return r[0]; })).range([0, s.w]).padding(0.18);
 		var integer = rows.every(function (r) { return r[1] == null || Number.isInteger(+r[1]); });
@@ -152,7 +153,7 @@
 		svg.style.position = 'absolute';
 		var defs = document.createElementNS(ns, 'defs');
 		var shapes = [
-			'<circle cx="2" cy="2" r="1.1"/>',
+			'<circle cx="2" cy="2" r="1.3"/>',
 			'<path d="M0 3.5h6"/>',
 			'<path d="M-1 7L7 -1M-1 1L1 -1M5 7L7 5"/>',
 			'<path d="M-1 7L7 -1M-1 -1L7 7"/>'
@@ -343,7 +344,8 @@
 	   pattern at a glance; the number in each cell is what it says. */
 	function heatmap(el, rows, opts) {
 		opts = opts || {};
-		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
+		// A grid of empty cells says nothing: say why it is empty instead. Rows are [day, hour, count].
+		if (!rows || !rows.length || !rows.some(function (r) { return +r[2]; })) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 36, r: 4, t: 4, b: 20 });
 		var days = [], hours = d3.range(24);
 		rows.forEach(function (r) { if (days.indexOf(r[0]) < 0) days.push(r[0]); });

@@ -2106,7 +2106,7 @@
 			{ key: 'when', label: 'When', sub: 'weekday × hour', tip: 'Click an hour to narrow Operations to every such hour in the range', draw: function (body) {
 				guard(D.traffic && D.traffic['calls.heatmap'], body, function (res) {
 					var s = state.slice;
-					C.heatmap(body, res.rows, {
+					C.heatmap(body, res.rows, { empty: 'No call started in this range.',
 						pick: function (r) {
 							var dow = WEEKDAYS.indexOf(r[0]) + 1;
 							choose({ slice: s && s.dow === dow && s.hod === +r[1] ? null : { dow: dow, hod: +r[1] } });
@@ -2178,6 +2178,8 @@
 			} },
 			{ key: 'daily', label: 'Over time', sub: 'how calls ended', draw: function (body) {
 				guard(D.outcomes && D.outcomes['outcomes.daily'], body, function (res) {
+					// Five flat lines at zero say nothing: say why it is empty.
+					if (!res.rows.some(function (r) { return r.slice(1).some(function (v) { return +v; }); })) return C.message(body, 'empty', 'No call ended in this range.');
 					C.multiLine(body, seriesOf(res, OUTCOME_NAMES),
 						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }) });
 				});
@@ -2203,7 +2205,7 @@
 			{ key: 'causes', label: 'Causes', sub: 'click one to narrow', tip: 'What the flight recorder found on the calls that went wrong, grouped by cause, most calls first. Click a cause to narrow Calls to it', draw: drawCauses },
 			{ key: 'peers', label: 'Downstream', sub: 'click one to narrow', tip: 'Each server the calls were sent to that the flight recorder found failing them, most calls first. Click one to narrow Calls to its calls', draw: drawPeers },
 			{ key: 'length', label: 'Length', sub: 'calls by duration', draw: function (body) {
-				guard(D.apps && D.apps['duration.bands'], body, function (res) { C.bar(body, res.rows); });
+				guard(D.apps && D.apps['duration.bands'], body, function (res) { C.bar(body, res.rows, { empty: 'No call ended in this range.' }); });
 			} },
 			{ key: 'gaps', label: 'Gaps', sub: 'events never sent', tip: 'Lifecycle events each application never sends, over the calls shown', draw: function (body) {
 				guard(D.apps && D.apps['health.coverage'], body, function (res) {
@@ -2266,7 +2268,11 @@
 				guard(D.calls && D.calls['highrisk.by-band'], body, function (res) { R.bandList(body, res.rows); });
 			} },
 			{ key: 'daily', label: 'Over time', sub: 'calls assessed', draw: function (body) {
-				guard(D.calls && D.calls['risk.daily'], body, function (res) { C.bar(body, res.rows); });
+				guard(D.calls && D.calls['risk.daily'], body, function (res) {
+					// An axis with no bars says nothing: say why it is empty.
+					if (!res.rows.some(function (r) { return +r[1]; })) return C.message(body, 'empty', 'No call was assessed in this range.');
+					C.bar(body, res.rows);
+				});
 			} },
 			{ key: 'flagged', label: 'Flagged', sub: 'highest score first', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
