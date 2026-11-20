@@ -2144,7 +2144,7 @@
 
 		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
-			{ key: 'list', label: 'Calls', sub: '↗ opens a call in Trace', tip: 'Newest first. The arrow after a call opens it in Trace', fetch: function () { loadGroup('calls'); },
+			{ key: 'list', label: 'Calls', sub: '↗ opens a failed or dropped call in Trace', tip: 'Newest first. The arrow after a failed or dropped call opens what the flight recorder kept of it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
 					if (!RIGHTS.content) return C.message(body, 'empty', 'Reading individual calls is not in your access.');
 					/* The flight recorder keeps a trace of every failed and dropped call. */
@@ -2183,7 +2183,13 @@
 							if (len >= 0 && typeof c[len] === 'number') c[len] = clock(c[len]);
 							return c;
 						}) };
-						fitTable(box, shortened, { rowOpen: function (row) { return L.to('call', { call: row[0] }); } });
+						/* Trace has a call only if the flight recorder kept it, and it
+						   keeps the calls that went wrong: a completed call's arrow
+						   would open an empty page. */
+						var oc = res.columns.indexOf('outcome');
+						fitTable(box, shortened, { rowOpen: function (row) {
+							return oc < 0 || row[oc] === 'failed' || row[oc] === 'dropped' ? L.to('call', { call: row[0] }) : null;
+						} });
 					});
 				} },
 			{ key: 'bands', label: 'Risk', sub: 'calls by worst band reached', draw: function (body) {
