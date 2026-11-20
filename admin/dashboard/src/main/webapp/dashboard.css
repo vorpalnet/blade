@@ -188,13 +188,15 @@ h1 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -.0
 .ops-list { overflow-y: auto; max-height: 260px; font-size: 13px; }
 .ops-row { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 1px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 /* When it happened goes under what happened, so the summary keeps the width. */
-.ops-row .ops-row__when { grid-column: 2; grid-row: 2; }
+.ops-row .ops-row__when { grid-column: 2; grid-row: 2; white-space: normal; }
 .ops-row:last-child { border-bottom: 0; }
 /* A row that opens the app that can solve it: underlined, an arrow after it. */
 /* A row that opens the app that fixes it: the link's box gives way so its
    spans stay the row's flex items; the main text is underlined and ends in
    an arrow, so a link is not colour alone. */
 .ops-row { cursor: pointer; }
+.ops-row--static { cursor: default; }
+.ops-row--static:hover .ops-row__main { text-decoration: none; }
 .ops-row:hover .ops-row__main { text-decoration: underline; text-decoration-color: var(--line-2); }
 /* The row shown in Outcomes: an ink bar and a tint, as a chosen server. */
 .ops-row--on { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--ink); }

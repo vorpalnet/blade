@@ -312,7 +312,7 @@
 	/* A single-row report as tiles: one tile per column. */
 	function tiles(body, result, units) {
 		body.textContent = '';
-		if (!result.rows.length) return C.message(body, 'empty', 'Nothing in this window.');
+		if (!result.rows.length) return C.message(body, 'empty', 'Nothing in this range.');
 		result.columns.forEach(function (col, i) {
 			var t = document.createElement('div'); t.className = 'tile';
 			var l = document.createElement('div'); l.className = 'tile__l'; l.textContent = col;
@@ -326,7 +326,7 @@
 	   the bar and the count carry the size. Position, word, number, colour. */
 	function bandList(body, rows) {
 		body.textContent = '';
-		if (!rows.length) return C.message(body, 'empty', 'Nothing in this window.');
+		if (!rows.length) return C.message(body, 'empty', 'Nothing in this range.');
 		var max = d3.max(rows, function (r) { return +r[1] || 0; }) || 1;
 		rows.forEach(function (r) {
 			var row = document.createElement('div'); row.className = 'band-row';

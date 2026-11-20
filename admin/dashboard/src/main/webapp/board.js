@@ -877,13 +877,17 @@
 		var rows = [];
 		lastNodes.forEach(function (n) {
 			if (state.server && n.server !== state.server) return;
+			/* Five columns fit the panel: a pool's state shows only when it is
+			   not running, and its use reads as "2 of 9". */
 			(n.jdbc || []).forEach(function (d) {
-				rows.push([n.server, d.name, d.state || '—', d.active, d.capacity, d.waiting, d.failures,
-					d.failuresAt ? R.time(d.failuresAt) : '—']);
+				var st = String(d.state || '');
+				rows.push([n.server, d.name + (st && st !== 'Running' ? ' · ' + st.toUpperCase() : ''),
+					(d.active == null ? '—' : d.active) + ' of ' + (d.capacity == null ? '—' : d.capacity), d.waiting,
+					d.failures ? d.failures + (d.failuresAt ? ', last ' + R.time(d.failuresAt) : '') : 'none']);
 			});
 		});
 		if (!rows.length) return C.message(body, 'empty', 'No JDBC pools reported.');
-		fitTable(body, { columns: ['server', 'pool', 'state', 'active', 'capacity', 'waiting', 'failures', 'last failure'], rows: rows });
+		fitTable(body, { columns: ['server', 'pool', 'in use', 'waiting', 'failed'], rows: rows });
 	}
 
 	/* ── the bus: can the board be trusted? ──────────────────────────────── */
@@ -1638,16 +1642,24 @@
 		guard(D.ops && D.ops['ops.trunks'], body, function (res) {
 			if (!res.rows.length) return C.message(body, 'empty', 'No gateway registered a trunk in the month before this time.');
 			var col = function (n) { return res.columns.indexOf(n); };
-			var rows = res.rows.map(function (r) {
+			/* One trunk a row, as Operations' other lists read: its state word,
+			   then the trunk and its server; under it, since when, how often it
+			   registered and failed, its last failure and the registrar. */
+			var box = el('div', 'ops-list');
+			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
 				var state = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
-				return [r[col('trunk')], r[col('server')],
-					(state === 'registered' ? 'registered' : state.toUpperCase()) + (flapping ? ' · FLAPPING' : ''),
-					opsWhen(r[col('since')]), r[col('registered')], failed,
-					r[col('last status')] != null || r[col('last reason')] ? trunkFailure(r[col('last status')], r[col('last reason')]) : '—',
-					r[col('registrar')] || '—'];
+				var row = el('div', 'ops-row ops-row--static');
+				row.appendChild(el('span', 'ops-row__what' + (state !== 'registered' || flapping ? ' bad' : ''),
+					flapping ? 'flapping' : state === 'registered' ? 'up' : state));
+				row.appendChild(el('span', 'ops-row__main', r[col('trunk')] + ' · ' + r[col('server')]));
+				var failure = r[col('last status')] != null || r[col('last reason')] ? trunkFailure(r[col('last status')], r[col('last reason')]) : null;
+				row.appendChild(el('span', 'ops-row__when', 'since ' + opsWhen(r[col('since')]) + ' · registered ' + C.fmt(r[col('registered')])
+					+ ', failed ' + C.fmt(failed) + (failure ? ' · last ' + failure : '') + (r[col('registrar')] ? ' · ' + r[col('registrar')] : '')));
+				row.title = r[col('trunk')] + ' on ' + r[col('server')] + (r[col('registrar')] ? ' via ' + r[col('registrar')] : '');
+				box.appendChild(row);
 			});
-			fitTable(body, { columns: ['trunk', 'server', 'state', 'since', 'registered', 'failed', 'last failure', 'registrar'], rows: rows });
+			body.appendChild(box);
 		});
 	}
 
@@ -2224,7 +2236,7 @@
 						   keeps the calls that went wrong: a completed call's arrow
 						   would open an empty page. */
 						var oc = res.columns.indexOf('outcome');
-						fitTable(box, shortened, { rowOpen: function (row) {
+						fitTable(box, shortened, { wrap: true, rowOpen: function (row) {
 							return oc < 0 || row[oc] === 'failed' || row[oc] === 'dropped' ? L.to('call', { call: row[0] }) : null;
 						} });
 					});
@@ -2238,7 +2250,12 @@
 			{ key: 'flagged', label: 'Flagged', sub: 'highest score first', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
 					// Four columns fit a third of the screen; the full report has the rest.
-					guard(D.calls && D.calls['highrisk.calls'], body, function (res) { fitTable(body, pick(res, ['worst band', 'peak score', 'call', 'first assessed'])); });
+					guard(D.calls && D.calls['highrisk.calls'], body, function (res) {
+						var t = pick(res, ['worst band', 'peak score', 'call', 'first assessed']);
+						fitTable(body, { columns: t.columns, rows: t.rows.map(function (r) {
+							return [r[0], r[1], r[2], typeof r[3] === 'string' ? r[3].replace(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d).*$/, '$1/$2 $3') : r[3]];
+						}) });
+					});
 				} }
 		]);
 	}

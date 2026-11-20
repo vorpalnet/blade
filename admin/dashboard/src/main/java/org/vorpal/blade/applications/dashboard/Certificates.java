@@ -50,11 +50,6 @@ final class Certificates {
 	/// Problem keys this dashboard raised and has not cleared.
 	private static final Set<String> RAISED = ConcurrentHashMap.newKeySet();
 
-	/// Keys seen healthy since this deployment started. The first healthy
-	/// reading clears its key once, so a problem raised by an earlier
-	/// deployment (whose RAISED went with it) does not stay open forever.
-	private static final Set<String> SETTLED = ConcurrentHashMap.newKeySet();
-
 	private Certificates() {
 	}
 
@@ -118,7 +113,7 @@ final class Certificates {
 							+ server + " (" + address + ") " + (left < 0 ? "expired " + -left + " days ago"
 									: "expires in " + left + (left == 1 ? " day" : " days")), null);
 				}
-			} else if (RAISED.remove(key) | SETTLED.add(key)) {
+			} else if (RAISED.remove(key)) {
 				Problems.clear(key);
 			}
 		} catch (Exception e) {
