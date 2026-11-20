@@ -1037,7 +1037,14 @@ public class AnalyticsReports {
 		if (answering.isEmpty()) {
 			return t.row(0L, 0L, 0L, 0L);
 		}
-		return t.row(distinctCalls(em, f, STARTED, answering), distinctCalls(em, f, ANSWERED, answering),
+		// A call answered, completed or lost started, whether or not its
+		// application published a start: some publish only connected. Without
+		// them, answered outran started ("492% of 393 started").
+		List<String> started = new ArrayList<>(STARTED);
+		started.addAll(ANSWERED);
+		started.addAll(COMPLETED);
+		started.addAll(LOST);
+		return t.row(distinctCalls(em, f, started, answering), distinctCalls(em, f, ANSWERED, answering),
 				distinctCalls(em, f, COMPLETED, answering), distinctCalls(em, f, LOST, answering));
 	}
 

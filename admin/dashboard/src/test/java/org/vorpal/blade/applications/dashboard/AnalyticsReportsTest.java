@@ -322,6 +322,15 @@ class AnalyticsReportsTest {
 	}
 
 	@Test
+	void everyAnsweredCallWasStarted() {
+		for (AnalyticsReports.Filter f : Arrays.asList(filter(7, false, null), filter(7, true, "sample"), filter(30, true, null))) {
+			List<Object> row = only(reports.run("outcomes.summary", f));
+			assertTrue(n(row.get(0)) >= n(row.get(1)), "started " + row.get(0) + " cannot be fewer than answered " + row.get(1)
+					+ ": an application that publishes only connected still started the call");
+		}
+	}
+
+	@Test
 	void aChosenServerNarrowsOutcomesThroughItsCalls() {
 		AnalyticsReports.Filter engine0 = filter(7, false, null);
 		engine0.server = "engine0";
