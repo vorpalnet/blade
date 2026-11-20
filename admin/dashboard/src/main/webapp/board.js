@@ -86,7 +86,7 @@
 	   range is 'live', a number of days, or 'custom' with from and until in
 	   epoch millis; slice is a time on a Traffic chart, {from, until}, or a
 	   cell of the weekday grid, {dow, hod} with Monday 1. */
-	var state = { range: 'live', from: null, until: null, server: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null };
+	var state = { range: 'live', from: null, until: null, server: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null, event: null };
 
 	function isLive() { return state.range === 'live'; }
 	/* Operations is read from the event bus while the board shows the live
@@ -107,6 +107,8 @@
 		st.peer = p.get('peer') || null;
 		// Never in the address: a phone number stays in this page only.
 		st.number = state.number;
+		// The Operations row shown in Outcomes: page state, like the number.
+		st.event = state.event;
 		st.slice = null;
 		var s = p.get('slice');
 		var m = s && /^(\d+)-(\d+)$/.exec(s), w = s && /^([1-7])@(\d{1,2})$/.exec(s);
@@ -426,15 +428,20 @@
 			views.forEach(function (v) {
 				var b = el('button', v.key === self.current ? 'on' : '', v.label);
 				b.type = 'button';
-				b.addEventListener('click', function () {
-					self.current = v.key; store('tab.' + self.name, v.key);
-					Array.prototype.forEach.call(self.tabs.children, function (c) { c.className = c === b ? 'on' : ''; });
-					self.draw();
-					if (v.fetch) v.fetch();
-				});
+				b.addEventListener('click', function () { self.select(v.key); });
 				self.tabs.appendChild(b);
 			});
 		}
+	};
+
+	/* Shows one of the panel's views, as its tab does, and remembers it. */
+	Panel.prototype.select = function (key) {
+		var view = this.views.filter(function (v) { return v.key === key; })[0];
+		if (!view) return;
+		this.current = key; store('tab.' + this.name, key);
+		Array.prototype.forEach.call(this.tabs.children, function (c) { c.className = c.textContent === view.label ? 'on' : ''; });
+		this.draw();
+		if (view.fetch) view.fetch();
 	};
 
 	Panel.prototype.draw = function () {
@@ -629,11 +636,11 @@
 	function drawServersNow(body) {
 		var nodes = allServers();
 		if (!nodes.length) return C.message(body, 'empty', 'Reading the runtime MBeans…');
-		var list = el('div', 'srv');
+		var list = el('div', 'srv srv--live');
 		nodes.sort(byDomainThenName);
 		var head = el('div', 'srv__row srv__row--head');
-		srvHead(head, [['state'], ['server'], ['heap'], ['cpu'], ['sessions', 'SIP sessions now'], ['threads', 'stuck, pending or hogging threads'],
-			['queue', 'The fuller SIP work queue (transport or timer) as a share of the depth at which OCCAS answers every request 503']]);
+		srvHead(head, [['state'], ['server'], ['heap'], ['cpu'], ['sip', 'SIP sessions now'], ['threads', 'stuck, pending or hogging threads'],
+			['backlog', 'SIP messages and timers waiting for a thread: the fuller of the two backlogs (transport or timer) as a share of what OCCAS holds before it answers every request 503']]);
 		list.appendChild(head);
 		var shownDomain;
 		nodes.forEach(function (n) {
@@ -697,8 +704,8 @@
 		var full = refused > 0 || (f && f.pct >= 100), busy = f && f.busy && f.pct >= f.busy;
 		var c = el('span', 'srv__n' + (full || busy || refusing ? ' warn' : ''),
 			refused ? refused + ' refused' : refusing ? 'refusing' : f.pct + '%' + (full ? ' full' : busy ? ' busy' : ''));
-		c.title = (f ? f.queue + ' queue: ' + f.depth + ' waiting of ' + f.capacity + '. ' : '')
-			+ (refused ? 'OCCAS refused ' + refused + ' request' + (refused === 1 ? '' : 's') + ' with 503 since the last read: a SIP queue was full. '
+		c.title = (f ? f.queue + ' backlog: ' + f.depth + ' waiting of ' + f.capacity + '. ' : '')
+			+ (refused ? 'OCCAS refused ' + refused + ' request' + (refused === 1 ? '' : 's') + ' with 503 since the last read: a SIP backlog was full. '
 				: full ? 'OCCAS is answering every request 503. '
 				: refusing ? 'Over the overload line since ' + new Date(o.since).toLocaleTimeString() + ': '
 					+ (o.protection === 'active' ? 'new calls get 503 Server busy, calls already up carry on. ' : 'nothing refuses yet (' + o.protection + '). ')
@@ -755,7 +762,7 @@
 			});
 			if (!rows.length) return C.message(body, 'empty', 'No server samples in this range.');
 			rows.sort(byDomainThenName);
-			var list = el('div', 'srv');
+			var list = el('div', 'srv srv--range');
 			var head = el('div', 'srv__row srv__row--head');
 			srvHead(head, [['state', 'the last state in the range'], ['server'], ['heap', 'the highest heap reading in the range'],
 				['cpu', 'the busiest minute in the range'], ['restarts'], ['stuck', 'the most threads stuck at once']]);
@@ -814,7 +821,7 @@
 	   as the newest stored event; a subscription with events waiting, or one
 	   with no consumer, is the board falling behind; a parked event was lost
 	   to every report. */
-	var lastBus = null, busArmed = null;
+	var lastBus = null;
 	var BUS_STALE_MS = 5 * 60000;
 
 	function loadBus() {
@@ -829,8 +836,15 @@
 			lastBus.publishing = a[2] && a[2]['health.publishing'];
 			var st = a[1] && a[1]['health.stored'];
 			lastBus.stored = st && st.rows && st.rows[0] ? { newest: st.rows[0][0], events: st.rows[0][1] } : null;
-			if (P.cluster.current === 'bus') P.cluster.draw();
+			drawParked();
 		});
+	}
+
+	/* Wherever the parked events show: Servers › Bus, and Outcomes while it
+	   holds the problem they raised. */
+	function drawParked() {
+		if (P.cluster.current === 'bus') P.cluster.draw();
+		if (P.outcomes.current === 'problem' && state.event && state.event.key === 'bus:parked') P.outcomes.draw();
 	}
 
 	function ago(ms) {
@@ -841,22 +855,16 @@
 	function busDelete(which) {
 		return fetch('bus?delete=' + encodeURIComponent(which), { method: 'POST', credentials: 'same-origin',
 			headers: { 'X-Blade-Board': '1' } }).then(function (r) { return r.json(); }).then(function (j) {
-			busArmed = null;
 			if (j.error) setStatus('error', j.error);
 			return loadBus();
 		});
 	}
 
-	/* A delete asks twice, in place: the first click arms the button. */
+	/* Deletes on the first click: a parked event is already a failure. */
 	function deleteButton(which, label) {
-		var b = el('button', 'bus__del' + (busArmed === which ? ' bus__del--armed' : ''),
-			busArmed === which ? 'Confirm' : label);
+		var b = el('button', 'bus__del', label);
 		b.type = 'button';
-		b.addEventListener('click', function () {
-			if (busArmed === which) { busDelete(which); return; }
-			busArmed = which;
-			P.cluster.draw();
-		});
+		b.addEventListener('click', function () { b.disabled = true; busDelete(which); });
 		return b;
 	}
 
@@ -953,6 +961,14 @@
 			box.appendChild(dt);
 		}
 
+		parkedSection(box);
+		body.appendChild(box);
+	}
+
+	/* The events the bus parked: what failed, when and where, each deletable
+	   by an Admin or Operator. Shown under Servers › Bus, and in Outcomes for
+	   the problem they raise. */
+	function parkedSection(box) {
 		var parked = lastBus.parked || [];
 		var ph = el('p', 'bus__line' + (parked.length ? ' bus__line--bad' : ''));
 		ph.appendChild(el('span', 'bus__word', parked.length ? 'PARKED' : 'NONE PARKED'));
@@ -980,7 +996,6 @@
 			box.appendChild(pt);
 			if (!lastBus.mayDelete) box.appendChild(el('p', 'bus__note', 'Deleting needs the WebLogic Admin or Operator role.'));
 		}
-		body.appendChild(box);
 	}
 
 	/* Applications › Downstream: each server the flight recorder found
@@ -1281,25 +1296,113 @@
 		var shown = 0;
 		for (var i = 0; i < items.length; i++) {
 			var e = items[i], w = word(e);
-			var link = solveLink(e);
-			var row = el('div', 'ops-row' + (link ? ' ops-row--link' : '')), main = opsSummary(e) + (e.node ? ' · ' + e.node : '');
-			var go = row;
-			if (link) { go = el('a', 'ops-row__go'); go.href = link.href; go.target = link.target; row.appendChild(go); }
+			var link = solveLink(e), on = !!state.event && eventKey(state.event) === eventKey(e);
+			var row = el('div', 'ops-row' + (on ? ' ops-row--on' : '')), main = opsSummary(e) + (e.node ? ' · ' + e.node : '');
 			var at = e.time ? new Date(e.time).getTime() : null;
-			go.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
-			go.appendChild(el('span', 'ops-row__main', main));
-			go.appendChild(el('span', 'ops-row__when', at == null ? '' : when ? when(e) : opsWhen(at)));
+			row.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
+			row.appendChild(el('span', 'ops-row__main', main));
+			row.appendChild(el('span', 'ops-row__when', at == null ? '' : when ? when(e) : opsWhen(at)));
+			if (link) {
+				var go = el('a', 'ops-row__go', '↗');
+				go.href = link.href; go.target = link.target; go.title = 'Open in ' + link.app;
+				go.addEventListener('click', function (ev) { ev.stopPropagation(); });
+				row.appendChild(go);
+			}
 			var pb = peekButton(link);
 			if (pb) row.appendChild(pb);
 			row.title = w + ' · ' + main + (at == null ? '' : '\n'
 				+ new Date(at).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }))
 				+ (e.until ? ' until ' + new Date(e.until).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }) : '')
-				+ (link ? '\nOpen in ' + link.app : '');
+				+ '\n' + (on ? 'Click: Outcomes again' : 'Click: the details in Outcomes');
+			(function (picked, wasOn) {
+				row.addEventListener('click', function () { pickEvent(wasOn ? null : picked); });
+			})(e, on);
 			box.appendChild(row);
 			if (box.scrollHeight > body.clientHeight - 20) { box.removeChild(row); break; }
 			shown++;
 		}
 		if (shown < items.length) body.appendChild(el('div', 'panel__more', (items.length - shown) + ' more'));
+	}
+
+	/* Picks an Operations row and shows it in Outcomes › Problem, the next
+	   panel in reading order; letting go returns Outcomes to the tab it had. */
+	var outcomesBefore = null;
+	function pickEvent(e) {
+		if (e) {
+			if (P.outcomes.current !== 'problem') outcomesBefore = P.outcomes.current;
+			choose({ event: e });
+			P.outcomes.select('problem');
+		} else {
+			choose({ event: null });
+			if (P.outcomes.current === 'problem' && outcomesBefore) P.outcomes.select(outcomesBefore);
+			outcomesBefore = null;
+		}
+	}
+
+	/* How an issue goes away. Nothing here dismisses one by hand: each is
+	   cleared by whatever raised it once the condition is gone, so the list
+	   never hides something still wrong. */
+	function clearsWhen(e) {
+		var key = String(e.key || '');
+		switch (e.type) {
+		case 'org.vorpal.blade.endpoint.down': return 'Clears when the endpoint answers again.';
+		case 'org.vorpal.blade.remote.down': return 'Clears when that domain reports to this one again.';
+		case 'org.vorpal.blade.trunk.failed': return 'Clears when the trunk registers again.';
+		}
+		if (key === 'bus:parked') return 'Clears within a minute of the error queue emptying: delete the events below once you know why they failed.';
+		if (key === 'overload') return 'Clears once the engine has taken calls again for 30 seconds.';
+		if (key.indexOf('overload.') === 0) return 'Clears when the reading falls below 80% of its warning line.';
+		if (key.indexOf('stuck:') === 0) return 'Clears when the server reports no stuck threads.';
+		if (key.indexOf('cert:') === 0) return 'Clears when the certificate is renewed and outside its warning window.';
+		if (key === 'analytics:unstored') return 'Clears when analytics stores those events again.';
+		return 'Clears when ' + (e.application || 'the application that raised it') + ' finds the condition gone.';
+	}
+
+	/* One Operations row, the same however often the feed is redrawn. */
+	function eventKey(e) {
+		return [e.type, e.application, e.key || e.endpoint || e.trunk || e.queue || '', e.node, e.time].join('|');
+	}
+
+	/* Outcomes, when an Operations row is chosen: that event in full, the
+	   pages that can say more, and for events parked on the bus the events
+	   themselves. Left to right: the row is chosen in Operations, its detail
+	   reads in the next panel. */
+	function drawEventDetail(body, e) {
+		var w = opsWord(e), at = e.time ? new Date(e.time).getTime() : null;
+		var box = el('div', 'evd');
+		var head = el('p', 'evd__head');
+		head.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
+		head.appendChild(el('span', 'evd__summary', opsSummary(e)));
+		box.appendChild(head);
+		var facts = el('dl', 'evd__facts');
+		var fact = function (k, v) { if (v == null || v === '') return; facts.appendChild(el('dt', '', k)); facts.appendChild(el('dd', '', String(v))); };
+		var stamp = function (ms) { return new Date(ms).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }); };
+		fact('application', e.application);
+		fact('server', e.node);
+		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised' : 'when', at == null ? null : stamp(at));
+		if (e.until) fact('until', stamp(new Date(e.until).getTime()));
+		else if (at != null && liveFeed()) fact('open for', clock((Date.now() - at) / 1000));
+		fact('endpoint', e.endpoint);
+		fact('trunk', e.trunk);
+		box.appendChild(facts);
+		if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
+		var more = el('p', 'evd__links'), link = solveLink(e);
+		var log = e.node ? L.to('log', { server: e.node, at: at }) : null;
+		[link, log && { href: log.href, target: log.target, app: e.node + "'s server log at that time" }].forEach(function (l) {
+			if (!l) return;
+			var a = el('a', 'evd__link', 'Open ' + l.app + ' ↗');
+			a.href = l.href; a.target = l.target;
+			more.appendChild(a);
+		});
+		if (more.childNodes.length) box.appendChild(more);
+		if (e.application === 'blade-dashboard' && e.key === 'bus:parked') {
+			if (lastBus) parkedSection(box);
+			else {
+				box.appendChild(el('p', 'bus__note', 'Reading the bus…'));
+				loadBus().then(drawParked, function () {});
+			}
+		}
+		body.appendChild(box);
 	}
 
 	/* The live feed's events, narrowed to the chosen server. */
@@ -1879,6 +1982,11 @@
 			} },
 			{ key: 'apps', label: 'By application', sub: 'per application', draw: function (body) {
 				guard(D.base && D.base['outcomes.by-application'], body, function (res) { fitTable(body, res); });
+			} },
+			{ key: 'problem', label: 'Problem', sub: function () { return state.event ? 'chosen in Operations' : 'click an issue in Operations'; },
+				tip: 'The Operations row you clicked, in full, and where to look next', draw: function (body) {
+				if (!state.event) return C.message(body, 'empty', 'Click an issue under Operations to see it here.');
+				drawEventDetail(body, state.event);
 			} }
 		]);
 

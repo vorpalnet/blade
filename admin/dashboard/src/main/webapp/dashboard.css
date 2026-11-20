@@ -190,10 +190,25 @@ h1 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -.0
 /* A row that opens the app that fixes it: the link's box gives way so its
    spans stay the row's flex items; the main text is underlined and ends in
    an arrow, so a link is not colour alone. */
-.ops-row__go { display: contents; color: inherit; text-decoration: none; }
-.ops-row--link .ops-row__main { text-decoration: underline; text-decoration-color: var(--line-2); }
-.ops-row--link .ops-row__main::after { content: " ↗"; color: var(--accent); }
-.ops-row--link:hover .ops-row__main { text-decoration-color: var(--accent); }
+.ops-row { cursor: pointer; }
+.ops-row:hover .ops-row__main { text-decoration: underline; text-decoration-color: var(--line-2); }
+/* The row shown in Outcomes: an ink bar and a tint, as a chosen server. */
+.ops-row--on { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--ink); }
+.ops-row--on .ops-row__main { color: var(--ink); font-weight: 600; }
+.ops-row__go { color: var(--accent); text-decoration: none; font-size: 11px; flex: none; }
+.ops-row__go:hover { text-decoration: underline; }
+
+/* Outcomes › an Operations event in full */
+.evd { display: flex; flex-direction: column; gap: 10px; font-size: 12px; overflow: auto; max-height: 100%; }
+.evd__head { display: flex; gap: 10px; align-items: baseline; margin: 0; }
+.evd__summary { color: var(--ink); line-height: 1.4; }
+.evd__facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; }
+.evd__facts dt { color: var(--ink-3); font-size: 10px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; padding-top: 1px; }
+.evd__facts dd { margin: 0; font-family: var(--mono); font-size: 11.5px; }
+.evd__clears { margin: 0; color: var(--ink-2); }
+.evd__links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; }
+.evd__link { color: var(--accent); text-decoration: none; }
+.evd__link:hover { text-decoration: underline; }
 
 /* "peek": a quick look in the drawer, for an app that can show itself embedded. */
 .peek {
@@ -408,11 +423,17 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 .panel .ops-list { max-height: none; overflow: hidden; font-size: 12px; }
 .panel .ops-row { padding: 4px 2px; }
 
-/* servers: one line each, the state as a word */
-.srv { display: flex; flex-direction: column; font-size: 12px; }
+/* servers: one line each, the state as a word. The list is the grid and each
+   row a subgrid, so a column is as wide as its widest cell in any row: the
+   name gets what it needs and the heap bar takes what is left. Live has seven
+   columns, a range six. */
+.srv { display: grid; column-gap: 6px; font-size: 12px; }
+.srv--live { grid-template-columns: max-content minmax(9ch, max-content) minmax(36px, 1fr) repeat(4, max-content); }
+.srv--range { grid-template-columns: max-content minmax(9ch, max-content) minmax(36px, 1fr) repeat(3, max-content); }
+.srv > * { grid-column: 1 / -1; }
 .srv__row {
-	display: grid; grid-template-columns: 10ch minmax(0, 1.25fr) minmax(64px, 1fr) 4.5ch 8ch 8ch 8ch;
-	gap: 8px; align-items: center; padding: 5px 2px; border-bottom: 1px solid var(--line);
+	display: grid; grid-template-columns: subgrid;
+	column-gap: 6px; align-items: center; padding: 5px 2px; border-bottom: 1px solid var(--line);
 }
 .srv__row--head { font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); font-weight: 700; padding-top: 0; }
 /* A domain's heading is a button: it scopes the board to that domain. */
@@ -583,7 +604,6 @@ table.report tr.row--link:hover td { text-decoration: underline; text-decoration
 .bus__row--bad td:first-child { box-shadow: inset 2px 0 0 var(--bad); }
 .bus__del { font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; border-radius: 6px; padding: 1px 8px;
 	border: 1px solid var(--line-2); background: none; color: var(--ink-2); }
-.bus__del--armed { border-color: var(--bad); color: var(--bad); }
 .bus__note { margin: 0; color: var(--ink-3); }
 
 /* Applications › Downstream: an address, not a word, in the second column. */

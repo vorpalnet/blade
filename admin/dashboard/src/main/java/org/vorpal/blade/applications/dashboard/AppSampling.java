@@ -128,7 +128,9 @@ final class AppSampling implements Runnable {
 
 	/// Events parked on the bus's error queue reached no report: raised as a
 	/// problem while any are there, so Issues shows it and [Notifier] sends it,
-	/// and cleared when the queue is empty (Servers › Bus deletes them).
+	/// and cleared when the queue is empty (Servers › Bus deletes them). It
+	/// names no page: the board is the page, and clicking it under Operations
+	/// lists the parked events in Outcomes.
 	private void parked(MBeanServer dr) {
 		long n = 0;
 		try {
@@ -143,7 +145,7 @@ final class AppSampling implements Runnable {
 			parkedRaised = true;
 			org.vorpal.blade.framework.v3.events.Problems.raise("bus:parked", n + (n == 1 ? " event" : " events")
 					+ " parked on the bus's error queue: a subscriber failed them, and they reached no report",
-					"/blade/dashboard/");
+					null);
 		} else if (n == 0 && parkedRaised) {
 			parkedRaised = false;
 			org.vorpal.blade.framework.v3.events.Problems.clear("bus:parked");

@@ -15,7 +15,7 @@
 		return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago';
 	}
 
-	/* The fuller of a server's two SIP work queues (the options app's
+	/* The fuller of a server's two SIP backlogs, OCCAS's work queues (the options app's
 	   SipQueues MBean): work waiting for a thread as a share of the depth at
 	   which the container refuses every request with 503. Null when the
 	   server does not publish them. `busy` is the share at which the health
@@ -54,9 +54,9 @@
 		if (w === 'RUNNING') {
 			var f = queueFill(n);
 			var o = n.sipQueues && n.sipQueues.overload;
-			if (f && f.pct >= 100) return { label: name, state: 'down', note: 'SIP ' + f.queue + ' queue full: refusing every request (503)' };
+			if (f && f.pct >= 100) return { label: name, state: 'down', note: 'SIP ' + f.queue + ' backlog full: refusing every request (503)' };
 			if (o && o.refusing) return { label: name, state: 'down', note: overloadNote(o) };
-			if (f && f.busy && f.pct >= f.busy) return { label: name, state: 'warn', note: 'SIP ' + f.queue + ' queue ' + f.pct + '% full: pings answer 503 Busy' };
+			if (f && f.busy && f.pct >= f.busy) return { label: name, state: 'warn', note: 'SIP ' + f.queue + ' backlog ' + f.pct + '% full: pings answer 503 Busy' };
 			if (o && o.refuseMillis && o.latencyMillis != null && o.latencyMillis * 2 >= o.refuseMillis) {
 				return { label: name, state: 'warn', note: 'SIP messages taking ' + o.latencyMillis + ' ms: pings answer 503 Busy' };
 			}
