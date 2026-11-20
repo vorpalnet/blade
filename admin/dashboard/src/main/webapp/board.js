@@ -462,8 +462,18 @@
 		this.showRange();
 		this.showChips();
 		try { view.draw(this.body); } catch (e) { C.message(this.body, 'error', String(e.message || e)); }
+		this.sayNarrowed(view);
 		list = top && this.body.querySelector(':scope > .bus, .net__list');
 		if (list) list.scrollTop = top;
+	};
+
+	/* An empty view in a narrowed panel says what narrowed it, so "nothing"
+	   is not read as "nothing at all". */
+	Panel.prototype.sayNarrowed = function (view) {
+		var empty = this.body.querySelector('.empty');
+		if (!empty || !view || view.narrow === false || empty.querySelector('.empty__why')) return;
+		var by = this.narrows.map(function (k) { return CHIP[k](); }).filter(Boolean);
+		if (by.length) empty.appendChild(el('span', 'empty__why', 'Narrowed to ' + by.join(' · ') + '. Let go of it (✕) to see everything.'));
 	};
 
 	Panel.prototype.showRange = function () {

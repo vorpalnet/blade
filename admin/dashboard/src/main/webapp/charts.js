@@ -112,7 +112,7 @@
 	/* Vertical bars: rows of [label, value]. One accent for every bar. */
 	function bar(el, rows, opts) {
 		opts = opts || {};
-		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 40, r: 8, t: 16, b: 24 });
 		var x = d3.scaleBand().domain(rows.map(function (r) { return r[0]; })).range([0, s.w]).padding(0.18);
 		var integer = rows.every(function (r) { return r[1] == null || Number.isInteger(+r[1]); });
@@ -145,7 +145,7 @@
 		var parts = opts.parts, k = parts.length;
 		var total = function (r) { var n = 0; for (var i = 1; i <= k; i++) n += +r[i] || 0; return n; };
 		var top = d3.max(rows || [], total);
-		if (!rows || !rows.length || !top) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!rows || !rows.length || !top) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 40, r: 8, t: 30, b: 24 });
 		var x = d3.scaleBand().domain(rows.map(function (r) { return r[0]; })).range([0, s.w]).padding(0.18);
 		var y = countScale(top, [s.h, 0]);
@@ -201,7 +201,7 @@
 	   without them every bar takes the one accent. */
 	function hbar(el, rows, opts) {
 		opts = opts || {};
-		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		rows = rows.slice(0, opts.limit || 15);
 		var s = surface(el, { l: opts.labelWidth || 120, r: opts.valueWidth || 54, t: 4, b: 4 });
 		// A bar never thicker than 26 px: two categories should not fill a panel.
@@ -248,7 +248,7 @@
 	function multiLine(el, series, opts) {
 		opts = opts || {};
 		series = (series || []).filter(function (sr) { return sr.values && sr.values.length; });
-		if (!series.length) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!series.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 40, r: 78, t: 12, b: 24 });
 		var labels = series[0].values.map(function (v) { return v[0]; });
 		var x = d3.scalePoint().domain(labels).range([0, s.w]);
@@ -307,7 +307,7 @@
 	   pattern at a glance; the number in each cell is what it says. */
 	function heatmap(el, rows, opts) {
 		opts = opts || {};
-		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!rows || !rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		var s = surface(el, { l: 36, r: 4, t: 4, b: 20 });
 		var days = [], hours = d3.range(24);
 		rows.forEach(function (r) { if (days.indexOf(r[0]) < 0) days.push(r[0]); });
@@ -357,7 +357,7 @@
 	   pill (colour + word); numbers right-align. */
 	function table(el, result, opts) {
 		opts = opts || {};
-		if (!result || !result.rows || !result.rows.length) return message(el, 'empty', opts.empty || 'Nothing in this window.');
+		if (!result || !result.rows || !result.rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
 		el.textContent = '';
 		var wrap = document.createElement('div'); wrap.className = 'table-wrap';
 		var t = document.createElement('table'); t.className = 'report' + (opts.wrap ? ' report--wrap' : '');

@@ -126,6 +126,11 @@ final class AppSampling implements Runnable {
 	/// cleared it.
 	private boolean parkedRaised;
 
+	/// Whether the queue has been seen empty since this deployment started:
+	/// the first time, the problem is cleared even though this deployment did
+	/// not raise it, so one an earlier deployment raised does not stay open.
+	private boolean parkedSettled;
+
 	/// Events parked on the bus's error queue reached no report: raised as a
 	/// problem while any are there, so Issues shows it and [Notifier] sends it,
 	/// and cleared when the queue is empty (Servers › Bus deletes them). It
@@ -146,8 +151,9 @@ final class AppSampling implements Runnable {
 			org.vorpal.blade.framework.v3.events.Problems.raise("bus:parked", n + (n == 1 ? " event" : " events")
 					+ " parked on the bus's error queue: a subscriber failed them, and they reached no report",
 					null);
-		} else if (n == 0 && parkedRaised) {
+		} else if (n == 0 && (parkedRaised || !parkedSettled)) {
 			parkedRaised = false;
+			parkedSettled = true;
 			org.vorpal.blade.framework.v3.events.Problems.clear("bus:parked");
 		}
 	}

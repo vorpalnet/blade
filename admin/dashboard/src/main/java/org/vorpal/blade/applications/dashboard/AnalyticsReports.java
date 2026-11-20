@@ -1183,6 +1183,8 @@ public class AnalyticsReports {
 		TypedQuery<Object[]> q = em.createQuery("SELECT e.callId, e.eventType, e.application, MIN(e.occurredAt)"
 				+ " FROM EventRow e" + where("e", "e.occurredAt", f)
 				+ " AND e.callId IS NOT NULL AND LOWER(e.eventType) IN :types"
+				// An event names no server: a chosen server narrows through the calls it handled.
+				+ (f.server == null ? "" : " AND e.callId IN (SELECT s.callId FROM CallRow s WHERE s.server = :server)")
 				+ " GROUP BY e.callId, e.eventType, e.application", Object[].class);
 		bind(q, f, true);
 		q.setParameter("types", types);

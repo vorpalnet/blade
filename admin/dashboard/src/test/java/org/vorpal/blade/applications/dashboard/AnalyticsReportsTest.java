@@ -322,6 +322,23 @@ class AnalyticsReportsTest {
 	}
 
 	@Test
+	void aChosenServerNarrowsOutcomesThroughItsCalls() {
+		AnalyticsReports.Filter engine0 = filter(7, false, null);
+		engine0.server = "engine0";
+		assertEquals(Arrays.asList(Arrays.asList("completed", 0L), Arrays.asList("abandoned", 0L),
+				Arrays.asList("declined", 0L), Arrays.asList("failed", 1L), Arrays.asList("dropped", 1L)),
+				reports.run("outcomes.ended", engine0).rows,
+				"engine0 handled c1 (failed) and c2 (dropped); c3 ran on engine1, and c9 names no server");
+		AnalyticsReports.Filter engine1 = filter(7, false, null);
+		engine1.server = "engine1";
+		assertEquals(1L, n(reports.run("outcomes.ended", engine1).rows.get(0).get(1)), "c3 completed on engine1");
+		AnalyticsReports.Filter admin = filter(7, false, null);
+		admin.server = "AdminServer";
+		assertTrue(reports.run("outcomes.ended", admin).rows.stream().allMatch(r -> n(r.get(1)) == 0),
+				"a server that handled no call has no outcomes");
+	}
+
+	@Test
 	void anEndIsJudgedByWhatCameBeforeIt() {
 		AnalyticsReports.Filter sample = filter(7, true, "sample");
 		assertEquals(Arrays.asList(Arrays.asList("completed", 0L), Arrays.asList("abandoned", 1L),
