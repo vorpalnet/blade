@@ -341,6 +341,12 @@ class AnalyticsReportsTest {
 		AnalyticsReports.Filter engine1 = filter(7, false, null);
 		engine1.server = "engine1";
 		assertEquals(1L, n(reports.run("outcomes.ended", engine1).rows.get(0).get(1)), "c3 completed on engine1");
+		AnalyticsReports.Filter site = filter(7, false, null);
+		site.server = "engine0,engine1";
+		assertEquals(Arrays.asList(Arrays.asList("completed", 1L), Arrays.asList("abandoned", 0L),
+				Arrays.asList("declined", 0L), Arrays.asList("failed", 1L), Arrays.asList("dropped", 1L)),
+				reports.run("outcomes.ended", site).rows, "a site's servers together: c1, c2 and c3");
+		assertEquals(2, reports.run("calls.by-engine", site).rows.size(), "both servers' calls");
 		AnalyticsReports.Filter admin = filter(7, false, null);
 		admin.server = "AdminServer";
 		assertTrue(reports.run("outcomes.ended", admin).rows.stream().allMatch(r -> n(r.get(1)) == 0),

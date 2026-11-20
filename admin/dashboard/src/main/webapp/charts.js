@@ -484,7 +484,8 @@
 	   is told when the viewer zooms in or out. opts.zoomSite: a site's name to
 	   zoom to now, animated (null zooms out, undefined leaves it); opts.focus:
 	   a member to mark when its place is zoomed in. opts.onServer(name): a
-	   server spoke was clicked. opts.foot: a line under it. */
+	   server spoke was clicked. opts.onSite(names): the viewer zoomed in on a
+	   place (its sites' names) or out (null). opts.foot: a line under it. */
 	var NET_RANK = { down: 3, warn: 2, up: 1, none: 0 };
 	var NET_WORD = { up: 'working', warn: 'trouble', down: 'down', none: 'no data' };
 
@@ -591,8 +592,13 @@
 			g.append('title').text(p.sites.map(function (s) {
 				return s.name + (s.city ? ' (' + s.city + ')' : '') + ': ' + NET_WORD[s.state]
 					+ (s.summary ? ' · ' + s.summary : '');
-			}).join('\n') + '\nClick to zoom in.');
-			g.on('click', function (ev) { ev.stopPropagation(); zoomTo(p, true); });
+			}).join('\n') + (p.sites.some(function (s) { return s.roles && s.roles.indexOf('cluster') >= 0; }) && opts.onSite
+				? '\nClick: zoom in, and narrow Operations and the panels after it to this site.' : '\nClick to zoom in.'));
+			g.on('click', function (ev) {
+				ev.stopPropagation();
+				zoomTo(p, true);
+				if (opts.onSite) opts.onSite(p.sites.map(function (s) { return s.name; }));
+			});
 		});
 
 		var detail = svg.append('g').attr('class', 'net-detail');
@@ -601,10 +607,10 @@
 		back.className = 'net__back';
 		back.textContent = '‹ whole map';
 		back.hidden = true;
-		back.addEventListener('click', function () { zoomTo(null, true); });
+		back.addEventListener('click', function () { zoomTo(null, true); if (opts.onSite) opts.onSite(null); });
 		wrap.appendChild(back);
 		stage.appendChild(list);
-		svg.on('click', function () { if (!back.hidden) zoomTo(null, true); });
+		svg.on('click', function () { if (!back.hidden) { zoomTo(null, true); if (opts.onSite) opts.onSite(null); } });
 
 		function zoomTo(p, animate) {
 			var k = 3.2;

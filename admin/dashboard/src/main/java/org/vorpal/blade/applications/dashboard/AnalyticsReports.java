@@ -1191,7 +1191,7 @@ public class AnalyticsReports {
 				+ " FROM EventRow e" + where("e", "e.occurredAt", f)
 				+ " AND e.callId IS NOT NULL AND LOWER(e.eventType) IN :types"
 				// An event names no server: a chosen server narrows through the calls it handled.
-				+ (f.server == null ? "" : " AND e.callId IN (SELECT s.callId FROM CallRow s WHERE s.server = :server)")
+				+ (f.server == null ? "" : " AND e.callId IN (SELECT s.callId FROM CallRow s WHERE s.server IN :server)")
 				+ " GROUP BY e.callId, e.eventType, e.application", Object[].class);
 		bind(q, f, true);
 		q.setParameter("types", types);
@@ -2184,7 +2184,7 @@ public class AnalyticsReports {
 	private List<Object[]> traced(EntityManager em, Filter f) {
 		return list(em, "SELECT t.callId, t.fault, t.finding, t.method, t.statusCode, t.peer, t.application, t.server,"
 				+ " t.tracedAt, t.dropped FROM TracedRow t" + where("t", "t.tracedAt", f)
-				+ (f.server != null ? " AND t.server = :server" : ""), f, true);
+				+ (f.server != null ? " AND t.server IN :server" : ""), f, true);
 	}
 
 	/// The cause a [#traced] row names: whose fault, what was found, about
@@ -2687,7 +2687,7 @@ public class AnalyticsReports {
 	/// configuration change ([ChangeRow]), an operations event ([OpsEventRow]).
 	static String sampled(String alias, String timePath, String nodePath, Filter f) {
 		return timePath + " >= :since" + (f.bounded() ? " AND " + timePath + " <= :until" : "")
-				+ (f.server == null ? "" : " AND " + nodePath + " = :server")
+				+ (f.server == null ? "" : " AND " + nodePath + " IN :server")
 				+ (f.domain == null ? "" : " AND " + alias + ".domain = :domain")
 				+ (f.access == null ? "" : f.access.samplePredicate(alias));
 	}
@@ -2700,7 +2700,8 @@ public class AnalyticsReports {
 			if ("until".equals(p.getName())) {
 				q.setParameter("until", f.now);
 			} else if ("server".equals(p.getName())) {
-				q.setParameter("server", f.server);
+				// One server, or a site's servers, comma-separated.
+				q.setParameter("server", java.util.Arrays.asList(f.server.split(",")));
 			}
 		}
 	}
@@ -2814,7 +2815,7 @@ public class AnalyticsReports {
 		// Only a call row names its server; an event-based row is narrowed
 		// through the calls it is joined to.
 		if (f.server != null && "c".equals(alias)) {
-			w.append(" AND c.server = :server");
+			w.append(" AND c.server IN :server");
 		}
 		if (!f.includeSample) {
 			w.append(" AND (").append(alias).append(".clusterName IS NULL OR ").append(alias)

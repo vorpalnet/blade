@@ -86,7 +86,7 @@
 	   range is 'live', a number of days, or 'custom' with from and until in
 	   epoch millis; slice is a time on a Traffic chart, {from, until}, or a
 	   cell of the weekday grid, {dow, hod} with Monday 1. */
-	var state = { range: 'live', from: null, until: null, server: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null, event: null };
+	var state = { range: 'live', from: null, until: null, server: null, site: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null, event: null };
 
 	function isLive() { return state.range === 'live'; }
 	/* Operations is read from the event bus while the board shows the live
@@ -101,6 +101,7 @@
 		st.until = +p.get('until') || null;
 		if (st.range === 'custom' && !(st.from && st.until && st.from < st.until)) st.range = 'live';
 		st.server = p.get('server') || null;
+		st.site = p.get('site') || null;
 		st.outcome = p.get('outcome') || null;
 		st.app = p.get('app') || null;
 		st.cause = p.get('cause') || null;
@@ -122,6 +123,7 @@
 		if (st.range !== 'live') p.set('range', st.range);
 		if (st.range === 'custom') { p.set('from', st.from); p.set('until', st.until); }
 		if (st.server) p.set('server', st.server);
+		if (st.site) p.set('site', st.site);
 		if (st.slice) p.set('slice', st.slice.dow ? st.slice.dow + '@' + st.slice.hod : st.slice.from + '-' + st.slice.until);
 		if (st.outcome) p.set('outcome', st.outcome);
 		if (st.app) p.set('app', st.app);
@@ -161,6 +163,7 @@
 		var groups = {};
 		if (rangeChanged) { ['base', 'outcomes', 'servers', 'traffic', 'ops', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (prev.server !== next.server) { ['traffic', 'ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
+		if (prev.site !== next.site) { ['ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (sliceChanged) groups.ops = 1;
 		if (prev.outcome !== next.outcome) { groups.apps = 1; groups.calls = 1; }
 		if (prev.event !== next.event) { ['outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
@@ -191,8 +194,23 @@
 		return state.range === '1' ? 'last 24 hours' : 'last ' + state.range + ' days';
 	}
 
-	/* The server chosen in Servers, for the reports that follow it. */
-	function serverQuery() { return state.server ? '&server=' + encodeURIComponent(state.server) : ''; }
+	/* The server chosen in Servers, or else the servers of the site chosen on
+	   the map, for the reports that follow it. */
+	function serverQuery() {
+		var s = chosenServers();
+		return s ? '&server=' + encodeURIComponent(s.join(',')) : '';
+	}
+
+	/* The servers a choice stands for: the server, or the chosen site's. */
+	function chosenServers() {
+		if (state.server) return [state.server];
+		if (!state.site || !lastNetwork) return null;
+		var names = state.site.split(' + '), out = [];
+		(lastNetwork.sites || []).forEach(function (s) {
+			if (names.indexOf(s.name) >= 0) (s.servers || []).forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); });
+		});
+		return out.length ? out : null;
+	}
 
 	function rangeQuery() {
 		if (state.range === 'custom') return '&from=' + state.from + '&until=' + state.until;
@@ -512,6 +530,7 @@
 	/* What the panel is narrowed to, each with a ✕ that lets it go. */
 	var CHIP = {
 		server: function () { return state.server; },
+		site: function () { return !state.server && state.site ? 'site ' + state.site : null; },
 		slice: function () { return state.slice && sliceLabel(); },
 		outcome: function () { return state.outcome && state.outcome.charAt(0).toUpperCase() + state.outcome.slice(1) + ' calls'; },
 		app: function () { return state.app; },
@@ -1382,10 +1401,11 @@
 	   and a server chosen, every issue open on that server, each in full. */
 	function drawProblem(body) {
 		if (state.event) return drawEventDetail(body, state.event);
-		if (!state.server) return C.message(body, 'empty', 'Click an issue under Operations, or a server under Servers, to see it here.');
-		if (!liveFeed()) return C.message(body, 'empty', 'Open issues are read live. Choose Live to see what is open on ' + state.server + ', or click an issue under Operations.');
+		var who = state.server || (state.site && chosenServers() ? state.site : null);
+		if (!who) return C.message(body, 'empty', 'Click an issue under Operations, a server under Servers, or a site on the map to see it here.');
+		if (!liveFeed()) return C.message(body, 'empty', 'Open issues are read live. Choose Live to see what is open on ' + who + ', or click an issue under Operations.');
 		var open = liveIssues();
-		if (!open.length) return C.message(body, 'empty', 'Nothing is open on ' + state.server + '.');
+		if (!open.length) return C.message(body, 'empty', 'Nothing is open on ' + who + '.');
 		var box = el('div', 'evd-list');
 		open.forEach(function (e) { drawEventDetail(box, e); });
 		body.appendChild(box);
@@ -1491,9 +1511,10 @@
 		body.appendChild(box);
 	}
 
-	/* The live feed's events, narrowed to the chosen server. */
+	/* The live feed's events, narrowed to the chosen server or site. */
 	function onServer(items) {
-		return state.server ? items.filter(function (e) { return e.node === state.server; }) : items;
+		var s = chosenServers();
+		return s ? items.filter(function (e) { return s.indexOf(e.node) >= 0; }) : items;
 	}
 
 	function liveIssues() {
@@ -1829,7 +1850,7 @@
 		ops: function () {
 			var r = RIGHTS.platform ? ['changes', 'ops.trunks'] : [];
 			if (RIGHTS.platform && !liveFeed()) r.push('ops.events', 'ops.issues', 'ops.queues');
-			return { r: r, q: sliceQuery() + scopeQuery() + (state.server ? '&server=' + encodeURIComponent(state.server) : '') };
+			return { r: r, q: sliceQuery() + scopeQuery() + serverQuery() };
 		},
 		apps: function () {
 			return { r: ['calls.by-application', 'duration.bands', 'health.coverage', 'calls.causes', 'calls.peers'],
@@ -1899,7 +1920,7 @@
 	var lastNetwork = null, netAtlases = { us: null, world: null }, netAtlasLoading = false, netZoomed = null;
 	/* The server the map last zoomed for. Choosing a server in Servers zooms
 	   the map to its site once; the viewer may zoom elsewhere after that. */
-	var netZoomedFor = null;
+	var netZoomedFor = null, netSiteFor = null;
 
 	/* The site a server is listed under in the dashboard settings. */
 	function siteOfServer(server) {
@@ -1978,13 +1999,29 @@
 		if (lastNetwork.analyticsError) foot.push('Call data unavailable: ' + lastNetwork.analyticsError);
 		var jump;
 		if (state.server !== netZoomedFor) {
-			jump = state.server ? siteOfServer(state.server) : (netZoomedFor ? null : undefined);
+			jump = state.server ? siteOfServer(state.server) : (netZoomedFor ? (state.site ? state.site.split(' + ')[0] : null) : undefined);
 			netZoomedFor = state.server;
+		}
+		/* A site let go of from its chip zooms the map out again. */
+		if (state.site !== netSiteFor) {
+			if (!state.site && netSiteFor && !state.server) jump = null;
+			netSiteFor = state.site;
 		}
 		C.networkMap(body, netAtlases, model, {
 			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, foot: foot.join(' · '),
 			zoomSite: jump, focus: state.server,
-			onServer: function (name) { choose({ server: state.server === name ? null : name }); }
+			onServer: function (name) { choose({ server: state.server === name ? null : name }); },
+			/* A site with our servers is a choice the panels after Traffic follow;
+			   zooming out lets it go. A site running none of ours only zooms. */
+			onSite: function (names) {
+				if (!names) { if (state.site) choose({ site: null }); return; }
+				// Only the sites at that place that run our servers: they are what the panels follow.
+				var ourSites = (lastNetwork.sites || []).filter(function (s) { return names.indexOf(s.name) >= 0 && (s.servers || []).length; });
+				var key = ourSites.map(function (s) { return s.name; }).join(' + ') || null, ours = !!key;
+				netSiteFor = ours ? key : state.site;
+				if (ours && state.site !== key) choose({ site: key });
+				else if (!ours && state.site) choose({ site: null });
+			}
 		});
 	}
 
@@ -2049,7 +2086,7 @@
 				fetch: function () { loadNetwork().catch(function () {}); } }
 		]);
 
-		P.ops = new Panel('ops', 'Operations', null, true, ['server', 'slice']);
+		P.ops = new Panel('ops', 'Operations', null, true, ['server', 'site', 'slice']);
 		P.ops.setViews([
 			{ key: 'issues', label: 'Issues', live: liveFeed,
 				sub: function () { return liveFeed() ? 'open now' : 'open in the range'; }, tip: 'An issue stays until it is cleared', draw: drawIssues },
@@ -2068,7 +2105,7 @@
 			if (state.slice && !live) this.range.hidden = true;
 		};
 
-		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server', 'event']);
+		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server', 'site', 'event']);
 		P.outcomes.setViews([
 			{ key: 'ended', label: 'Ended', sub: 'click one to narrow', tip: 'Each call counted once. Click an outcome to narrow Applications and Calls to it', draw: function (body) {
 				guard(D.outcomes && D.outcomes['outcomes.ended'], body, function (res) {
@@ -2116,11 +2153,11 @@
 				guard(D.outcomes && D.outcomes['outcomes.by-application'], body, function (res) { fitTable(body, res); });
 			} },
 			{ key: 'problem', label: 'Problem', narrow: false, remember: false,
-				sub: function () { return state.event ? 'chosen in Operations' : state.server ? 'open on ' + state.server : 'click an issue in Operations'; },
+				sub: function () { return state.event ? 'chosen in Operations' : state.server ? 'open on ' + state.server : state.site ? 'open on ' + state.site : 'click an issue in Operations'; },
 				tip: 'The Operations row you clicked, in full, and where to look next', draw: drawProblem }
 		]);
 
-		P.apps = new Panel('apps', 'Applications', 'health', true, ['server', 'event', 'outcome']);
+		P.apps = new Panel('apps', 'Applications', 'health', true, ['server', 'site', 'event', 'outcome']);
 		P.apps.setViews([
 			{ key: 'calls', label: 'Calls', sub: 'click one to narrow', tip: 'A call through two applications counts for each. Click an application to narrow Calls to it', draw: function (body) {
 				guard(D.apps && D.apps['calls.by-application'], body, function (res) {
@@ -2142,7 +2179,7 @@
 			} }
 		]);
 
-		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
+		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'site', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
 			{ key: 'list', label: 'Calls', sub: '↗ opens a failed or dropped call in Trace', tip: 'Newest first. The arrow after a failed or dropped call opens what the flight recorder kept of it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
