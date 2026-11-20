@@ -184,7 +184,7 @@
 			if (s.waiting >= 1000) return { label: label, state: 'warn', note: s.waiting + ' waiting' };
 			return { label: label, state: 'up', note: 'consuming' + (s.waiting ? ', ' + s.waiting + ' waiting' : '') };
 		});
-		if (bus.errorQueue > 0) out.push({ label: 'bus: error queue', state: 'warn', note: bus.errorQueue + ' events failed processing' });
+		if (bus.errorQueue > 0) out.push({ label: 'bus: error queue', state: 'warn', note: bus.errorQueue + (bus.errorQueue === 1 ? ' event' : ' events') + ' failed processing' });
 		if (bus.topicConsumers === 0) out.push({ label: 'bus: topic', state: 'warn', note: 'nothing subscribed' });
 		return out;
 	}
@@ -278,7 +278,7 @@
 		}
 		(un.origins || []).forEach(function (o) {
 			put(hostOf(o.origin), { label: o.origin, kind: 'sip', state: 'up',
-				note: o.calls + ' calls' + (o.last ? ', last ' + ago(o.last, now) : '') }, true, o.last);
+				note: o.calls + (o.calls === 1 ? ' call' : ' calls') + (o.last ? ', last ' + ago(o.last, now) : '') }, true, o.last);
 		});
 		(un.failures || []).forEach(function (f) {
 			put(hostOf(f.server), { label: f.server, kind: 'refusal', state: f.kind === 'failing' ? 'down' : 'warn',
