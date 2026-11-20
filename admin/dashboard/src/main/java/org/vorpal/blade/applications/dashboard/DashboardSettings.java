@@ -253,7 +253,7 @@ public class DashboardSettings extends Configuration implements Serializable, or
 	}
 
 	public void setAccess(org.vorpal.blade.framework.v3.security.AccessPolicy access) {
-		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
+		this.access = access; // null: no policy, the administrators' default (Access.defaultPolicy) (AccessSettings)
 	}
 
 	@JsonPropertyDescription("The places on the network map: where this domain's servers run, where calls arrive from, and where they are sent. A balancer site with coordinates is added for it.")

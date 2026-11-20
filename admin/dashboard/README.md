@@ -122,7 +122,8 @@ empty list shows nothing. Individual calls and what was said are a separate
 question, answered by the `access` policy: a rule granting `phi:transcript`, the same rules the
 Recordings app reads. It starts out granting it to the four WebLogic administrator groups,
 signed in through WebLogic (`signIn: weblogic`): an identity domain's own `Administrators`
-group is the cloud account's administrators, not these. Each
+group is the cloud account's administrators, not these. A second rule grants it to the group
+`Admin` however it signed in, the identity domain's group for BLADE's Admin role. Each
 look at individual calls is recorded as a `dashboard.viewed` event.
 
 **Reports** (`/blade/dashboard/report.html?r=<report>`): a panel's title opens its

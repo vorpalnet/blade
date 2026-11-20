@@ -84,7 +84,7 @@ public class CallflowSettings extends Configuration implements Serializable, org
 	}
 
 	public CallflowSettings setAccess(org.vorpal.blade.framework.v3.security.AccessPolicy access) {
-		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
+		this.access = access; // null: no policy, the administrators' default (Access.defaultPolicy) (AccessSettings)
 		return this;
 	}
 

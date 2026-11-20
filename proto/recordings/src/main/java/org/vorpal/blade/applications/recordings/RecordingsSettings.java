@@ -55,6 +55,6 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 	}
 
 	public void setAccess(AccessPolicy access) {
-		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
+		this.access = access; // null: no policy, the administrators' default (Access.defaultPolicy) (AccessSettings)
 	}
 }

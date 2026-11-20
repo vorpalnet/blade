@@ -61,9 +61,14 @@ public class Access {
 	/// It is written into the application's settings, where an operator sees
 	/// it and narrows it; a platform role on its own grants nothing.
 	///
-	/// The rule is for WebLogic sign-ins only. An identity domain has an
+	/// The first rule is for WebLogic sign-ins only. An identity domain has an
 	/// `Administrators` group of its own, the cloud account's administrators,
 	/// who are not thereby readers of what callers said.
+	///
+	/// The second admits the group `Admin` however it signed in: an identity
+	/// domain names its groups for BLADE's roles, so its `Admin` group is the
+	/// one [#defaultGrants] already shows every call, and without this rule
+	/// such a viewer would see every call and read none of them.
 	public static AccessPolicy defaultPolicy() {
 		AccessPolicy policy = new AccessPolicy();
 		AccessRule rule = new AccessRule("WebLogic administrators read what was said",
@@ -71,6 +76,8 @@ public class Access {
 				Arrays.asList(DataPermission.TRANSCRIPT.permissionName()));
 		rule.setSignIn(SubjectAttributes.WEBLOGIC);
 		policy.getRules().add(rule);
+		policy.getRules().add(new AccessRule("Admins read what was said", Arrays.asList("Admin"), null,
+				Arrays.asList(DataPermission.TRANSCRIPT.permissionName())));
 		return policy;
 	}
 

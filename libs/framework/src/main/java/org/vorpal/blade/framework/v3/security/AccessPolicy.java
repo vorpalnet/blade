@@ -22,8 +22,9 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 /// `AclConfig` has a `defaultPermission` that an operator may set to `allow`.
 /// This has no such field. A policy with no rules grants nothing, and a rule
 /// list that matches nothing grants nothing. An application whose settings
-/// name no policy at all gets the WebLogic administrators' default
-/// (`v3.access.AccessSettings.policyOf`), never an open one.
+/// name no policy at all gets the administrators' default
+/// (`v3.access.Access.defaultPolicy`, by `AccessSettings.policyOf`), never an
+/// open one.
 ///
 /// ## First match wins, so order is meaning
 ///

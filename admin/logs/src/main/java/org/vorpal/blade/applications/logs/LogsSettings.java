@@ -24,13 +24,13 @@ public class LogsSettings extends Configuration implements Serializable, org.vor
 	@JsonPropertyDescription("Who may read log lines, which can hold caller numbers, account ids and SIP "
 			+ "text. A rule with no match that grants phi:transcript lets its groups read every log; anyone "
 			+ "else still sees the servers and the file names, and is refused the lines. The default lets the "
-			+ "four WebLogic admin groups read. Remove Monitors from it to keep read-only staff out of caller data.")
+			+ "four WebLogic admin groups and the group Admin read. Remove Monitors from it to keep read-only staff out of caller data.")
 	public AccessPolicy getAccess() {
 		return access;
 	}
 
 	public LogsSettings setAccess(AccessPolicy access) {
-		this.access = access; // null: no policy, the WebLogic administrators' default (AccessSettings)
+		this.access = access; // null: no policy, the administrators' default (Access.defaultPolicy) (AccessSettings)
 		return this;
 	}
 }

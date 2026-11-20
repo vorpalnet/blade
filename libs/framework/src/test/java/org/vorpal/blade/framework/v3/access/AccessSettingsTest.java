@@ -54,7 +54,7 @@ class AccessSettingsTest {
 	@Test
 	void sectionsLeftToTheDefaultAreSaidOutLoud() {
 		List<String> w = AccessSettings.warnings(settings(null, null));
-		assertEquals(Arrays.asList("no access policy: only the WebLogic administrators may read what was said",
+		assertEquals(Arrays.asList("no access policy: only the WebLogic administrators and the group Admin may read what was said",
 				"no grants: only the WebLogic admin roles see calls"), w);
 		assertTrue(AccessSettings.warnings(settings(Access.defaultPolicy(), Access.defaultGrants(Grant::new))).isEmpty());
 	}

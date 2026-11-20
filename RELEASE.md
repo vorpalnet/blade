@@ -68,7 +68,11 @@ the dashboard uses it from there.
   administrators, and a group name alone does not say which one a sign-in carries. A rule
   with no `signIn` admits either. With the Identity Cloud Integrator in the realm, an
   identity-domain user signs in through the realm too, so `signIn: weblogic` admits the
-  identity domain's `Administrators` as WebLogic administrators, which they then are. A configuration that gave content
+  identity domain's `Administrators` as WebLogic administrators, which they then are. A
+  second default rule grants `phi:transcript` to the group `Admin` however it signed in, so an
+  identity domain's `Admin` group, which the default grants already show every call, can read
+  them too. A settings file that already has an `access` section keeps its own rules: add the
+  rule there. A configuration that gave content
   to another group needs a rule for it: a grant naming `radiology-supervisors` with `content: true`
   becomes a rule with `groups: [radiology-supervisors]` and `permit: [phi:transcript]`. A rule may
   match a call's `domain`, `tenant` and `department`; Trace applies that per message, and

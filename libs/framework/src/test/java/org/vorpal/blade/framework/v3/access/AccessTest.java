@@ -117,6 +117,16 @@ class AccessTest {
 	}
 
 	@Test
+	void theDefaultPolicyLetsTheAdminGroupReadHoweverItSignedIn() {
+		AccessEvaluator defaults = new AccessEvaluator(Access.defaultPolicy());
+		assertTrue(Access.all().withContent(signedIn(SubjectAttributes.OIDC, "Admin"), defaults).seesContent(),
+				"an identity domain's Admin group is BLADE's Admin role");
+		assertTrue(Access.all().withContent(signedIn(SubjectAttributes.WEBLOGIC, "Admin"), defaults).seesContent(),
+				"the same group, signed in through the realm's Identity Cloud Integrator");
+		assertFalse(Access.all().withContent(signedIn(SubjectAttributes.OIDC, "Operator"), defaults).seesContent());
+	}
+
+	@Test
 	void aRuleWithNoSignInAdmitsEither() {
 		AccessEvaluator readers = policy(rule("readers", null));
 		assertTrue(Access.all().withContent(signedIn(SubjectAttributes.OIDC, "readers"), readers).seesContent());

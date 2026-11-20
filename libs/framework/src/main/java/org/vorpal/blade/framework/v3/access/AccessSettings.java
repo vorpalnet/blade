@@ -58,7 +58,7 @@ public interface AccessSettings {
 		}
 		AccessPolicy policy = settings.getAccess();
 		if (policy == null) {
-			out.add("no access policy: only the WebLogic administrators may read what was said");
+			out.add("no access policy: only the WebLogic administrators and the group Admin may read what was said");
 		} else {
 			Set<String> unknown = policy.unknownPermissions();
 			if (!unknown.isEmpty()) {
