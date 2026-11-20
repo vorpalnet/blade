@@ -2087,15 +2087,26 @@ public class AnalyticsReports {
 	/// in. Null when neither is chosen, so a report counts in the database as
 	/// before; a set, and the report filters its rows by it here.
 	private Set<String> narrowed(EntityManager em, Filter f) {
-		if (f.outcome == null && f.application == null && f.cause == null && f.peer == null && f.number == null) {
+		if (f.outcome == null && f.application == null && f.cause == null && f.peer == null && f.number == null
+				&& f.server == null) {
 			return null;
 		}
 		Set<String> calls = null;
+		// A risk row names no server: the chosen ones narrow through the calls they handled.
+		if (f.server != null) {
+			calls = new HashSet<>(em.createQuery("SELECT DISTINCT c.callId FROM CallRow c WHERE c.server IN :server",
+					String.class).setParameter("server", Arrays.asList(f.server.split(","))).getResultList());
+		}
 		if (f.number != null) {
-			calls = new HashSet<>(em.createQuery("SELECT DISTINCT k.callId FROM KeyRow k WHERE k.keyName IN :names"
+			Set<String> dialled = new HashSet<>(em.createQuery("SELECT DISTINCT k.callId FROM KeyRow k WHERE k.keyName IN :names"
 					+ " AND k.keyValue LIKE :digits", String.class)
 					.setParameter("names", Arrays.asList("caller", "callee", "ani", "dnis"))
 					.setParameter("digits", "%" + f.number + "%").getResultList());
+			if (calls == null) {
+				calls = dialled;
+			} else {
+				calls.retainAll(dialled);
+			}
 		}
 		if (f.cause != null || f.peer != null) {
 			Set<String> found = new HashSet<>();

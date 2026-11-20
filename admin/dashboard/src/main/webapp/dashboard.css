@@ -664,3 +664,8 @@ table.report .row__go:hover { text-decoration: underline; }
 	.rail__item { min-width: 76px; }
 	.rail__head { writing-mode: horizontal-tb; align-self: center; }
 }
+
+/* Stacked bars: each part after the first carries a texture in ink. */
+.seg-tex-over { pointer-events: none; }
+.seg-tex circle { fill: var(--ink); fill-opacity: .55; }
+.seg-tex path { stroke: var(--ink); stroke-opacity: .55; stroke-width: 1; fill: none; }

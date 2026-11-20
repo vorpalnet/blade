@@ -347,6 +347,14 @@ class AnalyticsReportsTest {
 				Arrays.asList("declined", 0L), Arrays.asList("failed", 1L), Arrays.asList("dropped", 1L)),
 				reports.run("outcomes.ended", site).rows, "a site's servers together: c1, c2 and c3");
 		assertEquals(2, reports.run("calls.by-engine", site).rows.size(), "both servers' calls");
+		for (String report : Arrays.asList("highrisk.calls", "highrisk.by-band", "risk.daily")) {
+			AnalyticsReports.Filter none = filter(30, true, null);
+			none.server = "no-such-server";
+			AnalyticsReports.Table t = reports.run(report, none);
+			assertTrue(t.rows.isEmpty() || t.rows.stream().allMatch(r -> r.stream().skip(1)
+					.allMatch(v -> v == null || !(v instanceof Number) || ((Number) v).doubleValue() == 0)),
+					report + " follows a chosen server: a server with no calls has no flagged calls, got " + t.rows);
+		}
 		AnalyticsReports.Filter admin = filter(7, false, null);
 		admin.server = "AdminServer";
 		assertTrue(reports.run("outcomes.ended", admin).rows.stream().allMatch(r -> n(r.get(1)) == 0),

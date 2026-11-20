@@ -1494,7 +1494,8 @@
 		fact('endpoint', e.endpoint);
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
-		if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
+		if (e.superseded) box.appendChild(el('p', 'evd__clears', 'No longer checked: the board raised this under a listener address it no longer reads. ' + e.superseded + ', so nothing is wrong now.'));
+		else if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
 		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
 		var more = el('p', 'evd__links'), link = solveLink(e);
 		var log = e.node ? L.to('log', { server: e.node, at: at }) : null;
@@ -1573,9 +1574,29 @@
 			var live = {};
 			liveIssues().forEach(function (e) { live[[e.type, subjectOf(e), e.node].join('|')] = true; });
 			out.forEach(function (e) { if (!e.until && !live[[e.type, e.subject, e.node].join('|')]) e.gone = true; });
+			out.forEach(markSuperseded);
 		}
 		var open = function (e) { return e.until || e.gone ? 0 : 1; };
 		return out.sort(function (a, b) { return open(b) - open(a) || b.time - a.time; });
+	}
+
+	/* A certificate problem the board raised under a listener address it no
+	   longer checks (the same server and port now read under another name):
+	   the reading that replaced it says what is true now. Needs the live
+	   certificate readings (/apps), asked for once. */
+	var certsAsked = false;
+	function markSuperseded(e) {
+		if (!e.gone || e.application !== 'blade-dashboard' || !/^cert:/.test(e.subject || '')) return;
+		var parts = e.subject.split(':'), server = parts[1], address = parts.slice(2).join(':'), port = parts[parts.length - 1];
+		var certs = lastApps && lastApps.certificates;
+		if (!certs) {
+			if (!certsAsked) { certsAsked = true; loadApps().then(function () { P.ops.draw(); if (state.event) P.outcomes.draw(); }, function () {}); }
+			return;
+		}
+		var now = certs.filter(function (c) {
+			return c.server === server && c.address !== address && String(c.address).split(':').pop() === port && c.daysLeft != null;
+		})[0];
+		if (now) e.superseded = String(now.protocol).toUpperCase() + ' on ' + server + ' now reads as ' + now.address + ': ' + now.daysLeft + ' days left';
 	}
 
 	/* What an issue is about: its endpoint, problem key, trunk or service. */
@@ -1603,7 +1624,7 @@
 				'Nothing was down and no problem was open at this time.',
 				function (e) {
 					var last = e.until ? duration(e.until - e.time) + ', from ' + clockText(e.time)
-						: 'since ' + opsWhen(e.time) + (e.gone ? ', never cleared' : ', still open');
+						: 'since ' + opsWhen(e.time) + (e.superseded ? ', no longer checked' : e.gone ? ', never cleared' : ', still open');
 					return e.times > 1 ? C.fmt(e.times) + ' times · last ' + last : last;
 				});
 		});
@@ -2184,7 +2205,7 @@
 			{ key: 'length', label: 'Length', sub: 'calls by duration', draw: function (body) {
 				guard(D.apps && D.apps['duration.bands'], body, function (res) { C.bar(body, res.rows); });
 			} },
-			{ key: 'gaps', label: 'Gaps', narrow: false, sub: 'events never sent', tip: 'Lifecycle events each application never sends, over every call', draw: function (body) {
+			{ key: 'gaps', label: 'Gaps', sub: 'events never sent', tip: 'Lifecycle events each application never sends, over the calls shown', draw: function (body) {
 				guard(D.apps && D.apps['health.coverage'], body, function (res) {
 					fitTable(body, pick(res, ['application', 'calls', 'gaps']));
 				});

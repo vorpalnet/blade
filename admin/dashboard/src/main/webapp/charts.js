@@ -140,7 +140,38 @@
 	   and in each segment's tooltip with what it means. A thin line in the
 	   page's ink where one colour meets the next (and nowhere else), so two
 	   colours never run together. */
+	/* Textures for the parts of a stacked bar after the first, so each part
+	   reads by its pattern as well as its colour (dots, lines, hatch, cross):
+	   two close colours side by side are not told apart by colour alone. */
+	var SEG_TEXTURES = 4;
+	function segTextures() {
+		if (document.getElementById('blade-seg-tex-1')) return;
+		var ns = 'http://www.w3.org/2000/svg';
+		var svg = document.createElementNS(ns, 'svg');
+		svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
+		svg.style.position = 'absolute';
+		var defs = document.createElementNS(ns, 'defs');
+		var shapes = [
+			'<circle cx="2" cy="2" r="1.1"/>',
+			'<path d="M0 3.5h6"/>',
+			'<path d="M-1 7L7 -1M-1 1L1 -1M5 7L7 5"/>',
+			'<path d="M-1 7L7 -1M-1 -1L7 7"/>'
+		];
+		shapes.forEach(function (shape, i) {
+			var p = document.createElementNS(ns, 'pattern');
+			p.setAttribute('id', 'blade-seg-tex-' + (i + 1));
+			p.setAttribute('width', i === 0 ? '4' : '6'); p.setAttribute('height', i === 0 ? '4' : '6');
+			p.setAttribute('patternUnits', 'userSpaceOnUse');
+			p.innerHTML = '<g class="seg-tex">' + shape + '</g>';
+			defs.appendChild(p);
+		});
+		svg.appendChild(defs);
+		document.body.appendChild(svg);
+	}
+	function segTexture(i) { return i > 0 ? 'url(#blade-seg-tex-' + (((i - 1) % SEG_TEXTURES) + 1) + ')' : 'none'; }
+
 	function stackBar(el, rows, opts) {
+		segTextures();
 		opts = opts || {};
 		var parts = opts.parts, k = parts.length;
 		var total = function (r) { var n = 0; for (var i = 1; i <= k; i++) n += +r[i] || 0; return n; };
@@ -159,7 +190,7 @@
 			var base = 0;
 			for (var i = 0; i < k; i++) {
 				var v = +r[i + 1] || 0;
-				if (v) segs.push({ key: r[0] + '/' + i, label: r[0], part: parts[i], y0: base, y1: base + v, v: v });
+				if (v) segs.push({ key: r[0] + '/' + i, label: r[0], part: parts[i], index: i, y0: base, y1: base + v, v: v });
 				base += v;
 			}
 		});
@@ -172,6 +203,10 @@
 			.selectAll('title').data(function (d) { return [d]; }).join('title')
 			.text(function (d) { return shortLabel(d.label) + '\n' + d.part.name + ': ' + fmt(d.v) + '\n' + d.part.explain
 				+ (opts.pick ? '\nClick: Operations at this time' : ''); });
+		s.g.selectAll('rect.seg-tex-over').data(segs.filter(function (d) { return d.index > 0; }), function (d) { return d.key; })
+			.join('rect').attr('class', 'seg-tex-over').style('fill', function (d) { return segTexture(d.index); })
+			.attr('x', function (d) { return x(d.label); }).attr('width', x.bandwidth())
+			.attr('y', function (d) { return y(d.y1); }).attr('height', function (d) { return Math.max(0, y(d.y0) - y(d.y1)); });
 		// Where a segment sits on another, the line between them.
 		s.g.selectAll('line.seg-edge').data(segs.filter(function (d) { return d.y0 > 0; }), function (d) { return d.key; })
 			.join('line').attr('class', 'seg-edge')
@@ -184,11 +219,12 @@
 		// The legend, in words, bottom part first; each entry explains itself on hover.
 		var legend = s.svg.selectAll('g.legend').data([0]).join('g').attr('class', 'legend').attr('transform', 'translate(40,10)');
 		var at = 0;
-		legend.selectAll('g.item').data(parts).join('g').attr('class', 'item').each(function (d) {
+		legend.selectAll('g.item').data(parts).join('g').attr('class', 'item').each(function (d, i) {
 			var gi = d3.select(this).attr('transform', 'translate(' + at + ',0)');
 			gi.selectAll('*').remove();
 			gi.append('title').text(d.name + ': ' + d.explain);
 			gi.append('rect').attr('class', 'seg').style('fill', token(d.color)).attr('width', 10).attr('height', 10);
+			if (i > 0) gi.append('rect').attr('class', 'seg-tex-over').style('fill', segTexture(i)).attr('width', 10).attr('height', 10);
 			var t = gi.append('text').attr('class', 'legend-label').attr('x', 14).attr('y', 9).text(d.name);
 			at += 14 + t.node().getComputedTextLength() + 14;
 		});
