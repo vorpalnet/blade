@@ -476,6 +476,9 @@ public class DialogAPI extends Callflow implements Serializable {
 		}
 	}
 
+	/// Set on the application session once a DELETE has reported the call's end.
+	private static final String COMPLETED_ATTR = "tpcc.completedReported";
+
 	@DELETE
 	@Asynchronous
 	@Path("dialog/{sessionId}/{dialogId}")
@@ -499,6 +502,15 @@ public class DialogAPI extends Callflow implements Serializable {
 
 			// The callback is call state and must serialize, so it carries a key to the
 			// parked AsyncResponse, never the AsyncResponse itself.
+			// A hang-up from the API ends the call here, so this app reports the end
+			// itself: the framework reports it only for a BYE that arrives. Once per
+			// call, though the page ends each leg with its own DELETE.
+			if (dialog.getState() == SipSession.State.CONFIRMED && appSession.getAttribute(COMPLETED_ATTR) == null) {
+				appSession.setAttribute(COMPLETED_ATTR, Boolean.TRUE);
+				Events.publish(appSession, BladeEventTypes.CALL_COMPLETED, data -> data
+						.put("dialog", dialogId).put("disconnector", "api"));
+			}
+
 			String parkedKey = sessionId + "/" + dialogId + "/" + Long.toHexString(ThreadLocalRandom.current().nextLong());
 			TpccServlet.responseMap.put(parkedKey, asyncResponse);
 			sendRequest(dialog.createRequest(BYE), (byeResponse) -> {
