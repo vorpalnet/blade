@@ -375,18 +375,21 @@
 		var scoreCol = result.columns.findIndex(function (c) { return /score/.test(c); });
 		shown.forEach(function (row) {
 			var tr = body.insertRow();
-			/* opts.rowOpen(row): where a row leads, {href, target, app} or null. */
+			/* opts.rowOpen(row): where a row leads, {href, target, app} or null.
+			   Another application opens from a small arrow after the first cell,
+			   never from the whole row. */
 			var link = opts.rowOpen ? opts.rowOpen(row) : null;
-			if (link) {
-				tr.className = 'row--link';
-				tr.title = 'Open in ' + link.app;
-				tr.addEventListener('click', function () { window.open(link.href, link.target || '_blank'); });
-			}
 			row.forEach(function (v, i) {
 				var td = tr.insertCell();
 				if (i === bandCol && v) td.appendChild(bandPill(v, scoreCol >= 0 ? row[scoreCol] : null));
 				else td.textContent = fmt(v);
 				if (typeof v === 'number') td.className = 'num';
+				if (i === 0 && link) {
+					var a = document.createElement('a');
+					a.className = 'row__go'; a.textContent = ' ↗';
+					a.href = link.href; a.target = link.target || '_blank'; a.title = 'Open in ' + link.app;
+					td.appendChild(a);
+				}
 			});
 		});
 		wrap.appendChild(t); el.appendChild(wrap);

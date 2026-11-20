@@ -1423,10 +1423,15 @@
 		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised' : 'when', at == null ? null : stamp(at));
 		if (e.until) fact('until', stamp(new Date(e.until).getTime()));
 		else if (at != null && liveFeed()) fact('open for', clock((Date.now() - at) / 1000));
+		if (e.times > 1) {
+			fact('times in the range', C.fmt(e.times));
+			fact('first', stamp(new Date(e.firstTime).getTime()));
+		}
 		fact('endpoint', e.endpoint);
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
-		if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
+		if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
+		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
 		var more = el('p', 'evd__links'), link = solveLink(e);
 		var log = e.node ? L.to('log', { server: e.node, at: at }) : null;
 		[link, log && { href: log.href, target: log.target, app: e.node + "'s server log at that time" }].forEach(function (l) {
@@ -1481,11 +1486,35 @@
 		});
 	}
 
+	/* The range's issues, one row per thing that went wrong: an issue raised
+	   again and again (the same key, application and server) is one row with
+	   how many times, its latest showing, and whether any is still open. */
 	function pastIssues() {
-		return rowsOf(D.ops && D.ops['ops.issues']).map(function (r) {
-			return opsEvent(r[0], r[5], r[2], r[3], r[1], r[4], { until: r[6], open: r[7], kind: r[8] });
+		var out = [], by = {};
+		rowsOf(D.ops && D.ops['ops.issues']).forEach(function (r) {
+			var e = opsEvent(r[0], r[5], r[2], r[3], r[1], r[4], { until: r[6], open: r[7], kind: r[8], subject: r[1] });
+			var k = [e.type, e.application, r[1], e.node].join('|'), seen = by[k];
+			if (!seen) { e.times = 1; e.firstTime = e.time; by[k] = e; out.push(e); return; }
+			seen.times++;
+			if (e.time < seen.firstTime) seen.firstTime = e.time;
+			if (e.time > seen.time) { e.times = seen.times; e.firstTime = seen.firstTime; out[out.indexOf(seen)] = e; by[k] = e; seen = e; }
+			if (!e.until) seen.until = null;
 		});
+		/* An issue the database still has open, in a range that ends now, that
+		   the live feed does not show: no clear was ever recorded, yet nothing
+		   says it is open now. The feed knows only what it heard since the
+		   board started, so this is "never cleared", not "gone". */
+		if (state.range !== 'custom' && lastOps) {
+			var live = {};
+			liveIssues().forEach(function (e) { live[[e.type, subjectOf(e), e.node].join('|')] = true; });
+			out.forEach(function (e) { if (!e.until && !live[[e.type, e.subject, e.node].join('|')]) e.gone = true; });
+		}
+		var open = function (e) { return e.until || e.gone ? 0 : 1; };
+		return out.sort(function (a, b) { return open(b) - open(a) || b.time - a.time; });
 	}
+
+	/* What an issue is about: its endpoint, problem key, trunk or service. */
+	function subjectOf(e) { return e.endpoint || e.key || e.gateway || e.remote || e.trunk || ''; }
 
 	/* Operations needs the platform grant and, for the live feed, this domain. */
 	function opsAllowed(body) {
@@ -1508,7 +1537,9 @@
 			opsRows(body, pastIssues(), opsWord,
 				'Nothing was down and no problem was open at this time.',
 				function (e) {
-					return e.until ? duration(e.until - e.time) + ', from ' + clockText(e.time) : 'since ' + opsWhen(e.time) + ', still open';
+					var last = e.until ? duration(e.until - e.time) + ', from ' + clockText(e.time)
+						: 'since ' + opsWhen(e.time) + (e.gone ? ', never cleared' : ', still open');
+					return e.times > 1 ? C.fmt(e.times) + ' times · last ' + last : last;
 				});
 		});
 	}
@@ -2072,7 +2103,7 @@
 
 		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
-			{ key: 'list', label: 'Calls', sub: 'click one for Trace', tip: 'Newest first. Click a call to open it in Trace', fetch: function () { loadGroup('calls'); },
+			{ key: 'list', label: 'Calls', sub: '↗ opens a call in Trace', tip: 'Newest first. The arrow after a call opens it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
 					if (!RIGHTS.content) return C.message(body, 'empty', 'Reading individual calls is not in your access.');
 					/* The flight recorder keeps a trace of every failed and dropped call. */
@@ -2102,7 +2133,14 @@
 					body.appendChild(box);
 					guard(D.calls && D.calls['calls.list'], box, function (res) {
 						if (!res.rows.length) return C.message(box, 'empty', state.number ? 'No call to or from a number ending ' + state.number.slice(-4) + ' in this range. Widen the range to look further back.' : 'No calls at this time.');
-						fitTable(box, res, { rowOpen: function (row) { return L.to('call', { call: row[0] }); } });
+						var at = res.columns.indexOf('started');
+						var shortened = { columns: res.columns, rows: res.rows.map(function (r) {
+							var c = r.slice();
+							// "2026-11-18 09:16:06" reads as "11/18 09:16": the range already says the year.
+							if (at >= 0 && typeof c[at] === 'string') c[at] = c[at].replace(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d).*$/, '$1/$2 $3');
+							return c;
+						}) };
+						fitTable(box, shortened, { rowOpen: function (row) { return L.to('call', { call: row[0] }); } });
 					});
 				} },
 			{ key: 'bands', label: 'Risk', sub: 'calls by worst band reached', draw: function (body) {

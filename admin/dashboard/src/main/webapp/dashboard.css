@@ -186,7 +186,9 @@ h1 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -.0
 
 /* ---- operations lists: the state is the word, never the colour alone -- */
 .ops-list { overflow-y: auto; max-height: 260px; font-size: 13px; }
-.ops-row { display: flex; gap: 10px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.ops-row { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 1px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+/* When it happened goes under what happened, so the summary keeps the width. */
+.ops-row .ops-row__when { grid-column: 2; grid-row: 2; }
 .ops-row:last-child { border-bottom: 0; }
 /* A row that opens the app that can solve it: underlined, an arrow after it. */
 /* A row that opens the app that fixes it: the link's box gives way so its
@@ -403,6 +405,9 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 
 /* panel tabs: the chosen one is filled AND bold, not only a different colour */
 .tabs { display: inline-flex; gap: 2px; flex: none; }
+/* A panel's tabs always take their own line under its title, so every panel
+   reads the same and the line above keeps room for what it follows. */
+.panel__head .tabs { flex-basis: 100%; flex-wrap: wrap; }
 .tabs button {
 	font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink-2);
 	background: transparent; border: 1px solid transparent; padding: 3px 9px; border-radius: 7px; cursor: pointer;
@@ -561,8 +566,8 @@ a.srv__name--link:hover, a.srv__n--link:hover { text-decoration-color: var(--acc
 .cat--pick:hover { text-decoration: underline; }
 .cat--picked { font-weight: 800; fill: var(--ink); }
 .linepath { pointer-events: none; }
-table.report tr.row--link { cursor: pointer; }
-table.report tr.row--link:hover td { text-decoration: underline; text-decoration-color: var(--line-2); }
+table.report .row__go { color: var(--accent); text-decoration: none; font-size: 11px; }
+table.report .row__go:hover { text-decoration: underline; }
 /* The custom range: two pickers under the range buttons. */
 .custom {
 	position: fixed; z-index: 30; width: 300px; padding: 12px; background: var(--panel); border: 1px solid var(--line-2);
