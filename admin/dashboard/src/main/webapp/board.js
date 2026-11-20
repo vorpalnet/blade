@@ -1982,7 +1982,8 @@
 		}
 		C.networkMap(body, netAtlases, model, {
 			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, foot: foot.join(' · '),
-			zoomSite: jump, focus: state.server
+			zoomSite: jump, focus: state.server,
+			onServer: function (name) { choose({ server: state.server === name ? null : name }); }
 		});
 	}
 
@@ -2172,11 +2173,13 @@
 					body.appendChild(box);
 					guard(D.calls && D.calls['calls.list'], box, function (res) {
 						if (!res.rows.length) return C.message(box, 'empty', state.number ? 'No call to or from a number ending ' + state.number.slice(-4) + ' in this range. Widen the range to look further back.' : 'No calls at this time.');
-						var at = res.columns.indexOf('started');
+						var at = res.columns.indexOf('started'), len = res.columns.indexOf('length');
 						var shortened = { columns: res.columns, rows: res.rows.map(function (r) {
 							var c = r.slice();
 							// "2026-11-18 09:16:06" reads as "11/18 09:16": the range already says the year.
 							if (at >= 0 && typeof c[at] === 'string') c[at] = c[at].replace(/^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d).*$/, '$1/$2 $3');
+							// A length in seconds reads as a clock, as the median call does: 374021 is 103:53:41.
+							if (len >= 0 && typeof c[len] === 'number') c[len] = clock(c[len]);
 							return c;
 						}) };
 						fitTable(box, shortened, { rowOpen: function (row) { return L.to('call', { call: row[0] }); } });

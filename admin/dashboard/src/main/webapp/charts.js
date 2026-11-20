@@ -483,7 +483,8 @@
 	   to show zoomed in (kept by the caller across refreshes); opts.onZoom(key)
 	   is told when the viewer zooms in or out. opts.zoomSite: a site's name to
 	   zoom to now, animated (null zooms out, undefined leaves it); opts.focus:
-	   a member to mark when its place is zoomed in. opts.foot: a line under it. */
+	   a member to mark when its place is zoomed in. opts.onServer(name): a
+	   server spoke was clicked. opts.foot: a line under it. */
 	var NET_RANK = { down: 3, warn: 2, up: 1, none: 0 };
 	var NET_WORD = { up: 'working', warn: 'trouble', down: 'down', none: 'no data' };
 
@@ -657,7 +658,11 @@
 					.attr('text-anchor', right ? 'start' : 'end').text((focus ? '▸ ' : '') + m.label);
 				g.append('text').attr('class', 'net-member-note').attr('x', right ? 15 : -15).attr('dy', '1.1em')
 					.attr('text-anchor', right ? 'start' : 'end').text(m.where + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
-				g.append('title').text(m.site + ' · ' + m.label + ': ' + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
+				g.append('title').text(m.site + ' · ' + m.label + ': ' + NET_WORD[m.state] + (m.note ? ' · ' + m.note : '')
+					+ (m.kind === 'server' && opts.onServer ? '\nClick: Operations and the panels after it for ' + m.label + (focus ? ' (again: every server)' : '') : ''));
+				if (m.kind === 'server' && opts.onServer) {
+					g.attr('class', 'net-pick').on('click', function (ev) { ev.stopPropagation(); opts.onServer(m.label); });
+				}
 			});
 			var c = d.append('g').attr('transform', 'translate(' + cx + ',' + cy + ')');
 			netMark(c, p.state, 13);
