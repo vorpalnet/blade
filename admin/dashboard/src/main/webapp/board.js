@@ -163,6 +163,7 @@
 		if (prev.server !== next.server) { ['traffic', 'ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (sliceChanged) groups.ops = 1;
 		if (prev.outcome !== next.outcome) { groups.apps = 1; groups.calls = 1; }
+		if (prev.event !== next.event) { ['outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (prev.app !== next.app || prev.cause !== next.cause || prev.peer !== next.peer || prev.number !== next.number) groups.calls = 1;
 		if (rangeChanged) { buildRange(); labelRanges(); relinkAll(); scheduleAnalytics(); }
 		if (prev.server !== next.server) serverPicked(next.server);
@@ -196,6 +197,21 @@
 	function rangeQuery() {
 		if (state.range === 'custom') return '&from=' + state.from + '&until=' + state.until;
 		return '&days=' + (state.range === 'live' ? 0 : state.range);
+	}
+
+	/* The time an Operations row covers: from when it was raised to when it
+	   cleared, or now if it is still open. */
+	function eventWindow(e) {
+		var from = new Date(e.time).getTime();
+		var until = e.until ? new Date(e.until).getTime() : Date.now();
+		return isNaN(from) ? null : { from: from, until: Math.max(until, from + 1000) };
+	}
+
+	/* The range, or the window of the Operations row chosen: the panels after
+	   Operations then show the calls it touched. */
+	function windowQuery() {
+		var w = state.event && eventWindow(state.event);
+		return w ? '&from=' + w.from + '&until=' + w.until : rangeQuery();
 	}
 
 	/* The range narrowed to the time chosen on a Traffic chart, for Operations. */
@@ -482,6 +498,12 @@
 		this.range.className = 'panel__range' + (live ? ' panel__range--live' : '');
 		this.range.textContent = live ? 'live' : (this.ranged ? rangePhrase() : '');
 		this.range.title = live ? 'Read now: this view has no history' : 'The range chosen in the top bar';
+		/* A chosen Operations row narrows the time to its own. */
+		var windowText = !live && this.narrows.indexOf('event') >= 0 && (!view || view.narrow !== false) && eventWindowText();
+		if (windowText) {
+			this.range.textContent = windowText;
+			this.range.title = 'The time of the ' + opsWord(state.event) + ' chosen in Operations';
+		}
 		this.range.hidden = !live && !this.ranged;
 	};
 
@@ -493,8 +515,19 @@
 		app: function () { return state.app; },
 		cause: function () { return state.cause && causeText(state.cause); },
 		peer: function () { return state.peer && state.peer + ' failed them'; },
-		number: function () { return state.number && 'number ending ' + state.number.slice(-4); }
+		number: function () { return state.number && 'number ending ' + state.number.slice(-4); },
+		event: function () { return state.event && eventWindow(state.event) && opsWord(state.event); }
 	};
+
+	/* The chosen Operations row's time, for the range pill of the panels that
+	   follow it: the clock alone today, the day as well before today. */
+	function eventWindowText() {
+		var w = state.event && eventWindow(state.event);
+		if (!w) return null;
+		var today = dayText(Date.now());
+		var t = function (ms) { var c = R.time(ms, { hour: 'numeric', minute: '2-digit' }); return dayText(ms) === today ? c : dayText(ms) + ' ' + c; };
+		return t(w.from) + (state.event.until ? ' to ' + t(w.until) : ' to now');
+	}
 	Panel.prototype.showChips = function () {
 		var view = this.view();
 		this.chips.textContent = '';
@@ -504,12 +537,16 @@
 			var text = CHIP[key]();
 			if (!text) return;
 			var chip = el('span', 'chip');
+			chip.title = text;
 			chip.appendChild(el('span', 'chip__text', text));
 			var x = el('button', 'chip__x', '✕');
 			x.type = 'button';
 			x.title = 'Show all again';
 			x.setAttribute('aria-label', 'Stop narrowing to ' + text);
-			x.addEventListener('click', function () { var c = {}; c[key] = null; choose(c); });
+			x.addEventListener('click', function () {
+				if (key === 'event') return pickEvent(null);
+				var c = {}; c[key] = null; choose(c);
+			});
 			chip.appendChild(x);
 			self.chips.appendChild(chip);
 		});
@@ -1775,7 +1812,7 @@
 		/* Outcomes follows the chosen server; the headline tiles (base) do not. */
 		outcomes: function () {
 			return { r: ['outcomes.ended', 'outcomes.usual', 'outcomes.daily', 'outcomes.by-application'],
-				q: rangeQuery() + scopeQuery() + serverQuery() };
+				q: windowQuery() + scopeQuery() + serverQuery() };
 		},
 		/* Every domain's servers, so the Servers panel can offer each domain. */
 		servers: function () {
@@ -1793,13 +1830,13 @@
 		},
 		apps: function () {
 			return { r: ['calls.by-application', 'duration.bands', 'health.coverage', 'calls.causes', 'calls.peers'],
-				q: rangeQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '') };
+				q: windowQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '') };
 		},
 		calls: function () {
 			var r = ['highrisk.by-band', 'risk.daily'];
 			if (P.risk && P.risk.current === 'flagged') r.push('highrisk.calls');
 			if (P.risk && P.risk.current === 'list' && RIGHTS.content) r.push('calls.list');
-			return { r: r, q: rangeQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
+			return { r: r, q: windowQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
 				+ (state.app ? '&app=' + encodeURIComponent(state.app) : '')
 				+ (state.cause ? '&cause=' + encodeURIComponent(state.cause) : '')
 				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : ''),
@@ -2027,7 +2064,7 @@
 			if (state.slice && !live) this.range.hidden = true;
 		};
 
-		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server']);
+		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server', 'event']);
 		P.outcomes.setViews([
 			{ key: 'ended', label: 'Ended', sub: 'click one to narrow', tip: 'Each call counted once. Click an outcome to narrow Applications and Calls to it', draw: function (body) {
 				guard(D.outcomes && D.outcomes['outcomes.ended'], body, function (res) {
@@ -2079,7 +2116,7 @@
 				tip: 'The Operations row you clicked, in full, and where to look next', draw: drawProblem }
 		]);
 
-		P.apps = new Panel('apps', 'Applications', 'health', true, ['server', 'outcome']);
+		P.apps = new Panel('apps', 'Applications', 'health', true, ['server', 'event', 'outcome']);
 		P.apps.setViews([
 			{ key: 'calls', label: 'Calls', sub: 'click one to narrow', tip: 'A call through two applications counts for each. Click an application to narrow Calls to it', draw: function (body) {
 				guard(D.apps && D.apps['calls.by-application'], body, function (res) {
@@ -2101,7 +2138,7 @@
 			} }
 		]);
 
-		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'outcome', 'app', 'cause', 'peer', 'number']);
+		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
 		P.risk.setViews([
 			{ key: 'list', label: 'Calls', sub: '↗ opens a call in Trace', tip: 'Newest first. The arrow after a call opens it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
