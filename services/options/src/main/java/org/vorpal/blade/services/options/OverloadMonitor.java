@@ -29,9 +29,13 @@ import org.vorpal.blade.framework.v3.events.Problems;
 /// fills, because a full queue makes the container refuse everything,
 /// including the BYEs that would have drained it.
 ///
-/// **A stall counts.** When messages are waiting and none finished in the last
-/// second, the latency reads as the histogram's ceiling: an engine whose
-/// threads are all blocked finishes nothing, and so reports nothing slow.
+/// **A stall counts.** When messages have been waiting for a whole second and
+/// none finished in it, the latency reads as the histogram's ceiling: an engine
+/// whose threads are all blocked finishes nothing, and so reports nothing slow.
+/// The wait must be seen at every reading of that second: an idle engine has
+/// finished nothing in the last second most of the time, so one reading that
+/// catches a message just arrived (a ping, a REGISTER) would otherwise read as
+/// a stall and start a ten-second refusal on an engine doing no work.
 ///
 /// Once a second it also reads [Strain]: garbage collection, the old
 /// generation after collection, call-state lock failures. Those are warnings,
@@ -94,6 +98,8 @@ final class OverloadMonitor implements Runnable {
 	private volatile ScheduledFuture<?> next;
 	private volatile boolean stopped;
 	private long lastStrain;
+	/// Readings in a row that found messages waiting and none finished.
+	private int stalledReadings;
 
 	// What the MBean reports.
 	private volatile int latencyMillis = -1;
@@ -175,7 +181,8 @@ final class OverloadMonitor implements Runnable {
 
 	private void sample(long now, OverloadSettings o) {
 		int ms = latency.sample();
-		if (stalled(ms, latency.readable(), QueuePressure.transport().depth())) {
+		stalledReadings = stalled(ms, latency.readable(), QueuePressure.transport().depth()) ? stalledReadings + 1 : 0;
+		if (stalledFor(stalledReadings)) {
 			ms = EngineLatency.CEILING_MILLIS;
 		}
 		latencyMillis = ms;
@@ -218,9 +225,17 @@ final class OverloadMonitor implements Runnable {
 		return !refusing && calmSince > 0 && now - calmSince >= EPISODE_CLEAR_MILLIS;
 	}
 
-	/// Messages are waiting and none finished in the last second.
+	/// At this reading, messages are waiting and none finished in the last
+	/// second. One such reading is not a stall ([#stalledFor]).
 	static boolean stalled(int latencyMillis, boolean readable, int queued) {
 		return latencyMillis < 0 && readable && queued > 0;
+	}
+
+	/// Whether that many [#stalled] readings in a row are a stall: a whole
+	/// second's worth ([EngineLatency#WINDOW]), so the wait was there at every
+	/// reading and was not one message caught on its way through.
+	static boolean stalledFor(int readingsInARow) {
+		return readingsInARow >= EngineLatency.WINDOW;
 	}
 
 	private String refusingSummary(OverloadSettings o, long now) {

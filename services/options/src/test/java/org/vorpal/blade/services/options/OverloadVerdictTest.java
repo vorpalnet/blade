@@ -99,6 +99,13 @@ class OverloadVerdictTest {
 	}
 
 	@Test
+	void aStallLastsAWholeSecond() {
+		assertFalse(OverloadMonitor.stalledFor(1), "one reading: a message caught on its way through an idle engine");
+		assertFalse(OverloadMonitor.stalledFor(EngineLatency.WINDOW - 1));
+		assertTrue(OverloadMonitor.stalledFor(EngineLatency.WINDOW), "waiting at every reading of a second");
+	}
+
+	@Test
 	void aWarningRaisesAtItsLineAndClearsWellBelowIt() {
 		assertEquals(1, OverloadMonitor.warningChange(false, 25, 25));
 		assertEquals(0, OverloadMonitor.warningChange(true, 22, 25));
