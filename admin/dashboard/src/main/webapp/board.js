@@ -897,7 +897,8 @@
 	   holds the problem they raised. */
 	function drawParked() {
 		if (P.cluster.current === 'bus') P.cluster.draw();
-		if (P.outcomes.current === 'problem' && state.event && state.event.key === 'bus:parked') P.outcomes.draw();
+		// Problem shows them for a chosen row and for a chosen server's issues alike.
+		if (P.outcomes.current === 'problem') P.outcomes.draw();
 	}
 
 	function ago(ms) {
