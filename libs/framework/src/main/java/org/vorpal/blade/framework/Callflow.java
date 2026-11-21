@@ -799,9 +799,9 @@ public abstract class Callflow implements Serializable {
 				// Fall back to X-Vorpal-Session (legacy colon format). Some
 				// customer clusters still emit this in cluster-to-cluster
 				// traffic; the standalone X-Vorpal-Timestamp header is no longer
-				// read (legacy peers carry no birth instant — Analytics falls
-				// back to receipt time for those). The Vorpal-ID + dialog chain
-				// is preserved.
+				// read, so a legacy peer carries no birth instant and this hop
+				// stamps its own below. The Vorpal-ID + dialog chain is
+				// preserved.
 				if (indexKey == null) {
 					try {
 						String session = request.getHeader(X_VORPAL_SESSION);
@@ -824,9 +824,22 @@ public abstract class Callflow implements Serializable {
 
 			}
 
-			if (indexKey != null && dialogId != null) {
-				sipSession.setAttribute(VORPAL_DIALOG, dialogId);
+			if (trusted && indexKey != null) {
+				// Adopted from the hop before.
+				if (dialogId != null) {
+					sipSession.setAttribute(VORPAL_DIALOG, dialogId);
+				}
 				appSession.setAttribute(VORPAL_SESSION, indexKey);
+				// A hop that sent no `ts` (a legacy peer, or a header written
+				// by hand) leaves the call with no birth instant. Stamp it once,
+				// here, so every event this application sends names the same
+				// birth and the next hop is handed it. Without this each event
+				// fell back to its own "now", and analytics, whose key for a
+				// call includes its birth, filed one call as several.
+				if (appSession.getAttribute(VORPAL_TIMESTAMP) == null) {
+					appSession.setAttribute(VORPAL_TIMESTAMP,
+							Long.toHexString(System.currentTimeMillis()).toUpperCase());
+				}
 			} else if (indexKey == null) {
 				// True first-touch: appSession has no VORPAL_SESSION and no
 				// upstream BLADE stamped an X-Vorpal-ID header. Generate one

@@ -75,6 +75,29 @@ class CallScopeTest {
 		assertEquals("radiology", Callflow.getDepartment(request.getApplicationSession()));
 	}
 
+	/// A trusted hop's `ts` is the call's birth; a hop that sent none gets one
+	/// stamped once at adoption, so every event and the next hop agree on it.
+	@Test
+	void anAdoptedCallAlwaysHasOneBirth() throws Exception {
+		DetachedRequest stamped = inviteFrom("127.0.0.1", "0000C0DE;dialog=0001;ts=18F3A2B4C10");
+		Callflow.getVorpalSessionId(stamped);
+		assertEquals("18F3A2B4C10", Callflow.getVorpalTimestamp(stamped.getApplicationSession()));
+
+		DetachedRequest unstamped = inviteFrom("127.0.0.1", "5A500001;dialog=0001;tn=uhg");
+		long before = System.currentTimeMillis();
+		Callflow.getVorpalSessionId(unstamped);
+		String birth = Callflow.getVorpalTimestamp(unstamped.getApplicationSession());
+		assertTrue(Long.parseLong(birth, 16) >= before, "stamped at adoption");
+		Callflow.getVorpalSessionId(unstamped);
+		assertEquals(birth, Callflow.getVorpalTimestamp(unstamped.getApplicationSession()), "and only once");
+
+		DetachedRequest noDialog = inviteFrom("127.0.0.1", "0000BEEF");
+		String adopted = Callflow.getVorpalSessionId(noDialog);
+		assertTrue(adopted.endsWith("0000BEEF"), adopted);
+		assertEquals(adopted, noDialog.getApplicationSession().getAttribute("VORPAL_SESSION"),
+				"an adopted id without a dialog is kept too");
+	}
+
 	@Test
 	void aCallerCannotClaimAScope() throws Exception {
 		DetachedRequest request = inviteFrom("203.0.113.9", "0000C0DE;ts=18F3A2B4C10;tn=uhg;dp=radiology");
