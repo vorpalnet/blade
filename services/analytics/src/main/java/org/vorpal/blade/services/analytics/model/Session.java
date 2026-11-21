@@ -31,7 +31,7 @@ import org.vorpal.blade.framework.v3.analytics.NaturalKey;
 		@NamedQuery(name = "Session.findAll", query = "SELECT s FROM Session s"),
 		@NamedQuery(name = "Session.findOpen",
 				query = "SELECT s FROM Session s WHERE s.clusterName = :clusterName"
-						+ " AND s.vorpalId = :vorpalId AND s.destroyed IS NULL") })
+						+ " AND s.vorpalId = :vorpalId AND s.destroyed IS NULL ORDER BY s.created DESC") })
 public class Session implements Serializable {
 	private static final long serialVersionUID = 1L;
 	private long id;

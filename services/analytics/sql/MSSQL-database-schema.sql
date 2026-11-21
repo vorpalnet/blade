@@ -29,23 +29,17 @@
 --     an X-Vorpal-ID that is only 32 bits and gets reused. `events.created` is
 --     a FACT ABOUT TIME, and is what a report groups by. Never recompute a key
 --     from a stored identity timestamp; read the id.
---   * "One open session per correlator" is a FILTERED unique index, which this
---     platform expresses directly. MySQL needs a generated column for it and
---     Oracle a function-based index; this is the one place SQL Server states
---     the intent plainly.
 --
 -- Run as the owner of the target schema. Adjust the schema name if the
 -- deployment does not use dbo.
 
 -- REQUIRED, and not optional politeness.
 --
--- SQL Server refuses to create a filtered index, or an index on a computed
--- column, unless the connection has these set — and `sqlcmd` defaults
--- QUOTED_IDENTIFIER **OFF**. Both of this schema's cleverer indexes are
--- affected: the filtered `session_open_uk`, and `idx_event_risk` over the
--- computed `risk_score`. Without these two lines the script appears to
--- succeed, the tables and foreign keys all build, and you are left with a
--- database silently missing its one-open-session guard and its risk index:
+-- SQL Server refuses to create an index on a computed column unless the
+-- connection has these set — and `sqlcmd` defaults QUOTED_IDENTIFIER **OFF**.
+-- `idx_event_risk` over the computed `risk_score` is such an index. Without
+-- these two lines the script appears to succeed, the tables and foreign keys
+-- all build, and you are left with a database silently missing its risk index:
 --
 --   Msg 1934 ... CREATE INDEX failed because the following SET options have
 --   incorrect settings: 'QUOTED_IDENTIFIER'.
@@ -118,19 +112,12 @@ CREATE TABLE sessions(
 );
 GO
 
+-- No constraint keeps one open session per correlator: the id is reused, so
+-- two calls can hold it at once (a lost stop, or stops from another server
+-- arriving late). The key above keeps them apart.
 CREATE INDEX idx_session_correlator ON sessions(cluster_name, vorpal_id, destroyed);
 CREATE INDEX idx_session_created ON sessions(created);
 CREATE INDEX idx_session_app_created ON sessions(application_id, created);
-GO
-
--- One OPEN session per correlator, said directly.
---
--- A filtered index is what the other two schemas are imitating: MySQL holds the
--- correlator in a VIRTUAL generated column that is NULL once closed, and Oracle
--- indexes a CASE expression that produces an all-NULL key for closed rows.
--- Both work; neither reads as what it means.
-CREATE UNIQUE INDEX session_open_uk ON sessions(cluster_name, vorpal_id)
-   WHERE destroyed IS NULL;
 GO
 
 -- index keys referencing a session (selectors, e.g. a correlation header or the caller)

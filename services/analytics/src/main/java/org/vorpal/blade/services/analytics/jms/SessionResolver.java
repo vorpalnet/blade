@@ -178,7 +178,16 @@ public final class SessionResolver {
 		}
 	}
 
-	/// The id of the correlator's one open session, or null when there is none.
+	/// The id of the correlator's newest open session, or null when there is
+	/// none.
+	///
+	/// **Newest, because there can be more than one.** The id is reused and a
+	/// call's row can stay open after it ended (its stop lost, or written after
+	/// the next call's start by another server), so two calls may hold the id
+	/// at once. An event with no birth instant belongs to the one that is
+	/// running, which is the youngest. Nothing in the schema forbids two open
+	/// rows: that constraint once turned every such reuse into an insert that
+	/// failed until the broker gave up.
 	///
 	/// **Returns the id, deliberately, and not the row's birth instant.** This
 	/// used to hand back `created` for the caller to hash, which meant deriving
@@ -205,7 +214,8 @@ public final class SessionResolver {
 	/// Insert a row whose key is already known.
 	///
 	/// A duplicate-key failure here means another cluster member inserted the
-	/// same call between the `find` and the insert. That is not a conflict to
+	/// same call between the `find` and the insert: the key is the only unique
+	/// constraint on the table. That is not a conflict to
 	/// resolve — both members computed the same key from the same facts and
 	/// would have written the same row — so the id is simply returned.
 	private static Long insert(EntityManager em, Session row, long id) {

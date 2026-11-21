@@ -92,16 +92,11 @@ CREATE TABLE sessions(
 
    CONSTRAINT session_natural_uk UNIQUE (cluster_name, vorpal_id, created),
 
+   -- No constraint keeps one open session per correlator: the id is reused,
+   -- so two calls can hold it at once. The key above keeps them apart.
    INDEX idx_session_correlator (cluster_name, vorpal_id, destroyed),
    INDEX idx_session_created (created),
-   INDEX idx_session_app_created (application_id, created),
-
-   -- one OPEN session per correlator. MySQL has no filtered unique index, so a
-   -- generated column holds the correlator while open and is NULL once closed
-   -- (NULLs don't collide in a UNIQUE index).
-   open_key VARCHAR(96) AS (CASE WHEN destroyed IS NULL
-                THEN CONCAT(cluster_name, ':', vorpal_id) END) VIRTUAL,
-   CONSTRAINT session_open_uk UNIQUE (open_key)
+   INDEX idx_session_app_created (application_id, created)
 );
 
 -- index keys referencing a session (selectors, e.g. 'Cisco-Gucid' or 'caller')

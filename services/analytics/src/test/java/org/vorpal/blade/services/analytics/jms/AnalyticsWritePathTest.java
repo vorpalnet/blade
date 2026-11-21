@@ -44,8 +44,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 ///
 /// HSQLDB in memory, with the same four tables and the same foreign keys the
 /// shipped schemas define (`src/test/resources/hsqldb-schema.sql`). The
-/// dialect-specific parts neither database shares — MySQL's generated
-/// `open_key`, both JSON functional indexes — are left out; they are storage
+/// dialect-specific parts neither database shares, both JSON functional
+/// indexes, are left out; they are storage
 /// and query concerns, and the foreign keys are what this is about.
 class AnalyticsWritePathTest {
 
@@ -186,6 +186,28 @@ class AnalyticsWritePathTest {
 		assertEquals(2, count("events"));
 		assertEquals(2, count("events WHERE session_id = " + sessionId),
 				"both events belong to the one session");
+	}
+
+	/// The id is reused while the call that had it still reads as open: its
+	/// stop was lost, or another server writes the next call's start first.
+	/// Both calls are stored, and an event with no birth instant joins the
+	/// newer one.
+	@Test
+	@DisplayName("a reused Vorpal-ID opens a second call beside one still open")
+	void aReusedIdBesideAnOpenCallIsASecondCall() throws Exception {
+		long vorpalId = 0x5A500001L;
+		long first = 1_787_780_167_411L;
+		long second = first + 86_400_000L;
+		listener.handle(Collections.singletonList(session("irouter", vorpalId, first, null)));
+		listener.handle(Collections.singletonList(session("irouter", vorpalId, second, null)));
+		assertEquals(2, count("sessions WHERE destroyed IS NULL"), "two calls, both open");
+
+		CloudEvent unborn = callEvent(UUID.randomUUID().toString(), vorpalId);
+		((ObjectNode) unborn.getData()).remove("startedAt");
+		listener.handle(Collections.singletonList(unborn));
+		assertEquals(2, count("sessions"), "no third row");
+		assertEquals(second, millis("SELECT s.created FROM events e JOIN sessions s ON s.id = e.session_id"),
+				"the event joins the newer call");
 	}
 
 	@Test

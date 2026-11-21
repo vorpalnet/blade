@@ -27,10 +27,6 @@
 --   * JSON is a CLOB with an IS JSON check rather than the native 21c+ JSON
 --     type, so this script runs unchanged on a 19c Autonomous Database.
 --     Swapping to the native type on 23ai is a column change, not a redesign.
---   * "One open session per correlator" uses a function-based unique index
---     (closed rows index to an all-NULL key, which Oracle does not store, so
---     only open rows are checked) in place of MySQL's VIRTUAL generated
---     open_key.
 --   * There is no DROP TABLE IF EXISTS — the PL/SQL block drops each table if
 --     present. An Oracle schema is a DBA-provisioned user; run as that user.
 
@@ -108,14 +104,12 @@ CREATE TABLE sessions(
    CONSTRAINT session_natural_uk UNIQUE (cluster_name, vorpal_id, created)
 );
 
+-- No constraint keeps one open session per correlator: the id is reused, so
+-- two calls can hold it at once (a lost stop, or stops from another server
+-- arriving late). The key above keeps them apart.
 CREATE INDEX idx_session_correlator ON sessions(cluster_name, vorpal_id, destroyed);
 CREATE INDEX idx_session_created ON sessions(created);
 CREATE INDEX idx_session_app_created ON sessions(application_id, created);
-
--- one OPEN session per correlator
-CREATE UNIQUE INDEX session_open_uk ON sessions(
-   CASE WHEN destroyed IS NULL THEN cluster_name END,
-   CASE WHEN destroyed IS NULL THEN vorpal_id    END);
 
 -- index keys referencing a session (selectors, e.g. 'Cisco-Gucid' or 'caller')
 CREATE TABLE session_keys(

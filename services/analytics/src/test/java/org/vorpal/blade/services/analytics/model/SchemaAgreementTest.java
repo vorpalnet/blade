@@ -148,22 +148,10 @@ class SchemaAgreementTest {
 		}
 	}
 
-	/// A schema's columns with the dialect-only ones removed, so the files can
-	/// be compared for what they mean rather than how they spell it.
-	///
-	/// `open_key` is MySQL's alone: a generated column standing in for a
-	/// filtered unique index, which Oracle writes as a function-based index and
-	/// SQL Server writes directly. All three say "one open session per
-	/// correlator"; only one of them needs a column to say it.
+	/// A schema's columns, compared for what they mean rather than how they
+	/// spell it. No dialect has a column of its own today.
 	private static Map<String, Map<String, Integer>> logical(String scriptName) throws IOException {
-		Map<String, Map<String, Integer>> parsed = parse(scriptName);
-		Map<String, Map<String, Integer>> logical = new LinkedHashMap<>();
-		for (Map.Entry<String, Map<String, Integer>> table : parsed.entrySet()) {
-			Map<String, Integer> columns = new LinkedHashMap<>(table.getValue());
-			columns.remove("open_key");
-			logical.put(table.getKey(), columns);
-		}
-		return logical;
+		return parse(scriptName);
 	}
 
 	// ─────────────────────────────────────────────────────────── the machinery
@@ -287,8 +275,7 @@ class SchemaAgreementTest {
 
 	/// The types these two scripts actually use. Matching against a closed list
 	/// rather than "any word" is deliberate: a `CREATE TABLE` body is full of
-	/// continuation lines — `REFERENCES applications(id)`, the `THEN ...` of
-	/// MySQL's generated `open_key`, the `AS DECIMAL(6,4)` inside a functional
+	/// continuation lines — `REFERENCES applications(id)`, the `AS DECIMAL(6,4)` inside a functional
 	/// index — every one of which parses as a plausible column when the type is
 	/// left open. Requiring a known type excludes anything unrecognised instead
 	/// of requiring a keyword blocklist that has to be extended each time the

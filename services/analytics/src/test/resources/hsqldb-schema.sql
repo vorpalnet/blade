@@ -3,8 +3,8 @@
 -- The same four tables and the same foreign keys as the shipped schemas — the
 -- FKs are the point, since the test exists to catch a writer that inserts a
 -- child before its parent. What is deliberately NOT reproduced is the dialect
--- machinery neither database shares: MySQL's VIRTUAL generated open_key and
--- both functional indexes on the JSON payload. Those are storage and query
+-- machinery neither database shares: both functional indexes on the JSON
+-- payload. Those are storage and query
 -- concerns, not write-ordering ones.
 --
 -- SchemaAgreementTest checks this file against the entities too, so it cannot
