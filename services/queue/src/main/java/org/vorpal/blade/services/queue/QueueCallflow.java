@@ -132,6 +132,7 @@ public class QueueCallflow extends MediaCallflow {
 			Queue queue = QueueServlet.queues.get(queueId);
 			if (!destinationHolds()) {
 				queue.callflows.addFirst(this);
+				queue.statistics.intervalTask();
 			}
 			enteredAt = System.currentTimeMillis();
 			int depth = queue.callflows.size();

@@ -13,8 +13,12 @@ import org.vorpal.blade.framework.v3.events.Events;
 /// A queue's length over the last minute, hour and day: the low and the high,
 /// logged, and the minute published as [BladeEventTypes#QUEUE_DEPTH].
 ///
-/// `QueueServlet` samples the length on its interval ([#intervalTask]); each
-/// minute folds into the hour and each hour into the day.
+/// The length is sampled when a caller joins ([#intervalTask], from
+/// `QueueCallflow` once the caller is in the queue) and again as each minute
+/// ends, so a caller who waited through a whole minute counts in it; each
+/// minute folds into the hour and each hour into the day. It used to be
+/// sampled only as an INVITE arrived, before its caller joined, so a lone
+/// caller read as an empty queue and no minute was ever published.
 public class Statistics {
 
 	/// The lowest and highest queue length seen over one period.
@@ -28,31 +32,33 @@ public class Statistics {
 		private int low = NONE;
 		private int high = 0;
 
-		void observe(int size) {
+		synchronized void observe(int size) {
 			low = Math.min(size, low);
 			high = Math.max(size, high);
 		}
 
 		/// Take in a finer period that has just ended.
-		void fold(Watermark finer) {
-			low = Math.min(finer.low, low);
-			high = Math.max(finer.high, high);
+		synchronized void fold(Watermark finer) {
+			synchronized (finer) {
+				low = Math.min(finer.low, low);
+				high = Math.max(finer.high, high);
+			}
 		}
 
 		/// Whether the queue held anybody during the period.
-		boolean occupied() {
+		synchronized boolean occupied() {
 			return high > 0;
 		}
 
-		int low() {
+		synchronized int low() {
 			return (low == NONE) ? 0 : low;
 		}
 
-		int high() {
+		synchronized int high() {
 			return high;
 		}
 
-		void reset() {
+		synchronized void reset() {
 			low = NONE;
 			high = 0;
 		}
@@ -110,6 +116,7 @@ public class Statistics {
 
 	public TimerTask minuteTask = new TimerTask() {
 		public void run() {
+			minute.observe(queue.callflows.size());
 			hour.fold(minute);
 			// The first empty minute after a busy one is published too: without
 			// it, the last busy minute's depth stood as the queue's depth until

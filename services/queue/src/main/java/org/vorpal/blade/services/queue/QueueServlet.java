@@ -186,8 +186,8 @@ public class QueueServlet extends B2buaServlet {
 						QueueAttributes queueAttributes = queue.attributes;
 						QueueCallflow queueCallflow = new QueueCallflow(queueName, queueAttributes);
 						// Do NOT enqueue here: the callflow is not yet drainable. process()
-						// enqueues it once aliceRequest is set and the caller is ringing.
-						queue.statistics.intervalTask();
+						// enqueues it once aliceRequest is set and the caller is ringing,
+						// and samples the queue's length then.
 						callflow = queueCallflow;
 					} else {
 						sipLogger.severe(request, "No queue defined for: " + queueName);
