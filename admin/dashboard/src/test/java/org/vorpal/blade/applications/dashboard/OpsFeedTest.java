@@ -75,16 +75,6 @@ class OpsFeedTest {
 	}
 
 	@Test
-	public void aQueuesDepthIsKeptPerQueueAndNode() {
-		OpsFeed feed = new OpsFeed();
-		com.fasterxml.jackson.databind.node.ObjectNode data = new ObjectMapper()
-				.createObjectNode().put("queue", "sales").put("depth", 3).put("node", "engine0");
-		feed.apply(CloudEvent.create(BladeEventTypes.QUEUE_DEPTH, "test", "sales",
-				data));
-		assertEquals(1, feed.snapshot().path("queues").size());
-	}
-
-	@Test
 	void aWarningNotifiesAsAWarning() {
 		ObjectNode warning = MAPPER.createObjectNode().put("key", "overload.gc").put("kind", "warning");
 		ObjectNode problem = MAPPER.createObjectNode().put("key", "overload");

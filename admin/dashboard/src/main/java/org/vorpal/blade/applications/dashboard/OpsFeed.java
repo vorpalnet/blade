@@ -18,8 +18,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 ///
 /// Kept as state, keyed so the latest event wins: an endpoint is down until
 /// its `endpoint.up`, a trunk is failing until its `trunk.registered`, a
-/// problem is open until it is cleared, and a queue's depth is its last
-/// minute's report, per node because every node keeps its own view. A service
+/// problem is open until it is cleared, per node because every node keeps its
+/// own view. A service
 /// cut off by a breaker (`remote.down`) only sends a notice: [OpsServlet]
 /// reads which breakers are open now from the applications themselves. An
 /// endpoint or trunk that keeps going down is raised as flapping ([Flapping]).
@@ -53,9 +53,6 @@ final class OpsFeed implements EventSubscriber.Handler {
 	/// from the applications.
 	private final java.util.Set<String> remotesCut = ConcurrentHashMap.newKeySet();
 
-	/// `queue|node` → the latest `queue.depth`.
-	private final Map<String, ObjectNode> queues = new ConcurrentHashMap<>();
-
 	/// How often each endpoint and trunk went down: flapping is raised from it.
 	private final Flapping flapping = new Flapping();
 
@@ -70,9 +67,8 @@ final class OpsFeed implements EventSubscriber.Handler {
 	/// [DashboardSettings#getFlapWindowMinutes].
 	java.util.function.Supplier<DashboardSettings> settings = () -> Notifier.settings == null ? null : Notifier.settings.get();
 
-	/// The events that open, close or measure an issue, and a queue's depth.
-	static final List<String> TYPES = java.util.Arrays.asList(BladeEventTypes.QUEUE_DEPTH,
-			BladeEventTypes.ENDPOINT_DOWN, BladeEventTypes.ENDPOINT_UP, BladeEventTypes.REMOTE_DOWN,
+	/// The events that open, close or measure an issue.
+	static final List<String> TYPES = java.util.Arrays.asList(BladeEventTypes.ENDPOINT_DOWN, BladeEventTypes.ENDPOINT_UP, BladeEventTypes.REMOTE_DOWN,
 			BladeEventTypes.REMOTE_UP, BladeEventTypes.TRUNK_REGISTERED, BladeEventTypes.TRUNK_FAILED,
 			BladeEventTypes.TRUNK_UNREGISTERED, BladeEventTypes.PROBLEM_RAISED, BladeEventTypes.PROBLEM_CLEARED);
 
@@ -141,9 +137,6 @@ final class OpsFeed implements EventSubscriber.Handler {
 			}
 			break;
 		}
-		case BladeEventTypes.QUEUE_DEPTH:
-			queues.put(data.path("queue").asText() + "|" + node, stamped(event, data));
-			break;
 		default:
 			break;
 		}
@@ -173,7 +166,6 @@ final class OpsFeed implements EventSubscriber.Handler {
 		ObjectNode out = MAPPER.createObjectNode();
 		out.set("endpointsDown", array(endpointsDown));
 		out.set("trunksFailing", array(trunksFailing));
-		out.set("queues", array(queues));
 		out.set("problems", array(problems));
 		return out;
 	}

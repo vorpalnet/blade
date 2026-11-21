@@ -160,6 +160,7 @@ public class OpsServlet extends HttpServlet {
 		int nodes = 0;
 		try (HealthServlet.CloseableContext ctx = new HealthServlet.CloseableContext()) {
 			MBeanServer dr = (MBeanServer) ctx.lookup("java:comp/env/jmx/domainRuntime");
+			out.set("names", queueNames(dr));
 			for (ObjectName on : dr.queryNames(new ObjectName(QUEUE_METRICS), null)) {
 				Object json = HealthServlet.get(dr, on, "ReportJson");
 				if (!(json instanceof String)) {
@@ -195,6 +196,26 @@ public class OpsServlet extends HttpServlet {
 			out.put("longestMs", longest);
 		}
 		out.put("nodes", nodes);
+		return out;
+	}
+
+	/// Every queue the queue application runs, by name, from its running
+	/// configuration on each server (the `queues` of its Configuration MBean's
+	/// `currentJson`), sorted. The Traffic chart draws a line for each, idle
+	/// or not, so an empty queue reads as a flat line under its name.
+	private static com.fasterxml.jackson.databind.node.ArrayNode queueNames(MBeanServer dr) throws Exception {
+		java.util.Set<String> names = new java.util.TreeSet<>();
+		for (ObjectName on : dr.queryNames(new ObjectName("vorpal.blade:Type=Configuration,*"), null)) {
+			if (!"queue".equals(AppsServlet.unquote(on.getKeyProperty("Name")))) {
+				continue;
+			}
+			Object running = HealthServlet.get(dr, on, "CurrentJson");
+			if (running instanceof String) {
+				MAPPER.readTree((String) running).path("queues").fieldNames().forEachRemaining(names::add);
+			}
+		}
+		com.fasterxml.jackson.databind.node.ArrayNode out = MAPPER.createArrayNode();
+		names.forEach(out::add);
 		return out;
 	}
 }

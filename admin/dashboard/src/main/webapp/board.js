@@ -1258,7 +1258,7 @@
 
 	var OPS_WORDS = {
 		'org.vorpal.blade.endpoint.down': 'down', 'org.vorpal.blade.remote.down': 'cut off',
-		'org.vorpal.blade.trunk.failed': 'trunk down', 'org.vorpal.blade.queue.depth': 'queue',
+		'org.vorpal.blade.trunk.failed': 'trunk down',
 		'org.vorpal.blade.problem.raised': 'problem'
 	};
 	/* A problem raised as a warning (Problems.warn) reads as one: nothing has
@@ -1316,7 +1316,6 @@
 		case 'org.vorpal.blade.endpoint.down': return e.endpoint + (e.note ? ' · ' + e.note : '');
 		case 'org.vorpal.blade.remote.down': return (e.kind ? e.kind + ' ' : '') + e.remote + (e.application ? ' · ' + e.application : '') + (e.reason ? ' · ' + e.reason : '');
 		case 'org.vorpal.blade.trunk.failed': return e.gateway + ' · ' + (e.status || '') + ' ' + (e.reason || '');
-		case 'org.vorpal.blade.queue.depth': return e.queue + ' · ' + e.depth + ' waiting (low ' + e.low + ', high ' + e.high + ')';
 		case 'org.vorpal.blade.problem.raised': return (e.application ? e.application + ' · ' : '') + (e.summary || e.key);
 		default: return e.type;
 		}
@@ -1549,7 +1548,6 @@
 		case 'endpoint': e.endpoint = subject; e.note = detail; break;
 		case 'remote': e.remote = subject; e.reason = detail; break;
 		case 'trunk': e.gateway = subject; e.reason = detail; break;
-		case 'queue': e.queue = subject; break;
 		case 'problem': e.key = subject; e.summary = detail; break;
 		}
 		Object.keys(extra || {}).forEach(function (k) { if (extra[k] != null) e[k] = extra[k]; });
@@ -1633,20 +1631,6 @@
 					var last = 'since ' + opsWhen(e.time) + (e.until ? ', cleared ' + opsWhen(e.until) : e.gone ? ', never cleared' : ', still open');
 					return e.times > 1 ? C.fmt(e.times) + ' times · last ' + last : last;
 				});
-		});
-	}
-
-	function drawQueues(body) {
-		if (!opsAllowed(body)) return;
-		if (liveFeed()) {
-			var q = lastOps ? onServer(lastOps.queues.map(function (e) { e.type = 'org.vorpal.blade.queue.depth'; return e; })) : [];
-			return opsRows(body, q, function () { return 'queue'; }, 'No queue has held a caller since this server started listening.');
-		}
-		guard(D.ops && D.ops['ops.queues'], body, function (res) {
-			if (!res.rows.length) return C.message(body, 'empty', 'No queue held a caller at this time.');
-			fitTable(body, { columns: res.columns, rows: res.rows.map(function (r) {
-				return [r[0], r[1], r[2], r[3], r[4], r[5] == null ? 'n/a' : opsWhen(r[5])];
-			}) });
 		});
 	}
 
@@ -1833,6 +1817,32 @@
 		};
 	}
 
+	/* Traffic › Queues: a line per queue, the most callers it held waiting in
+	   each bucket across every server, on the call charts' own buckets. Every
+	   queue the queue app runs gets its line, idle or not: a flat line under
+	   its name says "nobody waited" faster than a sentence. A bucket the queue
+	   app reported nothing for held nobody, so it reads 0, not a gap. */
+	function drawQueueDepth(body) {
+		if (!RIGHTS.platform) return C.message(body, 'empty', 'Queues are not in your grant.');
+		guard(D.traffic && D.traffic['queues.depth'], body, function (res) {
+			var calls = D.traffic['calls.by-outcome'];
+			var buckets = rowsOf(calls).map(function (r) { return r[0]; });
+			var byQueue = {}, best = null;
+			var running = !remoteScope() && lastOps && lastOps.queuedNow && lastOps.queuedNow.names;
+			(running || []).forEach(function (name) { byQueue[name] = {}; });
+			res.rows.forEach(function (r) {
+				(byQueue[r[1]] = byQueue[r[1]] || {})[r[0]] = r[2];
+				if (!best || r[2] > best[2]) best = r;
+			});
+			P.traffic.sub.textContent = best ? 'busiest: ' + best[1] + ', ' + C.fmt(best[2]) + ' waiting · ' + when(best[0]) : 'no caller waited';
+			var series = Object.keys(byQueue).sort().map(function (queue) {
+				return { name: queue, values: buckets.map(function (b) { return [b, byQueue[queue][b] || 0]; }) };
+			});
+			if (!series.length) return C.message(body, 'empty', 'No queue application is running.');
+			C.multiLine(body, series, mergeOpts({ colors: LINE_COLORS() }, calls ? bucketPick(calls) : {}));
+		});
+	}
+
 	/* "busiest: Thu 00:00 · 28 calls", the bucket with the most calls started,
 	   in the viewer's zone, as the report's buckets already are. */
 	function busiest(res) {
@@ -1873,12 +1883,12 @@
 		},
 		traffic: function () {
 			var r = ['calls.by-outcome', 'calls.concurrent', 'calls.heatmap'];
-			if (RIGHTS.platform) r.push('platform.heap', 'platform.cpu');
+			if (RIGHTS.platform) r.push('platform.heap', 'platform.cpu', 'queues.depth');
 			return { r: r, q: rangeQuery() + scopeQuery() + (state.server ? '&server=' + encodeURIComponent(state.server) : '') };
 		},
 		ops: function () {
 			var r = RIGHTS.platform ? ['changes', 'ops.trunks'] : [];
-			if (RIGHTS.platform && !liveFeed()) r.push('ops.issues', 'ops.queues');
+			if (RIGHTS.platform && !liveFeed()) r.push('ops.issues');
 			return { r: r, q: sliceQuery() + scopeQuery() + serverQuery() };
 		},
 		apps: function () {
@@ -2101,6 +2111,7 @@
 					C.line(body, res.rows, mergeOpts({ name: 'peak', endLabel: false }, bucketPick(res)));
 				});
 			} },
+			{ key: 'queues', label: 'Queues', sub: 'most waiting per queue', tip: 'Callers waiting in the queue app, every server added up; click a time to narrow Operations to it', draw: drawQueueDepth },
 			{ key: 'heap', label: 'Heap', sub: 'highest per server', draw: perServer('platform.heap', 'Heap readings') },
 			{ key: 'cpu', label: 'CPU', sub: 'busiest minute per server', draw: perServer('platform.cpu', 'CPU readings') },
 			{ key: 'when', label: 'When', sub: 'weekday × hour', tip: 'Click an hour to narrow Operations to every such hour in the range', draw: function (body) {
@@ -2123,8 +2134,6 @@
 		P.ops.setViews([
 			{ key: 'issues', label: 'Issues', live: liveFeed,
 				sub: function () { return liveFeed() ? 'open now' : 'open at the end of the range'; }, tip: 'An issue stays until it is cleared', draw: drawIssues },
-			{ key: 'queues', label: 'Queues', live: liveFeed,
-				sub: function () { return liveFeed() ? 'last minute' : 'minutes with callers'; }, tip: 'Per node: the minutes each queue held callers', draw: drawQueues },
 			{ key: 'trunks', label: 'Trunks', sub: 'down or failing often first',
 				tip: 'Each trunk a gateway registers: its state and since when, how often it registered and failed in the range, and its last failure in words', draw: drawTrunks },
 			{ key: 'changes', label: 'Changes', sub: 'newest first', tip: 'Restarts and configuration changes; hover a row for each one and its time', draw: drawChanges }
@@ -2371,6 +2380,8 @@
 				else kpi('queued', q.calls, q.calls ? 'longest waiting ' + clock(q.longestMs / 1000) : 'none waiting');
 			}
 			if (liveFeed() && P.ops.current !== 'changes') P.ops.draw();
+			// The queue names come with it; the chart may have drawn before they did.
+			if (P.traffic.current === 'queues' && !P.traffic.queueNamesDrawn) { P.traffic.queueNamesDrawn = true; P.traffic.draw(); }
 		});
 	}
 

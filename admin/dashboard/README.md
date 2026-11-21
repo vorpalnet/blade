@@ -49,7 +49,8 @@ pools, the network map, the open issues) says "live" in its header. Operations i
 past comes from the database: Issues lists only what was still open when the range ended.
 An endpoint or trunk that goes down three times within an hour on one server is raised as
 flapping (`flapDowns`, `flapWindowMinutes`): its downs clear themselves, the flapping stays
-until an admin clears it. Queues gives each queue's busy minutes. Servers
+until an admin clears it. Traffic › Queues charts the most callers each queue held waiting,
+every server added up; the Queued now tile reads the queue app's gauges live. Servers
 › Bus says whether the board can be trusted: how fresh the stored events are, each
 subscription's backlog, and the events the bus parked, which an Admin or Operator deletes.
 Servers › Apps lists each application's state and framework build per server, and says when a

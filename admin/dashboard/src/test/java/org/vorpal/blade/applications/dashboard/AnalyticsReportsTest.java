@@ -611,11 +611,13 @@ class AnalyticsReportsTest {
 				.size(), "the causes never narrow to their own choice");
 	}
 
+	/// 11:00 held 3 on engine0 and 2 on engine1, 5 in all; 11:01 held 1. The
+	/// bucket holding both reads its busiest minute.
 	@Test
-	void aQueuesMinutesFoldIntoItsWindow() {
-		assertEquals(Arrays.asList(Arrays.asList("sales", "engine0", 2L, 3L, 0L,
-				Instant.parse("2026-10-03T11:01:00Z").toEpochMilli())),
-				reports.run("ops.queues", filter(7, false, "east-1")).rows);
+	void aQueueIsTheMostWaitingAcrossServersInEachBucket() {
+		AnalyticsReports.Filter week = filter(7, false, "east-1");
+		assertEquals(Arrays.asList(Arrays.asList(AnalyticsReports.bucket(Instant.parse("2026-10-03T11:00:00Z"), week),
+				"sales", 5L)), reports.run("queues.depth", week).rows);
 	}
 
 	// ── who sees what ─────────────────────────────────────────────────────

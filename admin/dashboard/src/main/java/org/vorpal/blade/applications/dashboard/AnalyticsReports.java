@@ -366,7 +366,7 @@ public class AnalyticsReports {
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
 			"health.publishing-daily", "health.stored", "health.database", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
-			"changes", "ops.issues", "ops.trunks", "ops.queues", "calls.list", "calls.causes", "calls.peers", "metrics.summary",
+			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "calls.causes", "calls.peers", "metrics.summary",
 			"metrics.counters", "metrics.timings", "risk.verdicts", "risk.calibration"));
 
 	// Lifecycle names as the views carry them: the short names, plus the camelCase
@@ -511,7 +511,7 @@ public class AnalyticsReports {
 			case "changes": return changes(em, f);
 			case "ops.issues": return opsIssues(em, f);
 			case "ops.trunks": return opsTrunks(em, f);
-			case "ops.queues": return opsQueues(em, f);
+			case "queues.depth": return queuesDepth(em, f);
 			case "calls.list": return callsList(em, f);
 			case "calls.causes": return callsCauses(em, f);
 			case "calls.peers": return callsPeers(em, f);
@@ -2425,36 +2425,28 @@ public class AnalyticsReports {
 		return t;
 	}
 
-	/// Each queue on each server over the window, from its minute reports
-	/// (`queueDepth`, published for each minute it held callers): how many
-	/// minutes it held anyone, the most waiting at once, and how many were
-	/// waiting at its last report. Busiest first.
-	private Table opsQueues(EntityManager em, Filter f) {
-		TypedQuery<Object[]> q = em.createQuery("SELECT o.occurredAt, o.subject, o.node, o.highWaiting, o.waitingNow"
-				+ " FROM OpsEventRow o WHERE " + sampled("o", "o.occurredAt", "o.node", f)
-				+ " AND o.eventType = 'queueDepth' ORDER BY o.occurredAt", Object[].class);
+	/// The most callers each queue held waiting, per bucket of the window,
+	/// across every server: the Traffic panel's Queues chart. The queue app
+	/// publishes `queueDepth` for each minute a queue held somebody, per
+	/// server, carrying that minute's `high`; the servers' highs in one minute
+	/// add up to the queue's, an upper bound when they peaked at different
+	/// seconds of it. A bucket's value is its busiest minute; a minute nothing
+	/// was published held nobody.
+	private Table queuesDepth(EntityManager em, Filter f) {
+		TypedQuery<Object[]> q = em.createQuery("SELECT o.occurredAt, o.subject, o.highWaiting FROM OpsEventRow o WHERE "
+				+ sampled("o", "o.occurredAt", "o.node", f) + " AND o.eventType = 'queueDepth'", Object[].class);
 		bindSampled(q, f);
-		Map<String, Object[]> byQueue = new LinkedHashMap<>();
+		Map<String, Map<Instant, Long>> perMinute = new TreeMap<>();
 		for (Object[] r : q.getResultList()) {
-			Instant at = instant(r[0]).toInstant();
-			if (!f.inSlice(at)) {
-				continue;
-			}
-			Object[] a = byQueue.computeIfAbsent(label(r[1]) + '|' + label(r[2]),
-					k -> new Object[] { label(r[1]), label(r[2]), 0L, 0L, null, null });
-			if (num(r[3]) > 0) {
-				a[2] = (Long) a[2] + 1;
-			}
-			a[3] = Math.max((Long) a[3], num(r[3]));
-			a[4] = r[4] == null ? null : num(r[4]);
-			a[5] = at.toEpochMilli();
+			Instant minute = instant(r[0]).toInstant().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+			perMinute.computeIfAbsent(label(r[1]), k -> new HashMap<>()).merge(minute, num(r[2]), Long::sum);
 		}
-		List<Object[]> rows = new ArrayList<>(byQueue.values());
-		rows.sort(Comparator.comparing((Object[] r) -> -(Long) r[2]).thenComparing(r -> (String) r[0]));
-		Table t = new Table("queue", "node", "busy minutes", "most waiting", "waiting at last report", "last report");
-		for (Object[] r : rows) {
-			t.row(r);
-		}
+		Table t = new Table(f.grain().column, "queue", "most waiting");
+		perMinute.forEach((queue, minutes) -> {
+			Map<String, Long> byBucket = new TreeMap<>();
+			minutes.forEach((minute, waiting) -> byBucket.merge(bucket(minute, f), waiting, Math::max));
+			byBucket.forEach((bucket, waiting) -> t.row(bucket, queue, waiting));
+		});
 		return t;
 	}
 
