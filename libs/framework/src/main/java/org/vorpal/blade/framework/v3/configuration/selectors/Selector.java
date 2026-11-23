@@ -176,6 +176,9 @@ public abstract class Selector implements Serializable {
 					// that advertises its own Contact IP is identified by the
 					// address the far end was told to use, with no knowledge of
 					// the carrier's source ranges required.
+					// When the SIP channel has a public address, a request that came
+					// in over it can report that public address here rather than the
+					// private one the channel listens on, so match both.
 					return request.getLocalAddr();
 
 				case "localPort":
