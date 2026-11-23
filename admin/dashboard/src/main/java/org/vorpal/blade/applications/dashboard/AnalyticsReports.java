@@ -2401,11 +2401,17 @@ public class AnalyticsReports {
 			String key = family + '|' + label(r[4]) + '|' + label(r[2]) + '|' + label(r[3]);
 			long at = instant(r[0]).getTime();
 			if (RAISES.containsKey(type)) {
-				open.computeIfAbsent(key, k -> {
-					Object[] issue = { BladeEventTypes.forEventName(type), r[4], r[2], r[3], r[5], at, null, r[6], r[7] };
+				Object[] issue = open.get(key);
+				if (issue == null) {
+					issue = new Object[] { BladeEventTypes.forEventName(type), r[4], r[2], r[3], r[5], at, null, r[6], r[7] };
 					issues.add(issue);
-					return issue;
-				});
+					open.put(key, issue);
+				} else if (r[5] != null) {
+					// Raised again while open: the same issue, said as it is now
+					// ("1 event parked", not the "2" of the first raise). It stays
+					// open from the first.
+					issue[4] = r[5];
+				}
 			} else {
 				Object[] issue = open.remove(key);
 				if (issue != null) {

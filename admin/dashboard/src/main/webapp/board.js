@@ -854,7 +854,7 @@
 			var rows = res.rows.map(function (r) {
 				return { domain: r[col('domain')], server: r[col('server')], state: r[col('state')], heap: r[col('peak heap %')],
 					cpu: r[col('peak cpu %')], restarts: r[col('restarts')], stuck: r[col('most stuck threads')],
-					refused: r[col('refused')] };
+					refused: r[col('refused')], sampled: r[col('last sample')] };
 			});
 			if (!rows.length) return C.message(body, 'empty', 'No server samples in this range.');
 			rows.sort(byDomainThenName);
@@ -864,10 +864,22 @@
 				['cpu', 'the busiest minute in the range'], ['restarts'], ['stuck', 'the most threads stuck at once']]);
 			list.appendChild(head);
 			var shownDomain;
+			/* A range that ends now: this domain's servers show the state they
+			   are in now, read live. Their last sample says how they stood when
+			   they last reported, which for a server shut down is the minute it
+			   was going down ("FORCE_SHUTTING_DOWN"), never that it is down. */
+			var endsNow = rangeEnd() >= Date.now() - 120000;
 			rows.forEach(function (n) {
 				if (n.domain !== shownDomain) { shownDomain = n.domain; domainRow(list, n.domain, n.domain === localDomain ? 'this domain' : ''); }
 				var row = el('div', 'srv__row');
-				var st = el('span', 'srv__state ' + stateClass(n)); st.appendChild(el('i')); st.appendChild(document.createTextNode(stateWord(n)));
+				var shown = n, why = n.sampled ? 'Last sample in the range, ' + stampText(n.sampled) + ': ' + stateWord(n) + '.' : '';
+				var live = endsNow && n.domain === localDomain && lastNodes.filter(function (x) { return x.server === n.server; })[0];
+				if (live && stateWord(live) !== stateWord(n)) {
+					shown = live;
+					why = (stateWord(live) === 'SHUTDOWN' ? 'shut down' : stateWord(live).toLowerCase().replace(/_/g, ' ')) + ' now. ' + why;
+				}
+				var st = el('span', 'srv__state ' + stateClass(shown)); st.appendChild(el('i')); st.appendChild(document.createTextNode(stateWord(shown)));
+				if (why) st.title = why.charAt(0).toUpperCase() + why.slice(1);
 				row.appendChild(st);
 				serverName(row, n);
 				row.appendChild(heapCell(n.heap == null ? null : Math.round(n.heap), n.heap == null ? 'n/a' : Math.round(n.heap) + '%'));
@@ -1010,13 +1022,17 @@
 			pub.rows.forEach(function (r) {
 				total += r[pc('events published')] || 0;
 				refused += r[pc('publishes failed')] || 0;
-				if ((r[pc('publishes failed')] || 0) > 0 || (r[pc('mean send ms')] || 0) >= 1) slow.push(r);
+				/* Slow only over enough sends to be a measure: an application's
+				   first sends after a start open its connection to the bus, so a
+				   mean over a handful of them read 1–2 ms for 28 applications at
+				   once after a redeploy. A refusal always counts. */
+				if ((r[pc('publishes failed')] || 0) > 0 || ((r[pc('events published')] || 0) >= 20 && (r[pc('mean send ms')] || 0) >= 1)) slow.push(r);
 			});
 			var pl = el('p', 'bus__line' + (slow.length ? ' bus__line--bad' : ''));
 			pl.appendChild(el('span', 'bus__word', refused ? 'REFUSED' : slow.length ? 'SLOW' : 'PUBLISHING'));
 			pl.appendChild(document.createTextNode(C.fmt(total) + ' events published in the last hour by ' + pub.rows.length
 				+ (pub.rows.length === 1 ? ' application' : ' applications') + (refused ? ', ' + C.fmt(refused) + ' refused by the bus (each one lost)' : '')
-				+ (slow.length ? '' : '; every send under 1 ms on average.')));
+				+ (slow.length ? '' : '; no application slow to send (under 1 ms on average over 20 sends or more).')));
 			pl.title = 'A send holds the publishing thread, for a call event the SIP container\'s. Under 1 ms means the broker keeps up; applications built before sends were timed show no time.';
 			box.appendChild(pl);
 			if (slow.length) {
@@ -1279,8 +1295,11 @@
 		case 'org.vorpal.blade.problem.raised':
 			if (!/^\/blade\/[\w-]/.test(e.open || '')) return null;
 			var where = e.open.split('/')[2];
+			/* The settings page names whose settings they are (?schema=options),
+			   which is not always who raised it (a flap is raised by this board). */
+			var schema = /[?&]schema=([\w-]+)/.exec(e.open);
 			return { href: e.open, target: 'blade-' + where,
-				app: where === 'configurator' ? (e.application || 'its') + ' settings' : (e.application || 'its') + ' admin page' };
+				app: where === 'configurator' ? ((schema && schema[1]) || e.application || 'its') + ' settings' : (e.application || 'its') + ' admin page' };
 		case 'org.vorpal.blade.endpoint.down':
 			return L.to('endpoint', { endpoint: e.endpoint });
 		case 'org.vorpal.blade.trunk.failed':
@@ -1429,8 +1448,20 @@
 	   pages that can say more, and for events parked on the bus the events
 	   themselves. Left to right: the row is chosen in Operations, its detail
 	   reads in the next panel. */
+	/* A flap is raised by this dashboard on AdminServer, about something
+	   else: its key says what ("flapping:problem:options/overload:engine0").
+	   The detail names that, and opens that server's log and that
+	   application's settings, not the dashboard's. */
+	function flapOf(e) {
+		var m = /^flapping:(\w+):(.*):([^:]+)$/.exec(e.key || '');
+		if (!m) return null;
+		var slash = m[1] === 'problem' ? m[2].indexOf('/') : -1;
+		return { kind: m[1], node: m[3], app: slash > 0 ? m[2].slice(0, slash) : null,
+			subject: slash > 0 ? m[2].slice(slash + 1) : m[2] };
+	}
+
 	function drawEventDetail(body, e) {
-		var w = opsWord(e), at = e.time ? new Date(e.time).getTime() : null;
+		var w = opsWord(e), at = e.time ? new Date(e.time).getTime() : null, flap = flapOf(e);
 		var box = el('div', 'evd');
 		var head = el('p', 'evd__head');
 		head.appendChild(el('span', 'ops-row__what' + (OPS_BAD[w] ? ' bad' : ''), w));
@@ -1441,8 +1472,13 @@
 		var facts = el('dl', 'evd__facts');
 		var fact = function (k, v) { if (v == null || v === '') return; facts.appendChild(el('dt', '', k)); facts.appendChild(el('dd', '', String(v))); };
 		var stamp = function (ms) { return new Date(ms).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }); };
-		fact('application', e.application);
-		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised on' : 'server', e.node);
+		if (flap) {
+			fact('about', flap.subject + (flap.app ? ' from ' + flap.app : '') + ' on ' + flap.node);
+			fact('watched by', e.application + ' on ' + e.node);
+		} else {
+			fact('application', e.application);
+			fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised on' : 'server', e.node);
+		}
 		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised' : 'when', at == null ? null : stamp(at));
 		if (e.until) fact('until', stamp(new Date(e.until).getTime()));
 		else if (at != null && liveFeed()) fact('open for', clock((Date.now() - at) / 1000));
@@ -1453,14 +1489,16 @@
 		fact('endpoint', e.endpoint);
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
-		if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
+		if (e.gone && flap) box.appendChild(el('p', 'evd__clears', 'Open until you clear it. The live count started over when this board last restarted, so it shows again here only if it keeps happening.'));
+		else if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
 		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
 		if (clearable) box.appendChild(el('p', 'evd__clears', 'Clear closes it now. ' + reappears(e)));
 		/* The server's log at that moment first: it says why, whatever the
 		   issue. Then the page that fixes it, when there is one. */
-		var more = el('p', 'evd__links'), link = solveLink(e);
-		var log = e.node ? L.to('log', { server: e.node, at: at, q: e.endpoint || e.gateway || null }) : null;
-		[log && { href: log.href, target: log.target, app: e.node + "'s server log at that time" }, link].forEach(function (l) {
+		var more = el('p', 'evd__links'), link = solveLink(flap && flap.app ? Object.assign({}, e, { application: flap.app }) : e);
+		var node = flap ? flap.node : e.node;
+		var log = node ? L.to('log', { server: node, at: at, q: e.endpoint || e.gateway || null }) : null;
+		[log && { href: log.href, target: log.target, app: node + "'s server log at that time" }, link].forEach(function (l) {
 			if (!l) return;
 			var a = el('a', 'evd__link', 'Open ' + l.app + ' ↗');
 			a.href = l.href; a.target = l.target;
@@ -1486,6 +1524,7 @@
 	   beside who cleared it. */
 	/* What brings a cleared issue back. */
 	function reappears(e) {
+		if (/^flapping:problem:/.test(e.key || '')) return 'If it keeps happening, it shows again as flapping.';
 		if (/^flapping:/.test(e.key || '')) return 'If it keeps going down, it shows again as flapping.';
 		return 'If it is still wrong, it shows again when ' + (e.application || e.appName || 'its application') + ' next reports it.';
 	}
@@ -1932,7 +1971,7 @@
 		var med = cell(ds, 'median');
 		kpi('duration', clock(med), med == null ? '' : 'average ' + clock(cell(ds, 'average')) + ' · longest ' + clock(cell(ds, 'longest')));
 		var flagged = cell(rs, 'calls flagged');
-		kpi('flagged', flagged, C.fmt(cell(rs, 'calls assessed')) + ' assessed', flagged > 0);
+		kpi('flagged', flagged, C.fmt(cell(rs, 'calls assessed')) + ' assessed · flagged = held at suspect', flagged > 0);
 	}
 
 	function loadAnalytics() {
@@ -2284,7 +2323,7 @@
 					C.bar(body, res.rows);
 				});
 			} },
-			{ key: 'flagged', label: 'Flagged', sub: 'highest score first', fetch: function () { loadGroup('calls'); },
+			{ key: 'flagged', label: 'Watched', sub: 'reached watch or suspect, highest score first', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
 					// Four columns fit a third of the screen; the full report has the rest.
 					guard(D.calls && D.calls['highrisk.calls'], body, function (res) {
@@ -2318,13 +2357,20 @@
 			var named = r.domain && !localDomain;
 			if (r.domain) localDomain = r.domain;
 			serverKpis();
-			if (named || isLive() || P.cluster.current === 'jdbc') P.cluster.draw();
+			/* Servers over a past range shows this domain's servers as they are
+			   now (drawServersPast), so it is drawn again once that is known. */
+			if (named || isLive() || P.cluster.current === 'jdbc' || P.cluster.current === 'servers') P.cluster.draw();
 		});
 	}
 
 	/* Servers running and SIP sessions, over the servers in scope. */
 	function serverKpis() {
 		if (!RIGHTS.platform) return;
+		/* Until /health answers (two seconds or more while Node Manager is read),
+		   only servers that send samples are known, and a server shut down sends
+		   none: the tile read "3 / 3 all running" with two engines down. It keeps
+		   the page's "…" meanwhile; kpi(null) would say "n/a". */
+		if (!localDomain) return;
 		var nodes = visibleServers(), running = 0, trouble = false, byState = {};
 		nodes.forEach(function (n) {
 			var w = stateWord(n);

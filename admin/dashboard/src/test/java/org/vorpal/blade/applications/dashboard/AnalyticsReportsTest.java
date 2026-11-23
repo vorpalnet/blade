@@ -574,6 +574,9 @@ class AnalyticsReportsTest {
 		assertEquals(Instant.parse("2026-10-03T09:20:00Z").toEpochMilli(), week.rows.get(1).get(6));
 		assertEquals(null, week.rows.get(0).get(6), "the trunk never came back");
 		assertEquals("/blade/configurator/", week.rows.get(2).get(7));
+		assertEquals("Prompt files missing: 3", week.rows.get(2).get(4), "a problem raised again says it as it is now");
+		assertEquals(Instant.parse("2026-09-20T08:00:00Z").toEpochMilli(), week.rows.get(2).get(5),
+				"and is open since the first raise");
 		assertEquals(null, week.rows.get(2).get(8), "a problem, not a warning");
 		assertEquals(Arrays.asList("flowroute", "prompts"), reports.run("ops.issues", filter(0, false, "east-1")).rows
 				.stream().map(r -> r.get(1)).collect(java.util.stream.Collectors.toList()),

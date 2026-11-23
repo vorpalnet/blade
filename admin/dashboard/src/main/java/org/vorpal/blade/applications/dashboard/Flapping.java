@@ -22,17 +22,18 @@ final class Flapping {
 
 	private final Map<String, ArrayDeque<Long>> downs = new ConcurrentHashMap<>();
 
-	/// A new Down for `key` at `at`. True when it makes `threshold` Downs
-	/// within `windowMs`: the moment to raise the flap, and every Down after
-	/// it while it keeps flapping, which only restates the raise.
-	boolean down(String key, long at, int threshold, long windowMs) {
+	/// A new Down for `key` at `at`: how many there have been within
+	/// `windowMs`, this one included. At the threshold the flap is raised;
+	/// each one after it, while it keeps flapping, restates the raise with
+	/// the count as it is now.
+	int down(String key, long at, long windowMs) {
 		ArrayDeque<Long> times = downs.computeIfAbsent(key, k -> new ArrayDeque<>());
 		synchronized (times) {
 			times.addLast(at);
 			while (!times.isEmpty() && times.peekFirst() <= at - windowMs) {
 				times.removeFirst();
 			}
-			return times.size() >= threshold;
+			return times.size();
 		}
 	}
 

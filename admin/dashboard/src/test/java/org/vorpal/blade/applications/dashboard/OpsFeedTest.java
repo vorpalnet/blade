@@ -123,6 +123,41 @@ class OpsFeedTest {
 		assertEquals(java.util.List.of(key), raised, "and three more bring it back");
 	}
 
+	/// Overload on engine0 raised and cleared by its application three times in
+	/// the hour: gone from Issues between times, so it is raised as flapping,
+	/// saying what the problem said. Raised again without a clear (this board
+	/// restarted, or the problem restated) is not a cycle.
+	@Test
+	void aProblemThatKeepsComingAndGoingIsFlapping() {
+		OpsFeed feed = new OpsFeed();
+		java.util.Map<String, String> raised = new java.util.LinkedHashMap<>();
+		feed.raise = (key, summary, open) -> raised.put(key, summary);
+		feed.settings = () -> null;
+		long t0 = java.time.Instant.parse("2026-11-22T10:53:00Z").toEpochMilli();
+		java.util.function.BiConsumer<String, Long> at = (type, ms) -> {
+			ObjectNode data = MAPPER.createObjectNode();
+			data.put("key", "overload").put("application", "options").put("node", "engine0")
+					.put("summary", "Refusing new calls: SIP messages taking 200 ms or more");
+			CloudEvent e = CloudEvent.create(type, "/blade/test", "overload", data);
+			e.setTime(java.time.Instant.ofEpochMilli(ms).toString());
+			feed.apply(e);
+		};
+		at.accept(BladeEventTypes.PROBLEM_RAISED, t0);
+		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 10_000); // restated, not a cycle
+		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 40_000);
+		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 120_000);
+		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 160_000);
+		assertTrue(raised.isEmpty(), "twice is not flapping");
+		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 600_000);
+		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 640_000);
+		String summary = raised.get("flapping:problem:options/overload:engine0");
+		assertTrue(summary != null && summary.contains("was raised and cleared 3 times")
+				&& summary.contains("last: Refusing new calls"), String.valueOf(summary));
+		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 700_000);
+		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 740_000);
+		assertTrue(raised.get("flapping:problem:options/overload:engine0").contains("4 times"), "restated as it is now");
+	}
+
 	@Test
 	void downsSpreadWiderThanTheWindowAreNotFlapping() {
 		OpsFeed feed = new OpsFeed();

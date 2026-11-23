@@ -43,18 +43,20 @@ opens the same view.
 minute. A custom range takes a start and an end, read in the board's time zone, and can
 take a while over a long span. Charts cut the range into minutes, quarter-hours, hours
 or days by its length. Every panel shows the range, Servers included: over a past range
-it shows each server's last state, its peak heap and CPU, its restarts and its most
-stuck threads, from the minute samples. A view that can only show now (the connection
+it shows each server's state (as it is now, when the range ends now), its peak heap
+and CPU, its restarts and its most stuck threads, from the minute samples. A view that can only show now (the connection
 pools, the network map, the open issues) says "live" in its header. Operations in the
 past comes from the database: Issues lists only what was still open when the range ended.
-An endpoint or trunk that goes down three times within an hour on one server is raised as
-flapping (`flapDowns`, `flapWindowMinutes`): its downs clear themselves, the flapping stays
-until an admin clears it. Traffic › Queues charts the most callers each queue held waiting,
+An endpoint or trunk that goes down three times within an hour on one server, or a problem
+its application raises and clears three times (overload), is raised as flapping
+(`flapDowns`, `flapWindowMinutes`): the downs clear themselves, the flapping stays until an
+admin clears it. Traffic › Queues charts the most callers each queue held waiting,
 every server added up; the Queued now tile reads the queue app's gauges live. Servers
 › Bus says whether the board can be trusted: how fresh the stored events are, each
 subscription's backlog, and the events the bus parked, which an Admin or Operator deletes.
 Servers › Apps lists each application's state and framework build per server, and says when a
-server's metaspace has grown enough from redeploys that a restart would pay. It also
+server's metaspace has grown enough from redeploys that a restart would pay; a server past
+`metaspaceCeilingPercent` of its maximum is also raised under Issues, since its next class load fails. It also
 says whether each application runs its configuration file, and how long each TLS certificate has
 left. Operations › Trunks and Applications › Downstream follow each trunk and each server the
 calls were sent to over the range. Calls finds a phone number's calls; Servers ›
@@ -135,7 +137,9 @@ Recordings app reads. It starts out granting it to the four WebLogic administrat
 signed in through WebLogic (`signIn: weblogic`): an identity domain's own `Administrators`
 group is the cloud account's administrators, not these. A second rule grants it to the group
 `Admin` however it signed in, the identity domain's group for BLADE's Admin role. Each
-look at individual calls is recorded as a `dashboard.viewed` event.
+look at individual calls is recorded as a `dashboard.viewed` event: a board left open records
+its call list once an hour, not at every refresh; a new range, narrowing or number search is
+recorded at once.
 
 **Reports** (`/blade/dashboard/report.html?r=<report>`): a panel's title opens its
 full report, queried live, with a date range, a domain selector, an account search and an "Include

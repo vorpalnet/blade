@@ -116,6 +116,7 @@ final class AppSampling implements Runnable {
 			DashboardSettings settings = this.settings == null ? null : this.settings.get();
 			Certificates.refresh(dr, settings == null ? 30 : settings.getCertificateWarningDays(), now);
 			parked(dr);
+			MetaspaceCeiling.check(dr, settings == null ? 75 : settings.getMetaspaceCeilingPercent());
 			StuckThreads.check(dr);
 		} catch (Throwable t) {
 			logger.log(Level.WARNING, "application sampling pass failed", t);
@@ -323,6 +324,16 @@ final class AppSampling implements Runnable {
 				long started = HealthServlet.lng(dr, sr, "ActivationTime");
 				if (started <= 0) {
 					continue; // no start time, no way to tell a restart: skip the look
+				}
+				if (!"RUNNING".equals(HealthServlet.str(dr, sr, "State"))) {
+					// Shutting down (or not yet up): its SIP and App Router MBeans
+					// are going away, and a counter read as zero looked like a
+					// restart, so a force shutdown was recorded as two of them.
+					// Its state and heap are published; its counters are left out
+					// of the running totals, so its next start is the restart.
+					publishServer(dr, sr, sip, false, new AppSampler.Delta("", name, null, 60,
+							java.util.Collections.emptyMap(), false), cpuPct(dr, name, now));
+					continue;
 				}
 				Map<String, Long> totals = new LinkedHashMap<>();
 				totals.put("received", reading(dr, sip, "MessagesReceived"));

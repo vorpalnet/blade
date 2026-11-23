@@ -181,16 +181,27 @@ public class AnalyticsServlet extends HttpServlet {
 	}
 
 	/// The audit record: who saw individual calls or what was said, or was
-	/// refused them. Counts, durations and bands are not recorded, so a board
-	/// left open does not write a row a minute; anything that identifies a
-	/// call or a caller is.
+	/// refused them. Counts, durations and bands are not recorded; anything that
+	/// identifies a call or a caller is.
+	///
+	/// Once per viewer and identical request per [AuditOnce#REPEAT_MS]. The board
+	/// asks for its call list again every minute, and recording each refresh
+	/// wrote 60 identical rows an hour for every board left open on its first
+	/// view, which buried the looks the record exists for. A new range,
+	/// narrowing or report is a new request and recorded at once; a number
+	/// search and a refusal are recorded every time.
 	private static void audit(HttpServletRequest req, AnalyticsReports.Filter filter, List<String> shown,
 			List<String> refused) {
 		if (shown.isEmpty() && refused.isEmpty()) {
 			return;
 		}
+		String viewer = req.getRemoteUser() == null ? "(anonymous)" : req.getRemoteUser();
+		if (filter.number == null && refused.isEmpty() && !AuditOnce.firstLook(viewer + "|" + String.join(",", shown) + "|"
+				+ (filter.access == null ? "" : filter.access.key()) + "|" + req.getQueryString(), System.currentTimeMillis())) {
+			return;
+		}
 		Events.publish((Long) null, null, BladeEventTypes.DASHBOARD_VIEWED, data -> data
-				.put("viewer", req.getRemoteUser() == null ? "(anonymous)" : req.getRemoteUser())
+				.put("viewer", viewer)
 				.put("reports", String.join(",", shown))
 				.put("days", filter.days)
 				.put("forDomain", filter.domain)

@@ -22,7 +22,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// own view. A service
 /// cut off by a breaker (`remote.down`) only sends a notice: [OpsServlet]
 /// reads which breakers are open now from the applications themselves. An
-/// endpoint or trunk that keeps going down is raised as flapping ([Flapping]).
+/// endpoint or trunk that keeps going down, or a problem its application keeps
+/// raising and clearing, is raised as flapping ([Flapping]).
 ///
 /// Held in memory on this server only, fed by a subscription
 /// `DashboardSettingsStartup` opens once the settings exist. Live, not durable:
@@ -91,7 +92,7 @@ final class OpsFeed implements EventSubscriber.Handler {
 		case BladeEventTypes.ENDPOINT_DOWN:
 			if (endpointsDown.put(data.path("endpoint").asText() + "|" + node, stamped(event, data)) == null) {
 				Notifier.notify("endpoint", true, data.path("endpoint").asText(), node, data.path("note").asText(null));
-				flapped(event, "endpoint", data.path("endpoint").asText(), node, "/blade/configurator/configurator.html?schema=proxy-balancer");
+				flapped(event, "endpoint", data.path("endpoint").asText(), node, "/blade/configurator/configurator.html?schema=proxy-balancer", null);
 			}
 			break;
 		case BladeEventTypes.ENDPOINT_UP:
@@ -103,7 +104,7 @@ final class OpsFeed implements EventSubscriber.Handler {
 			if (trunksFailing.put(data.path("gateway").asText() + "|" + node, stamped(event, data)) == null) {
 				Notifier.notify("trunk", true, data.path("gateway").asText(), node,
 						(data.hasNonNull("status") ? data.path("status").asText() + " " : "") + data.path("reason").asText(""));
-				flapped(event, "trunk", data.path("gateway").asText(), node, "/blade/configurator/configurator.html?schema=gateway");
+				flapped(event, "trunk", data.path("gateway").asText(), node, "/blade/configurator/configurator.html?schema=gateway", null);
 			}
 			break;
 		case BladeEventTypes.TRUNK_REGISTERED:
@@ -134,6 +135,21 @@ final class OpsFeed implements EventSubscriber.Handler {
 			}
 			if (was != null) {
 				Notifier.notify(notifyKind(was), false, data.path("key").asText(), node, null);
+				// A problem its application raises and clears by itself
+				// (overload) is gone from Issues between times; raised and
+				// cleared often, it is flapping. Counted on the clear, so a
+				// problem restated after this dashboard restarts is not a
+				// cycle, and a flap is never counted as one.
+				// The subject is `application/key`: the flap is raised by this
+				// dashboard, so the key carries whose problem it is, and the
+				// board opens that application's settings and that server's log.
+				if (!data.path("key").asText("").startsWith("flapping:")) {
+					String app = was.path("application").asText("");
+					String open = was.hasNonNull("open") ? was.path("open").asText()
+							: app.isEmpty() ? null : "/blade/configurator/configurator.html?schema=" + app;
+					flapped(event, "problem", (app.isEmpty() ? "" : app + "/") + data.path("key").asText(), node, open,
+							was.path("summary").asText(null));
+				}
 			}
 			break;
 		}
@@ -142,9 +158,11 @@ final class OpsFeed implements EventSubscriber.Handler {
 		}
 	}
 
-	/// A new Down: raise the flap once it is the threshold's within the window,
-	/// and restate it on each Down after that.
-	private void flapped(CloudEvent event, String kind, String subject, String node, String open) {
+	/// A new Down, or a new raise of a problem: raise the flap once it is the
+	/// threshold's within the window, and restate it on each one after that.
+	/// `last` is what the problem said this time, so the flap says what keeps
+	/// happening.
+	private void flapped(CloudEvent event, String kind, String subject, String node, String open, String last) {
 		DashboardSettings s = settings.get();
 		int downs = s == null ? 3 : s.getFlapDowns();
 		int minutes = s == null ? 60 : s.getFlapWindowMinutes();
@@ -155,9 +173,14 @@ final class OpsFeed implements EventSubscriber.Handler {
 			at = System.currentTimeMillis();
 		}
 		String key = Flapping.problemKey(kind, subject, node);
-		if (flapping.down(key, at, downs, minutes * 60_000L)) {
-			raise.raise(key, subject + " on " + node + " went down " + downs + " times in " + minutes
-					+ " minutes. It stays here until you clear it, and comes back if it keeps going down.", open);
+		int times = flapping.down(key, at, minutes * 60_000L);
+		if (times >= downs) {
+			boolean problem = "problem".equals(kind);
+			int slash = problem ? subject.indexOf('/') : -1;
+			String named = slash > 0 ? subject.substring(slash + 1) + " from " + subject.substring(0, slash) : subject;
+			raise.raise(key, named + " on " + node + (problem ? " was raised and cleared " : " went down ") + times + " times in "
+					+ minutes + " minutes" + (last == null ? "" : ", last: " + last) + ". It stays here until you clear it,"
+					+ " and comes back if it" + (problem ? " keeps happening." : " keeps going down."), open);
 		}
 	}
 

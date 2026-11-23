@@ -169,15 +169,30 @@ public class HealthServlet extends HttpServlet {
 	/// Name to lifecycle state of each defined server not in `up`, from the
 	/// domain's ServerLifeCycleRuntimes: one per server the domain defines,
 	/// dynamic ones included, whether or not it runs.
+	///
+	/// **Read at most once a minute per server.** The state of a server that
+	/// is not running comes from its machine's Node Manager, a new connection
+	/// each time, about three seconds apiece on the rig. Read on every poll
+	/// from every open board, it held `/health` for six seconds and more with
+	/// two servers shut down, and kept Node Manager busy without a pause. A
+	/// server that starts shows up in `up` and is not read here at all.
 	private static Map<String, String> notRunning(MBeanServer dr, java.util.Set<String> up) {
 		Map<String, String> out = new java.util.TreeMap<>();
+		long now = System.currentTimeMillis();
 		try {
 			ObjectName domainRuntime = obj(dr, new ObjectName(DRS), "DomainRuntime");
 			ObjectName[] lcs = (ObjectName[]) dr.getAttribute(domainRuntime, "ServerLifeCycleRuntimes");
 			for (ObjectName lc : lcs) {
 				String name = str(dr, lc, "Name");
 				if (name != null && !up.contains(name)) {
-					String state = str(dr, lc, "State");
+					Object[] seen = DOWN_STATES.get(name);
+					String state;
+					if (seen != null && now - (Long) seen[1] < 60_000L) {
+						state = (String) seen[0];
+					} else {
+						state = str(dr, lc, "State");
+						DOWN_STATES.put(name, new Object[] { state, now });
+					}
 					out.put(name, state == null ? "UNKNOWN" : state);
 				}
 			}
@@ -186,6 +201,9 @@ public class HealthServlet extends HttpServlet {
 		}
 		return out;
 	}
+
+	/// Server name → its lifecycle state when last read and when ([#notRunning]).
+	private static final Map<String, Object[]> DOWN_STATES = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/// `server|pool` → the failure total last read and when it last rose.
 	private static final Map<String, long[]> JDBC_FAILURES = new java.util.concurrent.ConcurrentHashMap<>();
