@@ -8,7 +8,9 @@ import java.util.Map;
 
 import org.vorpal.blade.framework.v3.configuration.ClusterMembership;
 import org.vorpal.blade.framework.v3.configuration.ConfigFiles;
+import org.vorpal.blade.framework.v2.config.SettingsManager;
 import org.vorpal.blade.framework.v3.net.NetworkSite;
+import org.vorpal.blade.framework.v3.net.ServerSites;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -47,5 +49,29 @@ final class DashboardSites {
 		if (sites == null || !sites.isArray()) return new ArrayList<>();
 		return mapper.convertValue(sites, new TypeReference<List<NetworkSite>>() {
 		});
+	}
+
+	/// The sites with this domain's servers that none names added where they
+	/// were located ([ServerSites]), the same places the dashboard's map
+	/// draws them.
+	static List<NetworkSite> withServers(String analyticsDataSource) throws IOException {
+		List<NetworkSite> sites = read();
+		try {
+			javax.naming.InitialContext ctx = new javax.naming.InitialContext();
+			try {
+				javax.management.MBeanServer dr = (javax.management.MBeanServer) ctx.lookup("java:comp/env/jmx/domainRuntime");
+				javax.sql.DataSource ds = null;
+				try {
+					ds = (javax.sql.DataSource) ctx.lookup(analyticsDataSource);
+				} catch (javax.naming.NamingException noAnalytics) {
+					// Servers are placed only once their addresses are located.
+				}
+				return ServerSites.complete(sites, dr, ds, SettingsManager.getDomainName());
+			} finally {
+				ctx.close();
+			}
+		} catch (javax.naming.NamingException e) {
+			return sites;
+		}
 	}
 }

@@ -194,6 +194,11 @@ looked up in a geo-IP file on the AdminServer's disk and drawn at its city, name
 "(located)". Trace's Route tab records and places the hops of the calls it shows the same
 way. A site in `sites` always claims first.
 
+This domain's own servers need no site either. A server no site names is located by its
+public addresses (a SIP channel's public address, its listen address) and drawn on a
+`cluster` site named for the domain, or on a written site within 50 km of it; servers
+with only private addresses join it. Write a site only to name the place or pin it.
+
 Each located address also gets the network that owns it (its autonomous system, such as
 AS14618 Amazon.com, Inc.) and its reverse DNS name; Trace's Route tab shows them when a
 place is clicked. The geo-IP files are DB-IP's free IP to City Lite and IP to ASN Lite, in

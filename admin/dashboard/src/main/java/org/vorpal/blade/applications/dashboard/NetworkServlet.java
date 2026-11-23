@@ -1,6 +1,7 @@
 package org.vorpal.blade.applications.dashboard;
 
 import org.vorpal.blade.framework.v3.net.NetworkSite;
+import org.vorpal.blade.framework.v3.net.ServerSites;
 import org.vorpal.blade.framework.v3.net.SiteAddresses;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -111,7 +112,6 @@ public class NetworkServlet extends HttpServlet {
 		DashboardSettings settings = DashboardSettingsStartup.settings(getServletContext());
 		List<NetworkSite> sites = settings == null ? new ArrayList<>() : settings.getSites();
 		int window = settings == null ? 15 : settings.getNetworkWindowMinutes();
-		refreshAnalytics(settings, sites, window);
 
 		ObjectNode out;
 		JsonNode bus = null;
@@ -119,12 +119,21 @@ public class NetworkServlet extends HttpServlet {
 		Map<String, String> datasourceHosts = new java.util.LinkedHashMap<>();
 		try (HealthServlet.CloseableContext ctx = new HealthServlet.CloseableContext()) {
 			MBeanServer dr = (MBeanServer) ctx.lookup("java:comp/env/jmx/domainRuntime");
+			// The servers no written site names, placed where they were located.
+			javax.sql.DataSource ds = null;
+			try {
+				ds = (javax.sql.DataSource) ctx.lookup(settings == null ? "jdbc/BladeAnalytics" : settings.getAnalyticsDataSource());
+			} catch (Exception noAnalytics) {
+				// Servers are placed only once their addresses are located.
+			}
+			sites = ServerSites.complete(sites, dr, ds, SettingsManager.getDomainName());
 			bus = bus(dr);
 			datasourceHosts = datasourceHosts(dr);
 			remotes = remotes(dr);
 		} catch (Exception e) {
 			logger.log(Level.FINE, "bus or datasource read failed", e);
 		}
+		refreshAnalytics(settings, sites, window);
 		out = NetworkMap.assemble(sites, balancerViews(), OpsFeed.FEED.snapshot().path("trunksFailing"), origins,
 				failures, window, settings == null ? 3 : settings.getNetworkFailingCalls(), datasourceHosts, bus, remotes);
 		locate(settings, sites, out.path("unplaced"));

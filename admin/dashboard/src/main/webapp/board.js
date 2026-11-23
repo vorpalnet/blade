@@ -654,7 +654,7 @@
 		if (n.drained) return 'state-draining';
 		switch (stateWord(n)) {
 			case 'RUNNING': return 'state-running';
-			case 'SHUTDOWN': case 'FAILED': case 'FORCE_SHUTTING_DOWN': return 'state-down';
+			case 'SHUTDOWN': case 'FAILED': case 'FORCE_SHUTTING_DOWN': case 'REMOVED': return 'state-down';
 			default: return 'state-starting';
 		}
 	}
@@ -874,7 +874,13 @@
 				var row = el('div', 'srv__row');
 				var shown = n, why = n.sampled ? 'Last sample in the range, ' + stampText(n.sampled) + ': ' + stateWord(n) + '.' : '';
 				var live = endsNow && n.domain === localDomain && lastNodes.filter(function (x) { return x.server === n.server; })[0];
-				if (live && stateWord(live) !== stateWord(n)) {
+				if (endsNow && localDomain && n.domain === localDomain && !live) {
+					/* Sampled in the range, gone from the domain now (a dynamic
+					   cluster shrunk, a server deleted): its last sample is not
+					   how it stands. */
+					shown = { server: n.server, state: 'REMOVED' };
+					why = 'No longer in this domain. ' + why;
+				} else if (live && stateWord(live) !== stateWord(n)) {
 					shown = live;
 					why = (stateWord(live) === 'SHUTDOWN' ? 'shut down' : stateWord(live).toLowerCase().replace(/_/g, ' ')) + ' now. ' + why;
 				}

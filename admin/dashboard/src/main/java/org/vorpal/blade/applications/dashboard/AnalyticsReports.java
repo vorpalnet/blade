@@ -2198,7 +2198,10 @@ public class AnalyticsReports {
 				continue;
 			}
 			Object[] end = ends.get(call);
-			String outcome = end != null ? ENDINGS[(Integer) end[0]] : (r[4] == null ? "still up" : null);
+			// Ended with no ending event: its application published none (on
+			// 2026-11-23 meetings refused a join and published nothing). Said, not
+			// left blank, so the row does not read as missing data.
+			String outcome = end != null ? ENDINGS[(Integer) end[0]] : (r[4] == null ? "still up" : "no outcome");
 			TreeSet<String> reached = apps.get(call);
 			t.row(r[1], stamp(r[2], f), r[3] == null ? null : Math.round(((Number) r[3]).doubleValue()), outcome,
 					reached == null ? null : String.join(CHAIN_SEPARATOR, reached), bands.get(call));

@@ -308,7 +308,7 @@ public class TracesAPI {
 						.entity("No call " + vorpalId + " in the " + source + " calls you may see").build();
 			}
 			accessed("read:trace", "call", vorpalId);
-			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.read();
+			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.withServers(CallflowStartup.settings() == null ? "jdbc/BladeAnalytics" : CallflowStartup.settings().getAnalyticsDataSource());
 			ObjectNode route = TraceRoute.of(steps, sites, mapper);
 			located(TraceRoute.of(stepsOf(raw, vorpalId), sites, mapper), route, sites);
 			return Response.ok(route.toString()).build();
@@ -450,7 +450,7 @@ public class TracesAPI {
 			}
 			// The route, built now while the call's text is in hand: the saved
 			// call keeps troubleshooting details only, not the text it is built from.
-			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.read();
+			java.util.List<org.vorpal.blade.framework.v3.net.NetworkSite> sites = DashboardSites.withServers(CallflowStartup.settings() == null ? "jdbc/BladeAnalytics" : CallflowStartup.settings().getAnalyticsDataSource());
 			ObjectNode full = TraceRoute.of(stepsOf((ObjectNode) posted, vorpalId), sites, mapper);
 			located(full, full, sites);
 			ObjectNode summary = SavedCalls.write(savedDirectory(), vorpalId, posted,

@@ -185,15 +185,7 @@ public class HealthServlet extends HttpServlet {
 			for (ObjectName lc : lcs) {
 				String name = str(dr, lc, "Name");
 				if (name != null && !up.contains(name)) {
-					Object[] seen = DOWN_STATES.get(name);
-					String state;
-					if (seen != null && now - (Long) seen[1] < 60_000L) {
-						state = (String) seen[0];
-					} else {
-						state = str(dr, lc, "State");
-						DOWN_STATES.put(name, new Object[] { state, now });
-					}
-					out.put(name, state == null ? "UNKNOWN" : state);
+					out.put(name, lifecycleState(dr, lc, name, now));
 				}
 			}
 		} catch (Exception e) {
@@ -202,8 +194,74 @@ public class HealthServlet extends HttpServlet {
 		return out;
 	}
 
-	/// Server name → its lifecycle state when last read and when ([#notRunning]).
-	private static final Map<String, Object[]> DOWN_STATES = new java.util.concurrent.ConcurrentHashMap<>();
+	/// What a server's state reads as while its Node Manager does not answer:
+	/// "engine2 unreachable" on the board, short enough for the Servers tile.
+	static final String NOT_ANSWERING = "UNREACHABLE";
+	/// How long a poll waits for a lifecycle read, and how long a read may take
+	/// before its Node Manager counts as not answering.
+	static final long ANSWER_MS = 5_000L;
+	private static final String EXECUTOR = "java:comp/DefaultManagedExecutorService";
+
+	/// A server's lifecycle state as last read, and the read in flight.
+	private static final class Lifecycle {
+		volatile String state;
+		volatile long readAt;
+		volatile long startedAt;
+		java.util.concurrent.Future<?> reading;
+	}
+
+	/// Server name → its [Lifecycle] ([#lifecycleState]).
+	private static final Map<String, Lifecycle> LIFECYCLE = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/// One server's lifecycle state, read **off the request thread, one read
+	/// per server at a time**, and at most once a minute.
+	///
+	/// The read is a Node Manager connection made by the container, and a host
+	/// that is gone never refuses it: the connect waits out the TCP timeout. On
+	/// ashburn on 2026-11-23 engine2's host went away mid-shutdown; read on the
+	/// request thread, every poll from every open board started its own read,
+	/// and 50 of AdminServer's execute threads sat in that connect, while the
+	/// board's Servers tile never loaded. Now a poll waits at most
+	/// [#ANSWER_MS] for a read it started, and a read that outlasts that, done
+	/// or not, says [#NOT_ANSWERING] rather than a state no one could read.
+	///
+	/// The read runs on the container's managed executor, which carries the
+	/// viewer's identity: the domain runtime refuses an anonymous thread.
+	private static String lifecycleState(MBeanServer dr, ObjectName lc, String name, long now) {
+		Lifecycle l = LIFECYCLE.computeIfAbsent(name, k -> new Lifecycle());
+		java.util.concurrent.Future<?> f;
+		synchronized (l) {
+			f = l.reading;
+			if ((f == null || f.isDone()) && now - l.readAt >= 60_000L) {
+				l.startedAt = now;
+				try {
+					f = l.reading = ((java.util.concurrent.ExecutorService) new InitialContext().lookup(EXECUTOR)).submit(() -> {
+						String state = str(dr, lc, "State");
+						long end = System.currentTimeMillis();
+						l.state = end - l.startedAt > ANSWER_MS ? NOT_ANSWERING : state;
+						l.readAt = end;
+					});
+				} catch (Exception e) {
+					logger.log(Level.FINE, "no managed executor for the lifecycle read", e);
+					return "UNKNOWN";
+				}
+			}
+		}
+		if (f != null && !f.isDone()) {
+			long wait = l.startedAt + ANSWER_MS - now;
+			if (wait > 0) {
+				try {
+					f.get(wait, java.util.concurrent.TimeUnit.MILLISECONDS);
+				} catch (Exception e) {
+					// Still connecting: said below.
+				}
+			}
+			if (!f.isDone()) {
+				return NOT_ANSWERING;
+			}
+		}
+		return l.state == null ? "UNKNOWN" : l.state;
+	}
 
 	/// `server|pool` → the failure total last read and when it last rose.
 	private static final Map<String, long[]> JDBC_FAILURES = new java.util.concurrent.ConcurrentHashMap<>();
