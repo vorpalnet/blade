@@ -129,6 +129,10 @@ public class EventSubscriber {
 	private final boolean durable;
 	private final int batchSize;
 	private final long batchMillis;
+
+	/// How often a member with nothing to do commits its empty transaction,
+	/// well inside any broker's transaction timeout ([Member#keepAlive]).
+	static final long IDLE_COMMIT_MILLIS = 60_000L;
 	private final Handler handler;
 
 	/// The provider this subscriber's names were looked up through, so a
@@ -467,6 +471,8 @@ public class EventSubscriber {
 		private int currentBatchSize = batchSize;
 		/// Consecutive failed flushes, for the rate-limited warning.
 		private int failStreak;
+		/// When this member's session last committed: see [#keepAlive].
+		private long committedAt = System.currentTimeMillis();
 
 		private Member(String memberName, String name) {
 			this.memberName = memberName;
@@ -487,6 +493,7 @@ public class EventSubscriber {
 						if (!batch.isEmpty()) {
 							flush(batch);
 						}
+						keepAlive();
 						Thread.sleep(batchMillis);
 						continue;
 					}
@@ -510,6 +517,8 @@ public class EventSubscriber {
 					boolean expired = !batch.isEmpty() && System.currentTimeMillis() >= deadline;
 					if (full || expired || (message == null && !batch.isEmpty())) {
 						flush(batch);
+					} else if (message == null) {
+						keepAlive();
 					}
 				} catch (JMSException e) {
 					// This member is going away. On a shutdown or a migration that
@@ -552,6 +561,7 @@ public class EventSubscriber {
 			try {
 				handler.handle(batch);
 				jmsSession.commit();
+				committedAt = System.currentTimeMillis();
 				count(handled, size);
 				failStreak = 0;
 				if (currentBatchSize != batchSize) {
@@ -575,6 +585,27 @@ public class EventSubscriber {
 				}
 			} finally {
 				batch.clear();
+			}
+		}
+
+		/// Commit the empty transaction of a member with nothing to do, once
+		/// every [#IDLE_COMMIT_MILLIS].
+		///
+		/// A transacted session always has a transaction open: the broker
+		/// starts the next one at each commit. A member that receives nothing
+		/// never commits, so its transaction stays open until the connection
+		/// factory's transaction timeout (an hour by default) rolls it back,
+		/// and the next `receive` throws `TransactionRolledBackException`
+		/// ("Attempt to resume an inactive transaction"). Nothing is lost,
+		/// since the member detaches and the watchdog re-attaches it, but every
+		/// quiet subscription logged "stopped by the broker" once an hour,
+		/// which reads as a failing bus. Committing nothing ends the
+		/// transaction and costs one call to the broker a minute.
+		private void keepAlive() throws JMSException {
+			long now = System.currentTimeMillis();
+			if (now - committedAt >= IDLE_COMMIT_MILLIS) {
+				jmsSession.commit();
+				committedAt = now;
 			}
 		}
 
