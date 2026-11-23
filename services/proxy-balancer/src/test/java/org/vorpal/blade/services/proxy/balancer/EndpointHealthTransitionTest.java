@@ -41,4 +41,35 @@ class EndpointHealthTransitionTest {
 		health.markUp("OPTIONS 200", "ping", 2);
 		assertNull(health.getRefused());
 	}
+
+	@Test
+	void aLatePingVerdictDoesNotOverwriteANewerOne() {
+		EndpointHealth health = new EndpointHealth();
+
+		// sent at 1000 to a dead endpoint; its 408 arrives 32 s later
+		// sent at 21000 after the endpoint came back; its 200 arrives first
+		assertTrue(health.takesPingVerdict(21_000));
+		health.markUp("OPTIONS 200", "ping", 3);
+		assertFalse(health.takesPingVerdict(1_000), "the older ping's 408 is history");
+		assertEquals(EndpointHealth.Status.up, health.getStatus());
+		assertTrue(health.takesPingVerdict(31_000), "the next cycle still counts");
+	}
+
+	@Test
+	void aPingDownIsClearedOnlyWhenNothingElseCanLiftIt() {
+		EndpointHealth health = new EndpointHealth();
+
+		health.markDown("OPTIONS 404", null, "ping", 2);
+		assertTrue(health.clearPingDown("not pinged"), "a ping's verdict with no pings left to lift it");
+		assertEquals(EndpointHealth.Status.up, health.getStatus());
+
+		health.markRefused(503, "Busy", 30, "call", -1);
+		assertFalse(health.clearPingDown("not pinged"), "a backoff expires by itself");
+
+		health.markDown("503", null, "call", -1);
+		assertFalse(health.clearPingDown("not pinged"), "a call's verdict is not a ping's");
+
+		health.markUp("INVITE 200", "call", -1);
+		assertFalse(health.clearPingDown("not pinged"), "already up");
+	}
 }

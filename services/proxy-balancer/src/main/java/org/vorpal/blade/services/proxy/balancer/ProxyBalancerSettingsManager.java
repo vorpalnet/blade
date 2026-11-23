@@ -50,8 +50,16 @@ public class ProxyBalancerSettingsManager extends SettingsManager<BalancerConfig
 	@Override
 	protected void refreshed(BalancerConfig config) throws ServletParseException {
 
-		for (String name : config.getEndpoints().keySet()) {
-			config.endpointHealth.put(name, nodeHealth.computeIfAbsent(name, (k) -> new EndpointHealth()));
+		boolean pinging = config.getHealth() == null || !Boolean.FALSE.equals(config.getHealth().getPingEnabled());
+		for (Entry<String, Endpoint> entry : config.getEndpoints().entrySet()) {
+			String name = entry.getKey();
+			EndpointHealth health = nodeHealth.computeIfAbsent(name, (k) -> new EndpointHealth());
+			config.endpointHealth.put(name, health);
+			// Nothing pings it any more, so nothing else could lift a ping's verdict.
+			if ((!pinging || Boolean.FALSE.equals(entry.getValue().getPing()))
+					&& health.clearPingDown("not pinged; routable until a call says otherwise")) {
+				BalancerEvents.up(name, health);
+			}
 		}
 		// An endpoint removed while down is never answered again, so nothing
 		// else would close its Down on the dashboard.

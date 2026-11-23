@@ -145,10 +145,13 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 
 				final boolean require2xx = Boolean.TRUE.equals(endpoint.getPingRequire2xx());
 				final long pingStart = System.nanoTime();
+				final long sentAt = System.currentTimeMillis();
 				sendRequest(options, (response) -> {
 					int rttMs = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - pingStart) / 1_000_000L);
 					int status = response.getStatus();
-					if (status == 408) {
+					if (!health.takesPingVerdict(sentAt)) {
+						// a newer ping already answered; this one is history
+					} else if (status == 408) {
 						// nothing answered — the 408 is locally generated, so
 						// the elapsed time is the timeout, not a round trip
 						if (health.markDown("OPTIONS 408", null, "ping", -1)) {

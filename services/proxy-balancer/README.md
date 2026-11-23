@@ -102,8 +102,11 @@ name (no shared cluster state), with two writers:
   responses (486, 603, other 4xx) are ignored.
 
 Routing skips drained and DOWN endpoints when building a tier's forks; a
-tier with nothing routable is skipped. Publishing a new configuration resets
-the map (all UP) until re-marked.
+tier with nothing routable is skipped. Health survives a publish for every
+endpoint name still configured; a new name starts UP. An endpoint a ping put
+DOWN comes back UP on the publish that stops pinging it, since nothing else
+could. A ping answered after a newer one is ignored, so a dead endpoint's late
+408 cannot undo the newer ping that found it back.
 
 Each node publishes its view as
 `vorpal.blade:Name=proxy-balancer,Type=EndpointHealth[,Cluster=...]`; the

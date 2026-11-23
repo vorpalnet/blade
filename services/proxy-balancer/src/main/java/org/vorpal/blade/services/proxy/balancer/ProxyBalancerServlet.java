@@ -55,14 +55,21 @@ public class ProxyBalancerServlet extends B2buaServlet {
 	/// ObjectName mirrors the Configuration/Source MBeans —
 	/// `vorpal.blade:Name=proxy-balancer,Type=EndpointHealth[,Cluster=...]` —
 	/// so the admin tier walks engines the same way the Trace viewer does.
+	/// The same WAR can be deployed again under another name (an internet edge
+	/// beside an internal balancer, each with its own config); that copy adds
+	/// `Deployment=<name>` (the deployment name, as the config file is named;
+	/// web.xml's display name is the same in every copy), so both register and the dashboard's
+	/// `Name=proxy-balancer,Type=EndpointHealth,*` query finds both.
 	/// Explicit StandardMBean, never reflective introspection.
 	private void registerHealthMBean() {
 		try {
 			MBeanServer server = ManagementFactory.getPlatformMBeanServer();
 			String cluster = clusterName(server);
-			ObjectName on = new ObjectName(cluster != null
-					? "vorpal.blade:Name=proxy-balancer,Type=EndpointHealth,Cluster=" + cluster
-					: "vorpal.blade:Name=proxy-balancer,Type=EndpointHealth");
+			String name = "vorpal.blade:Name=proxy-balancer,Type=EndpointHealth"
+					+ (cluster != null ? ",Cluster=" + cluster : "")
+					+ ("proxy-balancer".equals(settingsManager.getName()) ? ""
+							: ",Deployment=" + ObjectName.quote(settingsManager.getName()));
+			ObjectName on = new ObjectName(name);
 			StandardMBean mxbean = new StandardMBean(new EndpointHealthMBean(), EndpointHealthMXBean.class, true);
 			healthObjectName = server.registerMBean(mxbean, on).getObjectName();
 		} catch (Exception e) {

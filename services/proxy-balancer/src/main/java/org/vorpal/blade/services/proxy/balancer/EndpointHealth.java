@@ -75,6 +75,13 @@ public class EndpointHealth implements Serializable {
 	/// Most recent measured OPTIONS round-trip in millis, -1 before any.
 	private volatile int lastRttMs = -1;
 
+	/// What put the endpoint down: "ping" or "call". Null while it is up.
+	private volatile String downSource;
+
+	/// Send time (epoch millis) of the ping whose verdict is in force, 0 before
+	/// any. See [#takesPingVerdict].
+	private long pingVerdictSentAt;
+
 	/// Recent observations, oldest first; guarded by itself (writers are the
 	/// ping timer thread and SIP worker threads — appends are cheap).
 	private final ArrayDeque<Sample> samples = new ArrayDeque<>();
@@ -96,6 +103,34 @@ public class EndpointHealth implements Serializable {
 		return status == Status.up;
 	}
 
+	/// May the ping sent at `sentAt` set the state? Not when a ping sent after
+	/// it has already answered. Pings overlap: a dead endpoint's OPTIONS times
+	/// out about 32 seconds after it went out, by which time a newer ping may
+	/// have found the endpoint back. Applying that late 408 would mark a live
+	/// endpoint down until the next cycle.
+	///
+	/// @return true, and remember `sentAt`, when this ping is the newest so far
+	public synchronized boolean takesPingVerdict(long sentAt) {
+		if (sentAt < pingVerdictSentAt) {
+			return false;
+		}
+		pingVerdictSentAt = sentAt;
+		return true;
+	}
+
+	/// Clear a down that only a ping can lift, once nothing pings the endpoint.
+	/// A ping-made down has no backoff to expire, and routing skips the
+	/// endpoint, so no call could mark it up either: without this it stays down
+	/// for good after its pings are switched off.
+	///
+	/// @return true when this changed it from down
+	public boolean clearPingDown(String note) {
+		if (status == Status.down && downUntil == null && "ping".equals(downSource)) {
+			return markUp(note, "config", -1);
+		}
+		return false;
+	}
+
 	/// Record the endpoint alive.
 	///
 	/// @return true when this changed it from down, the transition
@@ -105,6 +140,7 @@ public class EndpointHealth implements Serializable {
 		this.status = Status.up;
 		this.downUntil = null;
 		this.refused = null;
+		this.downSource = null;
 		this.lastChecked = System.currentTimeMillis();
 		this.note = note;
 		if (rttMs >= 0) {
@@ -136,6 +172,7 @@ public class EndpointHealth implements Serializable {
 	private boolean down(String note, Integer retryAfterSeconds, String source, int rttMs) {
 		boolean changed = this.status != Status.down;
 		this.status = Status.down;
+		this.downSource = source;
 		this.lastChecked = System.currentTimeMillis();
 		// a plain down CLEARS any old backoff — otherwise a stale, expired
 		// downUntil from an earlier 503 would keep isRoutable() true
