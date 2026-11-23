@@ -425,7 +425,12 @@ public class ValidationAPI {
 	private static final Object UNPUBLISHED_LOCK = new Object();
 	/// Sends the list, in order, off the caller's thread: a page with a full
 	/// socket must not stall a push (the caller may hold pushLock).
-	private static final java.util.concurrent.ExecutorService BROADCASTS = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+	/// Built directly, not by `Executors.newSingleThreadExecutor`: on Java 21
+	/// that factory registers with the JDK's `Cleaner`, which `shutdownNow()`
+	/// never unregisters, and the registration kept every undeployed copy of
+	/// this application loaded.
+	private static final java.util.concurrent.ExecutorService BROADCASTS = new java.util.concurrent.ThreadPoolExecutor(1, 1,
+			0L, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<Runnable>(), r -> {
 		Thread t = new Thread(r, "configurator-pending-broadcast");
 		t.setDaemon(true);
 		return t;

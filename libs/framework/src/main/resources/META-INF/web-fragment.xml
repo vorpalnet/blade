@@ -15,6 +15,12 @@
     <listener>
         <listener-class>org.vorpal.blade.framework.v2.logging.LogManager</listener-class>
     </listener>
+    <!-- Closes the event bus's connections when the application stops: an
+         open JMS connection keeps the whole undeployed WAR loaded. Early here,
+         so it stops late, after the application's own listeners. -->
+    <listener>
+        <listener-class>org.vorpal.blade.framework.v3.events.EventBusCloser</listener-class>
+    </listener>
     <listener>
         <listener-class>org.vorpal.blade.framework.v2.logging.LogReaderRegistrar</listener-class>
     </listener>

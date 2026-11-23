@@ -34,8 +34,14 @@ final class Notifier {
 
 	static volatile Supplier<DashboardSettings> settings;
 
-	private static final java.util.concurrent.ExecutorService WORKER = java.util.concurrent.Executors
-			.newSingleThreadExecutor(r -> {
+	/// One thread, built directly rather than by `Executors.newSingleThreadExecutor`.
+	/// On Java 21 that factory registers the pool with the JDK's shared
+	/// `Cleaner`, and only `shutdown()` unregisters it, not `shutdownNow()`:
+	/// the registration then held this executor's thread factory, so this
+	/// class, so the whole undeployed dashboard. Every redeploy stayed loaded
+	/// (81 copies on ashburn's AdminServer, 2026-11-23, ~10 MB of metaspace each).
+	private static final java.util.concurrent.ExecutorService WORKER = new java.util.concurrent.ThreadPoolExecutor(1, 1,
+			0L, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<Runnable>(), r -> {
 				Thread t = new Thread(r, "blade-dashboard-notifier");
 				t.setDaemon(true);
 				return t;

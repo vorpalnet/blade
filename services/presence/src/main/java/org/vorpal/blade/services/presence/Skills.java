@@ -8,7 +8,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import javax.servlet.sip.SipApplicationSession;
 
@@ -58,7 +57,12 @@ final class Skills {
 	/// How many Ready agents one routing decision reads.
 	static final int SAMPLE = 8;
 
-	private static final ExecutorService ROUTER = Executors.newSingleThreadExecutor(r -> {
+	/// Built directly, not by `Executors.newSingleThreadExecutor`: on Java 21
+	/// that factory registers with the JDK's `Cleaner`, which `shutdownNow()`
+	/// never unregisters, and the registration kept every undeployed copy of
+	/// this application loaded.
+	private static final ExecutorService ROUTER = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,
+			java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<Runnable>(), r -> {
 		Thread t = new Thread(r, "presence-router");
 		t.setDaemon(true);
 		return t;
