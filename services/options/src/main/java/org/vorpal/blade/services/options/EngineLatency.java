@@ -14,6 +14,14 @@ import java.util.ArrayDeque;
 /// 90th percentile over them. One number that means the same on any hardware:
 /// a faster engine works a deeper queue off in the same time, so nothing here
 /// needs tuning to the box.
+///
+/// A percentile needs messages to be one. On an idle engine the second holds
+/// one or two, so its 90th percentile is the slowest of them: one INVITE an
+/// application takes 250 ms over read as "SIP messages taking 200 ms or more",
+/// and the engine refused the next caller while doing nothing else. Below
+/// [#MIN_MESSAGES] in the window there is no reading (-1), as for an empty one.
+/// An engine that finishes that few while its queue holds work is stalled, and
+/// [OverloadMonitor#stalled] catches it from the queue.
 final class EngineLatency {
 
 	/// Milliseconds each histogram count covers.
@@ -27,13 +35,18 @@ final class EngineLatency {
 
 	static final int PERCENTILE = 90;
 
+	/// The fewest messages in the window that make a percentile. An overloaded
+	/// engine finishes far more than this in a second; an engine finishing
+	/// fewer is idle, or stalled with its queue full.
+	static final int MIN_MESSAGES = 10;
+
 	private int[] last;
 	private final ArrayDeque<int[]> window = new ArrayDeque<>();
 	private boolean readable;
 
 	/// Reads the container's histogram and returns the 90th percentile over
-	/// the last second in milliseconds, or -1 when nothing finished in it or
-	/// the histogram cannot be read ([#readable] tells which).
+	/// the last second in milliseconds, or -1 when fewer than [#MIN_MESSAGES]
+	/// finished in it or the histogram cannot be read ([#readable] tells which).
 	int sample() {
 		Object counts = SipPerformance.read("LatencyCounts");
 		readable = counts instanceof String[];
@@ -69,12 +82,14 @@ final class EngineLatency {
 		}
 		last = now;
 		int[] sum = new int[now.length];
+		long total = 0;
 		for (int[] d : window) {
 			for (int i = 0; i < sum.length; i++) {
 				sum[i] += d[i];
+				total += d[i];
 			}
 		}
-		return percentile(sum, PERCENTILE);
+		return total < MIN_MESSAGES ? -1 : percentile(sum, PERCENTILE);
 	}
 
 	/// The `pct` percentile of a histogram, in milliseconds: the lower edge of

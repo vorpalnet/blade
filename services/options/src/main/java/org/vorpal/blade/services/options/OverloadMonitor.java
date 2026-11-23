@@ -225,8 +225,8 @@ final class OverloadMonitor implements Runnable {
 		return !refusing && calmSince > 0 && now - calmSince >= EPISODE_CLEAR_MILLIS;
 	}
 
-	/// At this reading, messages are waiting and none finished in the last
-	/// second. One such reading is not a stall ([#stalledFor]).
+	/// At this reading, messages are waiting and fewer than
+	/// [EngineLatency#MIN_MESSAGES] finished in the last second. One such reading is not a stall ([#stalledFor]).
 	static boolean stalled(int latencyMillis, boolean readable, int queued) {
 		return latencyMillis < 0 && readable && queued > 0;
 	}
