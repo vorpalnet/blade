@@ -568,7 +568,7 @@ load_profile() {
     # so the two JVMs on an admin box don't reserve the machine out from under
     # each other.
     MEM_ARGS="$(d server.mem.args "-Xms512m -Xmx1536m")"
-    # Empty by default: no jdk.serialFilter unless the operator sets one (see occas.conf).
+    # Empty by default: no deserialization allowlist (WebLogic default blocklist only) unless the operator sets one (see occas.conf).
     SERIAL_FILTER="$(d server.serial.filter "")"
     # true = the SIP container scans each SIP application for annotations (the
     # OCCAS default); false = -Dwlss.parse.annotations=false on the engines.
@@ -1376,13 +1376,20 @@ save_profile() {
         echo "# dev default OOMs on Metaspace when the admin EAR deploys."
         echo "server.mem.args=${MEM_ARGS}"
         echo ""
-        echo "# Java deserialization allowlist for the engine JVMs (-Djdk.serialFilter)."
-        echo "# EMPTY = unset (JVM default, no filter). The container deserializes an"
-        echo "# attacker-controlled SIP Route stateInfo parameter with no allowlist, so an"
-        echo "# allowlist here is the operator-side mitigation. Set it to the classes your"
-        echo "# app router state actually carries, then RESTART the engines and verify"
-        echo "# session replication / JMS still work before trusting it. Suggested start:"
-        echo "#   server.serial.filter=org.vorpal.blade.**;java.util.*;java.lang.*;javax.servlet.sip.ar.SipRouteModifier;!*"
+        echo "# Java deserialization allowlist for every server JVM, passed as WebLogic's"
+        echo "# own -Dweblogic.oif.serialGlobalFilter (a -Djdk.serialFilter stops the"
+        echo "# server booting: WebLogic installs the JVM-wide filter itself and the JDK"
+        echo "# lets that be set once). EMPTY = WebLogic's default blocklist only. The"
+        echo "# container deserializes an attacker-controlled SIP Route stateInfo parameter,"
+        echo "# so an allowlist here is the operator-side mitigation. It must admit the"
+        echo "# platform's own classes, Coherence's included. Coherence sends each member's"
+        echo "# certificate path (sun.security.provider.certpath.X509CertPath) in its cluster"
+        echo "# config message; without it a member joining or a domain activation makes"
+        echo "# the other engines log 'Failed to deserialize the config Message ... filter"
+        echo "# status: REJECTED' and go FAILED. That log never names the class: record JFR"
+        echo "# jdk.Deserialization events (jcmd <pid> JFR.start ...) to see it. RESTART every"
+        echo "# server, then join a member and activate a change. Proven on 8.3 that way:"
+        echo "#   server.serial.filter=java.**;javax.**;jakarta.**;weblogic.**;com.bea.**;com.oracle.**;oracle.**;com.tangosol.**;org.vorpal.**;sun.security.provider.certpath.X509CertPath;!*"
         echo "server.serial.filter=${SERIAL_FILTER}"
         echo ""
         echo "# The SIP container's annotation scan on the engines. true = OCCAS default:"
@@ -3742,6 +3749,20 @@ sync_host_tree() {
             warn "${name}: rsync of domain ${_d} failed — skipped."; return 1
         fi
     done
+    # Database wallets. A data source on an Autonomous Database names its wallet
+    # directory in the URL (`...?TNS_ADMIN=/opt/oracle/wallets/<db>`). The wallet
+    # lives outside the domain, so without this copy an engine boots with every
+    # such pool failing ORA-12263 ("Failed to access tnsnames.ora").
+    local _w
+    while IFS= read -r _w; do
+        [ -n "$_w" ] && [ -d "$_w" ] || continue
+        info "  rsync wallet ${_w} …"
+        if ! ssh -o BatchMode=yes "$tgt" "sudo install -d -o '${user}' -g '${grp}' '$(dirname "$_w")'" \
+           || ! xfer_rsync "${user}:${grp}" "${_w}/" "${tgt}:${_w}/"; then
+            warn "${name}: rsync of wallet ${_w} failed — its data sources will not connect there."
+        fi
+    done < <(sudo cat "${DOMAINS_DIR}/${DOMAIN}"/config/jdbc/*.xml 2>/dev/null \
+               | grep -o 'TNS_ADMIN=[^?&<"'"'"' ]*' | cut -d= -f2 | sort -u)
     if [ -n "$jdk_real" ] && ! xfer_rsync "${user}:${grp}" "$jdk_real" "${tgt}:$(dirname "$jdk_real")/"; then
         warn "${name}: rsync of ${jdk_real} failed — skipped."; return 1
     fi
@@ -3771,14 +3792,29 @@ sync_host_tree() {
     return 0
 }
 
+# Every machine in the profile, as IPv4 addresses: the sources a cluster member
+# must accept everything from. WebLogic T3, Coherence (its unicast ports are
+# ephemeral), JMS, session replication and internal SIP all run between members,
+# so a port list can't cover them. Hostnames are resolved here, on the
+# installing host.
+cluster_member_ips() {
+    local a ip
+    for a in "${H_ADDR[@]}"; do
+        [ -n "$a" ] || continue
+        if is_ip "$a"; then ip="$a"; else ip="$(getent ahostsv4 "$a" 2>/dev/null | awk 'NR==1{print $1}')"; fi
+        [ -n "$ip" ] && printf '%s\n' "$ip"
+    done | sort -u
+}
+
 # The remote half of do_open_firewall. Same ports, same idempotence; no-ops when
 # the far host has no firewalld.
 do_open_firewall_remote() {
     local tgt="$1"
     local nmport="${NM_PORT:-5556}" sslport="${SSL_PORT:-7002}"
     local sipport="${SIP_PORT:-5061}"
+    local members; members="$(cluster_member_ips | tr '\n' ' ')"
     if [ "$DRY" = "on" ]; then
-        log "${C_DIM}  [dry-run] ${tgt}: firewall-cmd --add-port ${nmport},${sslport},${sipport}${C_RESET}"
+        log "${C_DIM}  [dry-run] ${tgt}: firewall-cmd --add-port ${nmport},${sslport},${sipport}; trusted sources ${members}${C_RESET}"
         return 0
     fi
     ssh -o BatchMode=yes "$tgt" "
@@ -3786,6 +3822,9 @@ do_open_firewall_remote() {
         sudo firewall-cmd --state >/dev/null 2>&1 || exit 0
         for p in ${nmport}/tcp ${sslport}/tcp ${sipport}/tcp ${sipport}/udp; do
             sudo firewall-cmd --permanent --add-port=\$p >/dev/null 2>&1 || true
+        done
+        for a in ${members}; do
+            sudo firewall-cmd --permanent --zone=trusted --add-source=\$a/32 >/dev/null 2>&1 || true
         done
         sudo firewall-cmd --reload >/dev/null 2>&1 || true
     " 2>/dev/null
@@ -4700,9 +4739,15 @@ ensure_nm_cert() {
         _nm_regen=1
         rm -f "${outdir}/nm-identity.p12" "${outdir}/nm-cert.pem" "${outdir}/nm-trust.p12"
     fi
+    # A server has no keytool on PATH, so try every JDK this install knows about:
+    # the profile's pin, the self-healed pin (a patch may have removed the pinned
+    # JDK), then the stable 'current' link. PATH is the last resort.
     jh="$(read_prop "$OCCAS_CONF" java.home)"
-    local kt="${jh:+${jh}/bin/}keytool"
-    command -v "$kt" >/dev/null 2>&1 || kt="keytool"
+    local kt="" _j
+    for _j in "$jh" "$(java_home_stable)" "${JAVA_BASE:-/opt/oracle/java}/current"; do
+        [ -n "$_j" ] && [ -x "${_j}/bin/keytool" ] && { kt="${_j}/bin/keytool"; break; }
+    done
+    [ -n "$kt" ] || kt="keytool"
     command -v "$kt" >/dev/null 2>&1 || { warn "keytool not found (need a JDK) — cannot generate the Node Manager certificate."; return 1; }
     mkdir -p "$outdir"
     if [ ! -f "${outdir}/nm-identity.p12" ]; then
@@ -4842,13 +4887,16 @@ place_nm_keystores() {  # $1 = destination dir (the nmdomain's config/certs)
 # Split out of emit_serverstart_block so the static engine0 can reuse it with its
 # OWN, lower heap ($3) — it shares the admin box with the AdminServer. The
 # classpath and the non-heap flags are identical for every server.
-# The -Djdk.serialFilter JVM arg from server.serial.filter, or empty when unset.
-# The value must contain no spaces (it is one JVM arg): a ;-separated class-filter
-# pattern. Mitigation for the container's unfiltered deserialization of a SIP Route
-# stateInfo parameter — see occas.conf. Empty = JVM default (no change).
+# The deserialization-filter JVM arg from server.serial.filter, or empty when unset.
+# The value must contain no spaces (it is one JVM arg): a ;-separated JEP 290
+# pattern. Mitigation for the container's deserialization of a SIP Route stateInfo
+# parameter — see occas.conf. It goes in as WebLogic's weblogic.oif.serialGlobalFilter,
+# never -Djdk.serialFilter: WebLogic sets the JVM-wide filter during boot, the JDK
+# allows that once, and a filter already set from the command line fails the boot
+# with "Serial filter can only be set once". Empty = WebLogic's default blocklist.
 serial_filter_arg() {
     local f; f="$(read_prop "$OCCAS_CONF" server.serial.filter)"
-    [ -n "$f" ] && printf ' -Djdk.serialFilter=%s' "$f"
+    [ -n "$f" ] && printf ' -Dweblogic.oif.serialGlobalFilter=%s' "$f"
 }
 
 # -Dwlss.parse.annotations=false plus a metaspace ceiling when the profile turns the
@@ -4884,7 +4932,7 @@ emit_serverstart_block() {
     local tmpl="${1}-template"
     local mem; mem="$(read_prop "$OCCAS_CONF" server.mem.args)"
     mem="${mem:--Xms512m -Xmx1024m}"   # NO Metaspace cap here; sip_scan_arg adds one to engines with the scan off
-    mem="${mem}$(serial_filter_arg)"   # append -Djdk.serialFilter when configured
+    mem="${mem}$(serial_filter_arg)"   # append the deserialization filter when configured
     # MaxMessageSize (set inside emit_serverstart_one) is a first-class config.xml
     # attribute -- NOT a -D JVM arg -- so it is honoured at startup independent of
     # how the JVM args are assembled, and it is the same attribute the Tuning app
@@ -5151,7 +5199,7 @@ PYE0S
     # port (ENGINE_SSL_PORT, default 8002) — engine0 shares the box with the
     # AdminServer, which owns 7002. Then a LOWER-heap ServerStart.
     emit_keystore_block "/Servers/${e0}" "${e0}" "${ENGINE_SSL_PORT:-8002}"
-    emit_serverstart_one "Servers" "${e0}" "${e0mem}$(sip_scan_arg)"
+    emit_serverstart_one "Servers" "${e0}" "${e0mem}$(serial_filter_arg)$(sip_scan_arg)"
 }
 
 # Admin password: env > the config > prompt (skipped under dry-run).
@@ -6417,7 +6465,7 @@ write_user_overrides() {
     local IU_USER; IU_USER="$(iu_owner_user "$domhome")"   # write as the domain's owner
     mem="$(read_prop "$OCCAS_CONF" server.mem.args)"
     mem="${mem:--Xms512m -Xmx1024m}"   # NO Metaspace cap — unbounded is the JVM default
-    local sfilter; sfilter="$(serial_filter_arg)"   # -Djdk.serialFilter=... or empty
+    local sfilter; sfilter="$(serial_filter_arg)"   # -Dweblogic.oif.serialGlobalFilter=... or empty
     iu_write "${domhome}/bin/setUserOverrides.sh" 755 <<EOF
 # BLADE - generated by install.sh. NM-launched servers do NOT run this: Node
 # Manager starts servers MBean-mode from their config.xml ServerStart MBeans
@@ -7343,10 +7391,15 @@ do_open_firewall() {
     local ports="${nmport} ${adminport} ${sslport}"
     { [ "$siptls" = "true" ] && [ -n "$sip" ]; } && ports="${ports} ${sip}"
     local sudo=""; [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1 && sudo="sudo"
-    if [ "$DRY" = "on" ]; then log "${C_DIM}  [dry-run] ${sudo:+sudo }firewall-cmd --permanent --add-port=${ports// /,}/tcp; --reload${C_RESET}"; return 0; fi
+    if [ "$DRY" = "on" ]; then log "${C_DIM}  [dry-run] ${sudo:+sudo }firewall-cmd --permanent --add-port=${ports// /,}/tcp; trusted sources $(cluster_member_ips | tr '\n' ' '); --reload${C_RESET}"; return 0; fi
     local p ok_any=0
     for p in $ports; do
         $sudo firewall-cmd --permanent --add-port="${p}/tcp" >/dev/null 2>&1 && { ok "opened ${p}/tcp"; ok_any=1; } || warn "could not open ${p}/tcp"
+    done
+    local a
+    for a in $(cluster_member_ips); do
+        $sudo firewall-cmd --permanent --zone=trusted --add-source="${a}/32" >/dev/null 2>&1 \
+            && { ok "trusted cluster member ${a}"; ok_any=1; } || warn "could not trust cluster member ${a}"
     done
     [ "$ok_any" = 1 ] && { $sudo firewall-cmd --reload >/dev/null 2>&1 && ok "firewalld reloaded." || warn "firewall reload failed."; }
 }
