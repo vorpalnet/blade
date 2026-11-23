@@ -115,6 +115,27 @@ class EventPublisherTest {
 		return CloudEvent.create("org.vorpal.blade.server.sampled", "test", null, null);
 	}
 
+	/// An application's settings load builds its publisher inside
+	/// `servletCreated`, before the servlet meters the bus. The meters must
+	/// reach that publisher, or `events.published` reads 0 forever.
+	@Test
+	void metersReachAPublisherBuiltBeforeThem() throws Exception {
+		Broker broker = new Broker();
+		EventPublisher publisher = publisher(broker);
+		EventBus.register(publisher);
+		try {
+			org.vorpal.blade.framework.v3.metrics.MetricsRegistry metrics = org.vorpal.blade.framework.v3.metrics.MetricsRegistry
+					.forApp("event-publisher-test");
+			org.vorpal.blade.framework.v3.metrics.Counter published = metrics.counter("events.published", "test");
+			EventBus.setPublisherMeters(published.series(), metrics.counter("events.publish.failures", "test").series());
+			publisher.publish(event());
+			assertEquals(1, published.total());
+		} finally {
+			EventBus.setPublisherMeters(null, null);
+			EventBus.unregister("topic");
+		}
+	}
+
 	@Test
 	void aRestartOfTheBrokerCostsOnlyThePublishesWhileItIsDown() throws Exception {
 		Broker broker = new Broker();

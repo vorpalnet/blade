@@ -380,10 +380,19 @@ public final class EventBus {
 	private static volatile org.vorpal.blade.framework.v3.metrics.Counter.Series failedMeter;
 
 	/// Remember the meters to attach to publishers, now and after any rebuild.
+	///
+	/// Attached to the publishers that already exist too: an application's
+	/// settings load builds its publisher inside `servletCreated`, before the
+	/// servlet meters the bus, so remembering them for the next publisher
+	/// alone left `events.published` at 0 in every application while the send
+	/// timer, attached here to existing publishers, counted.
 	public static void setPublisherMeters(org.vorpal.blade.framework.v3.metrics.Counter.Series published,
 			org.vorpal.blade.framework.v3.metrics.Counter.Series failed) {
 		publishedMeter = published;
 		failedMeter = failed;
+		for (EventPublisher p : PUBLISHERS.values()) {
+			p.meter(published, failed);
+		}
 	}
 
 	private static volatile org.vorpal.blade.framework.v3.metrics.Histogram publishTimer;

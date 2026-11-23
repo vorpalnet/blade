@@ -448,9 +448,10 @@ public abstract class AsyncSipServlet extends SipServlet
 					+ "servletCreated. Nothing this application publishes will reach the bus.");
 			return;
 		}
-		// Register the meters BEFORE the publisher exists, so a publisher this
-		// call creates and any publisher a later config reload rebuilds are
-		// both counted. Attaching them afterwards counted only the first one.
+		// Meter the bus before reconciling. The settings load inside
+		// servletCreated has usually built the publisher already, so the
+		// meters go onto the publishers that exist and onto any a later
+		// config reload builds (EventBus.setPublisherMeters).
 		meterEventBus();
 
 		Analytics analytics = SettingsManager.getAnalytics();
