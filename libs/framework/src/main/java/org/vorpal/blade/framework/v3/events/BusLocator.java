@@ -19,8 +19,11 @@ import javax.naming.InitialContext;
 /// media tier or any other server without the topic simply drops out.
 ///
 /// The result is a WebLogic provider URL listing all of them
-/// (`t3://engine0:8001,t3://engine1:8001`), so a lookup fails over between
-/// engines on its own. Its cost is one short-timeout lookup per running server,
+/// (`t3://engine0:8001,engine1:8001`), so a lookup fails over between engines
+/// on its own. One scheme, then the addresses: WebLogic refuses a list that
+/// repeats the scheme (`t3://a:8001,t3://b:8001`) with "port expected", which
+/// left every application started on the AdminServer unable to publish once
+/// the bus had a second engine ([#providerUrl]). Its cost is one short-timeout lookup per running server,
 /// paid when the bus is located, not per event.
 final class BusLocator {
 
@@ -65,7 +68,28 @@ final class BusLocator {
 		} catch (Exception notTheAdminServer) {
 			return null;
 		}
-		return hosts.isEmpty() ? null : String.join(",", hosts);
+		return providerUrl(hosts);
+	}
+
+	/// One provider URL for several servers' URLs (`t3://a:8001`,
+	/// `t3://b:8001`): the first one's scheme, then each address once
+	/// (`t3://a:8001,b:8001`). Null for none.
+	static String providerUrl(List<String> urls) {
+		if (urls == null || urls.isEmpty()) {
+			return null;
+		}
+		String first = urls.get(0);
+		int at = first.indexOf("://");
+		String scheme = at < 0 ? "t3://" : first.substring(0, at + 3);
+		List<String> addresses = new ArrayList<>();
+		for (String url : urls) {
+			int i = url.indexOf("://");
+			String address = i < 0 ? url : url.substring(i + 3);
+			if (!addresses.contains(address)) {
+				addresses.add(address);
+			}
+		}
+		return scheme + String.join(",", addresses);
 	}
 
 	/// Whether `destinationJndi` resolves in `url`'s naming directory.

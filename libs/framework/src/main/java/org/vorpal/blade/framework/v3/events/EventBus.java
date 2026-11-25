@@ -341,8 +341,10 @@ public final class EventBus {
 				log(java.util.logging.Level.INFO, "event bus: off in this application's configuration");
 				break;
 			case NOT_PROVISIONED:
+				// the lookup's own words: "does not resolve" alone cannot tell a bus never
+				// provisioned from one the servers hosting it refuse to hand out
 				log(java.util.logging.Level.INFO, "event bus: not provisioned (" + where
-						+ " does not resolve); this application will not publish");
+						+ " does not resolve: " + detail + "); this application will not publish");
 				break;
 			default:
 				log(java.util.logging.Level.SEVERE, "event bus: \"enabled\" is true but " + where
