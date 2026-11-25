@@ -2,6 +2,6 @@
   "app": "Configurator",
   "embed": true,
   "opens": {
-    "config": "configurator.html?schema={application}"
+    "config": "configurator.html?schema={application}&path={path}"
   }
 }

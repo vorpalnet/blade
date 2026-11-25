@@ -55,6 +55,9 @@ let validationErrors = new Map();
 // schema lists arrive, so they only apply on the first WebSocket handshake.
 let urlInitialDomain = null;
 let urlInitialSchema = null;
+// ?path=sites.lab: the field the page was opened for (the dashboard's map
+// links to where a place is set). Shown once, after the first form renders.
+let urlInitialPath = null;
 
 // Feature: Jackson Identity References
 // Maps id strings to {path, object} for objects with an "id" field
@@ -6893,6 +6896,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const urlParams = new URLSearchParams(window.location.search);
     urlInitialDomain = urlParams.get('domain');
     urlInitialSchema = urlParams.get('schema');
+    urlInitialPath = urlParams.get('path');
 
     connectWebSocket();
     requestTargetDirectories(); // Request target directories (domain, clusters, servers)
@@ -7197,6 +7201,11 @@ function generateFormWithData(data) {
                 form.appendChild(group);
             }
         });
+    }
+    if (urlInitialPath && schemaLoading) {
+        const wanted = urlInitialPath;
+        urlInitialPath = null;
+        setTimeout(() => jumpToPath(wanted), 0);
     }
     // After a fresh render, offer to restore any locally-saved draft that
     // survives from a prior session.

@@ -79,9 +79,13 @@ square down, hollow no data):
   from each application's `Remotes` MBean, with circuit breakers that are open;
 - the event bus, on the cluster site, as the JMS broker sees it.
 
-Sites close enough to overlap share one mark; clicking it zooms in on every server there.
+Scroll or pinch to zoom the map and drag to move it. A site's name shows when you point
+at it; a site in trouble or down keeps its name showing. Sites close enough to overlap share
+one mark until you zoom in far enough to part them; clicking a mark shows every server there.
 A balancer site with coordinates joins the map without being entered twice. Addresses no
-site claims are listed under the map.
+site claims are listed in the "Not on the map" box at the map's upper left; each row
+opens the Configurator at the setting that would place it (a balancer endpoint's site,
+or the dashboard's own `sites`).
 
 - One domain or all of them, chosen by clicking a domain's heading in Servers. This
   domain's servers and operations are live: runtime MBeans and the event bus, every 5
@@ -190,8 +194,8 @@ address it meets (a call's origin, a server that refused a leg, a balancer endpo
 failing service) is recorded in the analytics table `BLADE_NETWORK_ADDRESS` and located,
 so it shows on the map without being typed in. A private address (10.x, 172.16/12,
 192.168.x) joins the site whose server saw it, or the cluster's site. A public address is
-looked up in a geo-IP file on the AdminServer's disk and drawn at its city, named
-"(located)". Trace's Route tab records and places the hops of the calls it shows the same
+looked up in a geo-IP file on the AdminServer's disk and drawn at its city, named for
+the city; pointing at it says which geo-IP file placed it. Trace's Route tab records and places the hops of the calls it shows the same
 way. A site in `sites` always claims first.
 
 This domain's own servers need no site either. A server no site names is located by its

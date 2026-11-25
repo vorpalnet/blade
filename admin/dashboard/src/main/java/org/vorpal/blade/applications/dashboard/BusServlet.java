@@ -12,6 +12,7 @@ import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -21,7 +22,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// the error queue (its type, subject, when it was sent, and why the broker
 /// parked it).
 ///
-/// URL: `/blade/dashboard/bus`. `GET` reads; `POST ?delete=<JMSMessageID>` or
+/// URL: `/blade/dashboard/bus`. `GET` reads (`?message=<JMSMessageID>`: that
+/// one parked event whole, its CloudEvent body included); `POST ?delete=<JMSMessageID>` or
 /// `?delete=all` deletes parked events, which is the dashboard's one action
 /// that changes anything.
 ///
@@ -56,11 +58,22 @@ public class BusServlet extends HttpServlet {
 		ObjectNode out = MAPPER.createObjectNode();
 		try (HealthServlet.CloseableContext ctx = new HealthServlet.CloseableContext()) {
 			MBeanServer dr = (MBeanServer) ctx.lookup("java:comp/env/jmx/domainRuntime");
+			String one = req.getParameter("message");
+			if (one != null) {
+				out.set("message", message(dr, one));
+				MAPPER.writeValue(resp.getWriter(), out);
+				return;
+			}
 			out.set("bus", NetworkServlet.bus(dr));
 			ArrayNode parked = out.putArray("parked");
+			long total = 0;
 			for (ObjectName queue : errorQueues(dr)) {
+				Object n = HealthServlet.get(dr, queue, "MessagesCurrentCount");
+				total += n instanceof Number ? ((Number) n).longValue() : 0;
 				parked(dr, queue, parked);
 			}
+			// more may be parked than are listed (MAX_PARKED a queue)
+			out.put("parkedTotal", total);
 		} catch (Exception e) {
 			logger.log(Level.FINE, "bus read failed", e);
 			out.put("error", "the broker could not be read: " + e);
@@ -119,6 +132,38 @@ public class BusServlet extends HttpServlet {
 			}
 		}
 		return out;
+	}
+
+	/// One parked event whole, found by its message ID on whichever error queue
+	/// holds it: its headers ([ParkedEvents#message]) and its body
+	/// ([ParkedEvents#body]). Read through a browse cursor, which takes nothing
+	/// off the queue. Null when no queue holds it (deleted meanwhile).
+	private static JsonNode message(MBeanServer dr, String id) throws Exception {
+		String selector = "JMSMessageID = '" + id.replace("'", "''") + "'";
+		for (ObjectName queue : errorQueues(dr)) {
+			String cursor = (String) dr.invoke(queue, "getMessages", new Object[] { selector, Integer.valueOf(0) },
+					new String[] { String.class.getName(), Integer.class.getName() });
+			try {
+				CompositeData[] items = (CompositeData[]) dr.invoke(queue, "getNext",
+						new Object[] { cursor, Integer.valueOf(1) }, new String[] { String.class.getName(), Integer.class.getName() });
+				if (items == null || items.length == 0) {
+					continue;
+				}
+				// the listing carries the headers only; the body is read by the message's handle
+				CompositeData full = (CompositeData) dr.invoke(queue, "getMessage",
+						new Object[] { cursor, (Long) items[0].get("Handle") }, new String[] { String.class.getName(), Long.class.getName() });
+				String xml = String.valueOf((full == null ? items[0] : full).get("MessageXMLText"));
+				ObjectNode row = ParkedEvents.message(xml);
+				if (row != null) {
+					row.put("server", queue.getKeyProperty("Location"));
+					row.set("event", ParkedEvents.body(xml));
+				}
+				return row;
+			} finally {
+				dr.invoke(queue, "closeCursor", new Object[] { cursor }, new String[] { String.class.getName() });
+			}
+		}
+		return null;
 	}
 
 	/// Each parked event's headers, read through a browse cursor, which takes

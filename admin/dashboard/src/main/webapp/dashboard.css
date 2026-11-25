@@ -186,6 +186,23 @@ h1 { font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -.0
 
 /* ---- operations lists: the state is the word, never the colour alone -- */
 .ops-list { overflow-y: auto; max-height: 260px; font-size: 13px; }
+/* Operations narrowed to a bus subscription: its copy on each server. */
+.busd { font-size: 12.5px; }
+/* The bus detail scrolls as one; its lists flow inside it rather than fill the panel. */
+.panel__body > .busd, .panel__body > .parked { position: absolute; inset: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+.panel .busd .ops-list { position: static; inset: auto; overflow: visible; padding-right: 0; }
+.busd__line { margin: 2px 0 8px; color: var(--ink); }
+.busd__note { margin: 8px 0 4px; color: var(--ink-2); font-size: 12px; }
+.busd__types { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 6px; }
+.busd__type { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: 11.5px; cursor: pointer; }
+.busd__type--on { border-color: var(--ink); font-weight: 700; }
+/* Outcomes › Problem for a parked event. */
+.parked { font-size: 12.5px; }
+.parked__row { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 10px; padding: 2px 0; }
+.parked__k { color: var(--ink-3); }
+.parked__v { color: var(--ink); overflow-wrap: anywhere; }
+.parked__json { margin: 2px 0 8px; padding: 6px 8px; background: var(--panel-2); border-radius: 6px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.busd__head { margin: 10px 0 2px; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
 .ops-row { display: grid; grid-template-columns: 9ch minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 1px; align-items: baseline; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 /* When it happened goes under what happened, so the summary keeps the width. */
 .ops-row .ops-row__when { grid-column: 2; grid-row: 2; white-space: normal; }
@@ -301,7 +318,9 @@ table.report tr:hover td { background: var(--panel-2); }
    lines in the stoplight colours, each mark's shape saying the same. */
 .net { display: flex; flex-direction: column; height: 100%; position: relative; }
 .net__stage { flex: 1 1 auto; min-height: 0; display: flex; gap: 12px; }
-.net__map { flex: 1 1 auto; min-width: 0; min-height: 0; cursor: default; }
+.net__map { flex: 1 1 auto; min-width: 0; min-height: 0; cursor: grab; touch-action: none; }
+.net__map:active { cursor: grabbing; }
+.net--detail .net__map { cursor: default; }
 /* Zoomed in: the SIP peers on spokes at the left, everything else listed at the right. */
 .net__list { flex: 0 0 46%; min-width: 0; overflow-y: auto; font-size: 12px; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .net__places { font-size: 11px; color: var(--ink-3); margin: 2px 0 4px; }
@@ -309,18 +328,28 @@ table.report tr:hover td { background: var(--panel-2); }
 .net__row { display: grid; grid-template-columns: 12px 1fr; column-gap: 7px; align-items: baseline; padding: 3px 0; border-top: 1px solid var(--line); }
 .net__row svg { align-self: center; }
 .net__row .net-mark { stroke-width: 1; }
+.net__row--pick { cursor: pointer; border-radius: 4px; }
+.net__row--pick:hover .net__row-label { text-decoration: underline; }
+.net__row--on .net__row-label { font-weight: 800; }
 .net__row-label { color: var(--ink); overflow-wrap: anywhere; }
 .net__row-note { grid-column: 2; color: var(--ink-2); font-size: 11px; overflow-wrap: anywhere; }
 .net-land { fill: var(--panel-2); }
-.net-borders { fill: none; stroke: var(--line-2); stroke-width: .7; }
-.net-link { fill: none; stroke-width: 2.5; stroke-linecap: round; opacity: .9; }
+.net-borders { fill: none; stroke: var(--line-2); stroke-width: .7; vector-effect: non-scaling-stroke; }
+.net-link { fill: none; stroke-width: 2.5; stroke-linecap: round; opacity: .9; vector-effect: non-scaling-stroke; }
+/* A line's click target: wider than the line, and invisible. */
+.net-link-hit { fill: none; stroke: transparent; stroke-width: 12; vector-effect: non-scaling-stroke; cursor: pointer; pointer-events: stroke; }
+.net-link-hit:hover { stroke: color-mix(in srgb, var(--ink) 12%, transparent); }
 .net-place { cursor: pointer; }
 .net-hit { fill: transparent; pointer-events: all; }
 .net-mark { stroke: var(--bg); stroke-width: 1.5; }
 .net-mark--none { fill: var(--bg); stroke: var(--ink-3); stroke-width: 2; }
 .net-place:hover .net-mark { stroke: var(--ink); }
 .net-count { fill: var(--bg); font-size: 13px; font-weight: 700; text-anchor: middle; pointer-events: none; }
-.net-name { fill: var(--ink); font-size: 16px; text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.net-name { fill: var(--ink); font-size: 16px; text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; pointer-events: none; }
+/* On the whole map a place's name shows on hover; one in trouble or down keeps it. */
+.net-place .net-name { display: none; }
+.net-place:hover .net-name, .net-place--named .net-name { display: inline; }
+.net--detail .net-place .net-name, .net--detail .net-count { display: none; }
 .net-name--center { font-size: 18px; }
 .net-backdrop { fill: var(--bg); opacity: .88; }
 .net-spoke { stroke-width: 2; opacity: .8; }
@@ -329,13 +358,43 @@ table.report tr:hover td { background: var(--panel-2); }
 .net-pick { cursor: pointer; }
 .net-pick:hover .net-member { text-decoration: underline; }
 .net-member-note { fill: var(--ink-2); font-size: 13px; }
+.net__zoom { position: absolute; top: 4px; right: 4px; display: flex; flex-direction: column; gap: 3px; }
+.net--detail .net__zoom { display: none; }
+.net__zoom-btn { width: 26px; height: 26px; padding: 0; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 7px; font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.net__zoom-btn:hover { border-color: var(--ink-3); }
 .net__back { position: absolute; top: 4px; left: 4px; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
-.net__legend, .net__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11px; color: var(--ink-2); }
-.net__legend { padding-top: 4px; }
+/* Over the map, so they take no room: the legend beside the zoom buttons,
+   the credit and what is not on the map in the lower left. */
+.net__legend, .net__foot { position: absolute; display: flex; align-items: center; gap: 4px 10px; font-size: 11px; color: var(--ink-2);
+	background: color-mix(in srgb, var(--bg) 82%, transparent); border-radius: 6px; padding: 2px 6px; pointer-events: auto; }
+.net__legend { top: 4px; right: 36px; cursor: help; }
+.net--detail .net__legend { display: none; }
 .net__key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .panel__body .net__key svg { width: 12px; height: 12px; flex: none; }
 .net__key .net-mark { stroke-width: 1; }
-.net__foot { color: var(--ink-3); padding-top: 2px; }
+.net__foot { left: 4px; bottom: 4px; color: var(--ink-3); font-size: 10px; }
+.net__foot { text-decoration: none; }
+.net__foot:hover { text-decoration: underline; }
+/* What the map cannot place, upper left over the map; each row opens the
+   setting that would place it. */
+.net__unknown { position: absolute; top: 4px; left: 4px; max-width: min(220px, 40%); max-height: 60%; display: flex; flex-direction: column;
+	background: color-mix(in srgb, var(--bg) 92%, transparent); border: 1px solid var(--line-2); border-radius: 8px; font-size: 11.5px; }
+.net--detail .net__unknown { display: none; }
+.net__unknown-head { background: none; border: 0; padding: 4px 8px; font: inherit; font-size: 10px; font-weight: 800; letter-spacing: .05em;
+	text-transform: uppercase; color: var(--ink-2); text-align: left; cursor: pointer; }
+.net__unknown-head::before { content: '▾ '; }
+.net__unknown-head[aria-expanded="false"]::before { content: '▸ '; }
+.net__unknown-rows { overflow-y: auto; padding: 0 4px 4px; scrollbar-width: thin; }
+.net__unknown-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; min-width: 0; padding: 2px 4px; color: var(--ink); text-decoration: none; border-radius: 4px; }
+.net__unknown-open { display: flex; gap: 6px; align-items: center; min-width: 0; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
+button.net__unknown-open { cursor: pointer; }
+button.net__unknown-open:hover .net__unknown-name { text-decoration: underline; }
+.net__unknown-edit { flex: none; color: var(--ink-3); font-size: 10.5px; text-decoration: none; }
+.net__unknown-edit:hover { color: var(--ink); text-decoration: underline; }
+
+.panel__body .net__unknown-row svg { flex: none; width: 11px; height: 11px; }
+.net__unknown-row .net-mark { stroke-width: 1; }
+.net__unknown-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- the board (index.html): one screen, nothing below the fold --------
    The page is exactly the window. A row of headline numbers, then two rows of
@@ -649,3 +708,20 @@ table.report .row__go:hover { text-decoration: underline; }
 .seg-tex-over { pointer-events: none; }
 .seg-tex circle { fill: var(--ink); fill-opacity: .8; }
 .seg-tex path { stroke: var(--ink); stroke-opacity: .8; stroke-width: 1.4; fill: none; }
+
+/* A row a click chooses something with (C.pickRow). */
+tr.pick-row { cursor: pointer; }
+tr.pick-row:hover td { background: var(--panel-2); }
+tr.pick-row--on td { font-weight: 700; }
+
+/* A value in a detail view the board can narrow to: text, underlined on hover. */
+.pick-text { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.pick-text:hover { text-decoration: underline; }
+/* A risk band that opens Watched for its calls. */
+.band-row--pick { cursor: pointer; border-radius: 6px; }
+.band-row--pick:hover { background: var(--panel-2); }
+.band-row--on .band-row__n { font-weight: 800; }
+
+/* A call opened in Calls, event by event: scrolls inside its box. */
+.panel__fill > .busd { position: absolute; inset: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.causes__row--pick { cursor: pointer; }

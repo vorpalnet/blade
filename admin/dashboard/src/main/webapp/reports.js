@@ -324,7 +324,9 @@
 
 	/* Risk bands, worst first top to bottom: the coloured pill carries the word,
 	   the bar and the count carry the size. Position, word, number, colour. */
-	function bandList(body, rows) {
+	/* opts.pick(band): a band was clicked; opts.picked, the band chosen. */
+	function bandList(body, rows, opts) {
+		opts = opts || {};
 		body.textContent = '';
 		if (!rows.length) return C.message(body, 'empty', 'Nothing in this range.');
 		var max = d3.max(rows, function (r) { return +r[1] || 0; }) || 1;
@@ -339,6 +341,13 @@
 			track.appendChild(fill);
 			var n = document.createElement('span'); n.className = 'band-row__n'; n.textContent = C.fmt(r[1]);
 			row.appendChild(pill); row.appendChild(track); row.appendChild(n); body.appendChild(row);
+			if (opts.pick) {
+				var on = opts.picked === r[0];
+				row.classList.add('band-row--pick');
+				if (on) row.classList.add('band-row--on');
+				row.title = 'Click: ' + (on ? 'every band again' : 'the calls that reached ' + r[0] + ', under Watched');
+				row.addEventListener('click', function () { opts.pick(r[0]); });
+			}
 		});
 	}
 

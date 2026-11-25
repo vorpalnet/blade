@@ -86,7 +86,7 @@
 	   range is 'live', a number of days, or 'custom' with from and until in
 	   epoch millis; slice is a time on a Traffic chart, {from, until}, or a
 	   cell of the weekday grid, {dow, hod} with Monday 1. */
-	var state = { range: 'live', from: null, until: null, server: null, site: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null, event: null };
+	var state = { range: 'live', from: null, until: null, server: null, site: null, slice: null, outcome: null, app: null, cause: null, peer: null, number: null, event: null, bus: null, parked: null, change: null, length: null };
 
 	function isLive() { return state.range === 'live'; }
 	/* Operations is read from the event bus while the board shows the live
@@ -106,10 +106,15 @@
 		st.app = p.get('app') || null;
 		st.cause = p.get('cause') || null;
 		st.peer = p.get('peer') || null;
+		st.bus = p.get('bus') || null;
+		st.length = p.get('length') || null;
 		// Never in the address: a phone number stays in this page only.
 		st.number = state.number;
 		// The Operations row shown in Outcomes: page state, like the number.
 		st.event = state.event;
+		// The parked event shown in Outcomes: page state, like the Operations row.
+		st.parked = state.parked;
+		st.change = state.change;
 		st.slice = null;
 		var s = p.get('slice');
 		var m = s && /^(\d+)-(\d+)$/.exec(s), w = s && /^([1-7])@(\d{1,2})$/.exec(s);
@@ -129,6 +134,8 @@
 		if (st.app) p.set('app', st.app);
 		if (st.cause) p.set('cause', st.cause);
 		if (st.peer) p.set('peer', st.peer);
+		if (st.bus) p.set('bus', st.bus);
+		if (st.length) p.set('length', st.length);
 		return p.toString();
 	}
 
@@ -175,12 +182,14 @@
 		if (rangeChanged) { ['base', 'outcomes', 'servers', 'traffic', 'ops', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (prev.server !== next.server) { ['traffic', 'ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
 		if (prev.site !== next.site) { ['ops', 'outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
-		if (sliceChanged) groups.ops = 1;
+		if (sliceChanged || prev.bus !== next.bus) groups.ops = 1;
 		if (prev.outcome !== next.outcome) { groups.apps = 1; groups.calls = 1; }
 		if (prev.event !== next.event) { ['outcomes', 'apps', 'calls'].forEach(function (g) { groups[g] = 1; }); }
-		if (prev.app !== next.app || prev.cause !== next.cause || prev.peer !== next.peer || prev.number !== next.number) groups.calls = 1;
-		if (rangeChanged) { buildRange(); labelRanges(); relinkAll(); scheduleAnalytics(); }
+		if (prev.app !== next.app || prev.cause !== next.cause || prev.peer !== next.peer || prev.number !== next.number || prev.length !== next.length) groups.calls = 1;
+		if (rangeChanged) { buildRange(); labelRanges(); relinkAll(); scheduleAnalytics(); callShown = null; }
 		if (prev.server !== next.server) serverPicked(next.server);
+		// a bus subscription is shown under Issues, wherever the choice came from
+		if (next.bus && next.bus !== prev.bus && P.ops && P.ops.current !== 'issues') P.ops.select('issues');
 		Object.keys(groups).forEach(function (g) { D[g] = undefined; loadGroup(g); });
 		drawAll();
 	}
@@ -406,7 +415,7 @@
 		var col = function (n) { return t.columns.indexOf(n); }, out = [];
 		t.rows.forEach(function (r) {
 			if (state.server && r[col('server')] !== state.server) return;
-			var add = function (n, whose, text) { if (n > 0) out.push({ n: n, whose: whose, text: r[col('server')] + ' ' + text }); };
+			var add = function (n, whose, text) { if (n > 0) out.push({ n: n, whose: whose, server: r[col('server')], text: r[col('server')] + ' ' + text }); };
 			add(r[col('refused')], 'CONTAINER', 'refused the requests: overloaded, or its throttle');
 			add(r[col('no rule matched')], 'APP ROUTER', 'matched no rule: the default application took them');
 			add(r[col('routed past undeployed')], 'APP ROUTER', 'routed past an application that is not deployed');
@@ -426,6 +435,11 @@
 				row.appendChild(el('span', 'causes__whose', f.whose));
 				row.appendChild(el('span', 'causes__text', f.text));
 				row.title = 'Refused before any application took the call, so there is no call to list: counted from the server\'s minute samples.';
+				// no call to list, so the server it happened on: its traffic, issues and log
+				var son = state.server === f.server;
+				row.classList.add('causes__row--pick');
+				row.title += '\nClick: ' + (son ? 'every server again' : 'Traffic and Operations for ' + f.server + ' only');
+				row.addEventListener('click', function () { choose({ server: son ? null : f.server }); });
 				list.appendChild(row);
 			});
 			res.rows.forEach(function (r) {
@@ -560,6 +574,10 @@
 		app: function () { return state.app; },
 		cause: function () { return state.cause && causeText(state.cause); },
 		peer: function () { return state.peer && state.peer + ' failed them'; },
+		bus: function () { return state.bus && 'bus: ' + state.bus; },
+		length: function () { return state.length && 'calls ' + state.length; },
+		parked: function () { return state.parked && 'parked ' + shortType(state.parked.type); },
+		change: function () { return state.change && 'changes ' + state.change.label; },
 		number: function () { return state.number && 'number ending ' + state.number.slice(-4); },
 		event: function () { return state.event && eventWindow(state.event) && opsWord(state.event); }
 	};
@@ -617,9 +635,38 @@
 
 	/* A table cut to the rows that fit, with the count of the rest. Nothing on
 	   the board scrolls: the full list is one click away in the report. */
+	/* A value in a detail view that the board can narrow to (a server, an
+	   application, a subscription): it reads as text, and a click chooses it. */
+	function chooser(text, title, fn) {
+		var b = el('button', 'pick-text', text);
+		b.type = 'button';
+		b.title = 'Click: ' + title;
+		b.addEventListener('click', function (ev) { ev.stopPropagation(); fn(); });
+		return b;
+	}
+	var pickServer = function (name) { return chooser(name, 'Traffic and Operations for ' + name + ' only', function () { choose({ server: name }); }); };
+	var pickApp = function (name) { return chooser(name, 'Calls for ' + name + ' only', function () { choose({ app: name }); }); };
+	var pickBus = function (name) { return chooser(name, name + '\'s copies on every server, in Operations', function () { P.ops.select('issues'); choose({ bus: name }); }); };
+
+	/* A table row whose first cell is a server: a click narrows the board to
+	   that server, as the Servers list does. */
+	function serverPick(row) {
+		var name = row[0], on = state.server === name;
+		return { on: on, title: on ? 'every server again' : 'Traffic and Operations for ' + name + ' only',
+			pick: function () { choose({ server: on ? null : name }); } };
+	}
+
+	/* A table row whose first cell is an application: a click narrows Calls
+	   (and Applications' own lists) to it, as Applications › Calls does. */
+	function appPick(row) {
+		var name = row[0], on = state.app === name;
+		return { on: on, title: on ? 'every application again' : 'Calls for ' + name + ' only',
+			pick: function () { choose({ app: on ? null : name }); } };
+	}
+
 	function fitTable(body, result, opts) {
 		opts = opts || {};
-		C.table(body, result, { limit: 40, wrap: opts.wrap, rowOpen: opts.rowOpen });
+		C.table(body, result, { limit: 40, wrap: opts.wrap, rowOpen: opts.rowOpen, rowPick: opts.rowPick });
 		var wrap = body.querySelector('.table-wrap');
 		if (!wrap) return;
 		var rows = wrap.querySelectorAll('tbody tr');
@@ -929,7 +976,7 @@
 			});
 		});
 		if (!rows.length) return C.message(body, 'empty', 'No JDBC pools reported.');
-		fitTable(body, { columns: ['server', 'pool', 'in use', 'waiting', 'failed'], rows: rows });
+		fitTable(body, { columns: ['server', 'pool', 'in use', 'waiting', 'failed'], rows: rows }, { rowPick: serverPick });
 	}
 
 	/* ── the bus: can the board be trusted? ──────────────────────────────── */
@@ -1013,8 +1060,11 @@
 			tr.appendChild(el('td', '', s.server));
 			tr.appendChild(el('td', '', s.active ? 'attached' : 'NONE'));
 			tr.appendChild(el('td', 'num', C.fmt(s.waiting)));
-			tr.title = !s.active ? 'No application is consuming this subscription: its events pile up on the broker.'
+			tr.title = !s.active ? (s.leftover ? 'A leftover copy no application owns: the JMS server restored it when it started.' : 'No application is consuming this subscription: its events pile up on the broker.')
 				: s.waiting > 0 ? 'Events waiting for this subscriber: it is falling behind.' : 'Keeping up.';
+			var bon = state.bus === s.name;
+			C.pickRow(tr, bon, bon ? 'every issue in Operations again' : s.name + '\'s copies on every server, in Operations',
+				function () { if (!bon) P.ops.select('issues'); choose({ bus: bon ? null : s.name }); });
 		});
 		if (subs.length) box.appendChild(t);
 
@@ -1053,6 +1103,8 @@
 					tr.appendChild(el('td', 'num', C.fmt(r[pc('publishes failed')])));
 					var ms = r[pc('mean send ms')];
 					tr.appendChild(el('td', 'num', ms == null ? 'n/a' : ms + ' ms'));
+					var app = r[pc('application')], aon = state.app === app;
+					C.pickRow(tr, aon, aon ? 'every application again' : 'Calls for ' + app + ' only', function () { choose({ app: aon ? null : app }); });
 				});
 				box.appendChild(st2);
 			}
@@ -1113,8 +1165,9 @@
 				tr.appendChild(el('td', '', m.server || 'n/a'));
 				var act = tr.appendChild(el('td'));
 				if (lastBus.mayDelete && m.id) act.appendChild(deleteButton(m.id, 'Delete'));
-				tr.title = (m.reason || '') + (m.eventId ? '\nevent ' + m.eventId : '')
-					+ '\nThe analytics log says why; a type it cannot store is raised under Operations › Issues.';
+				tr.title = (m.reason || '') + (m.eventId ? '\nevent ' + m.eventId : '');
+				var pon = !!state.parked && state.parked.id === m.id;
+				C.pickRow(tr, pon, pon ? 'Outcomes again' : 'the event whole in Outcomes', function () { pickParked(pon ? null : m); });
 			});
 			box.appendChild(pt);
 			if (!lastBus.mayDelete) box.appendChild(el('p', 'bus__note', 'Deleting needs the WebLogic Admin or Operator role.'));
@@ -1183,6 +1236,8 @@
 				tr.appendChild(el('td', 'num bus__nowrap', r[6] == null ? 'n/a' : r[6] + '%'));
 				tr.title = (r[3] ? 'Busiest minute ' + dayText(r[3]) + ' ' + clockText(r[3]) + '. ' : '')
 					+ (CAPACITY.cps ? 'Measured to carry ' + CAPACITY.cps + ' new calls a second and ' + C.fmt(CAPACITY.sessions) + ' at once.' : 'Capacity not measured.');
+				var p = serverPick([r[1]]);
+				C.pickRow(tr, p.on, p.title, p.pick);
 			});
 			box.appendChild(t);
 			body.appendChild(box);
@@ -1270,6 +1325,9 @@
 					: odd ? 'Built with another framework than most applications on ' + s.server + ' (' + usual + '): a rollout half done.'
 					: drifted ? 'The configuration it runs is not the AdminServer\'s file (' + a.config + '): a push that failed, a file edited by hand, or an application that never reloaded.'
 					: 'Active.';
+				var on = state.app === a.app && state.server === s.server;
+				C.pickRow(tr, on, on ? 'every application again' : a.app + ' on ' + s.server + ': its traffic, issues and calls',
+					function () { choose(on ? { app: null } : { app: a.app, server: s.server }); });
 			});
 			box.appendChild(t);
 		});
@@ -1376,6 +1434,8 @@
 	/* Outcomes › Problem: the Operations row chosen, in full; with none chosen
 	   and a server chosen, every issue open on that server, each in full. */
 	function drawProblem(body) {
+		if (state.parked) return drawParkedEvent(body, state.parked);
+		if (state.change) return drawChangeDetail(body, state.change);
 		if (state.event) return drawEventDetail(body, state.event);
 		var who = state.server || (state.site && chosenServers() ? state.site : null);
 		if (!who) return C.message(body, 'empty', 'Click an issue under Operations, a server under Servers, or a site on the map to see it here.');
@@ -1404,6 +1464,135 @@
 	/* Picks an Operations row and shows it in Outcomes › Problem, the next
 	   panel in reading order; letting go returns Outcomes to the tab it had. */
 	var outcomesBefore = null;
+	/* A parked event, chosen under Operations, shown whole in Outcomes; again
+	   or null lets it go. */
+	function pickParked(m) {
+		if (m) {
+			if (P.outcomes.current !== 'problem') outcomesBefore = P.outcomes.current;
+			choose({ parked: m, event: null, change: null });
+			P.outcomes.select('problem');
+		} else {
+			choose({ parked: null });
+			if (P.outcomes.current === 'problem' && !state.event) P.outcomes.select(outcomesBefore || 'ended');
+			outcomesBefore = null;
+		}
+	}
+
+	/* A row of Operations › Changes, shown change by change in Outcomes. */
+	function pickChange(d) {
+		if (d) {
+			if (P.outcomes.current !== 'problem') outcomesBefore = P.outcomes.current;
+			choose({ change: d, parked: null, event: null });
+			P.outcomes.select('problem');
+		} else {
+			choose({ change: null });
+			if (P.outcomes.current === 'problem' && !state.event && !state.parked) P.outcomes.select(outcomesBefore || 'ended');
+			outcomesBefore = null;
+		}
+	}
+
+	/* Outcomes › Problem for a row of Changes: each change, newest first, and
+	   the server's log at that minute beside it. */
+	function drawChangeDetail(body, d) {
+		var box = el('div', 'parked');
+		box.appendChild(el('p', 'busd__line', (d.entries.length === 1 ? '1 change' : d.entries.length + ' changes') + ', ' + d.label + '. Each server\'s log at that minute says why.'));
+		d.entries.slice().sort(function (a, b) { return b.at - a.at; }).forEach(function (c) {
+			var r = box.appendChild(el('div', 'parked__row'));
+			r.appendChild(el('span', 'parked__k', R.time(c.at, { hour: 'numeric', minute: '2-digit', second: '2-digit' })));
+			var v = r.appendChild(el('span', 'parked__v', c.text + ' '));
+			var log = c.server ? L.to('log', { server: c.server, at: c.at }) : null;
+			// a configuration file is named for its application's settings
+			var cfg = c.file ? L.to('config', { application: String(c.file).replace(/\.json$/, '') }) : null;
+			[log && [c.server + ' log ↗', log], cfg && ['settings ↗', cfg]].forEach(function (x) {
+				if (!x) return;
+				var a = el('a', 'evd__link', x[0]);
+				a.href = x[1].href; a.target = x[1].target;
+				v.appendChild(a);
+			});
+		});
+		body.appendChild(box);
+	}
+
+	/* The application that consumes a subscription, as its log is named: a
+	   subscription is named for its application, except the analytics sink's
+	   (BladeEventCatalog.ANALYTICS_SUBSCRIPTION), which the analytics service owns. */
+	function subscriberApp(name) { return name === 'analytics-db' ? 'analytics' : name; }
+
+	/* "call.event" for "org.vorpal.blade.call.event". */
+	function shortType(t) { return String(t || 'event').replace(/^(org|net)\.vorpal\.(blade\.)?/, ''); }
+
+	/* The event types a subscription's selector names; null when it has no
+	   selector, so it takes every event. */
+	function selectorTypes(sel) {
+		if (!sel) return null;
+		return (sel.match(/'[^']+'/g) || []).map(function (q) { return q.slice(1, -1); });
+	}
+
+	/* Outcomes › Problem for a parked event: what it was, who sent it and
+	   when, why the broker parked it, which subscriptions on its server take
+	   its type (one of them failed it: the broker does not record which), and
+	   the event itself as its application published it. */
+	var parkedWhole = {};
+	function drawParkedEvent(body, m) {
+		var got = parkedWhole[m.id];
+		if (!got) {
+			C.message(body, 'empty', 'Reading the event from the error queue…');
+			parkedWhole[m.id] = getJson('bus?message=' + encodeURIComponent(m.id)).then(function (j) {
+				parkedWhole[m.id] = j.message || { gone: true };
+				if (state.parked === m) P.outcomes.draw();
+			}, function (e) { parkedWhole[m.id] = { error: String(e.message || e) }; if (state.parked === m) P.outcomes.draw(); });
+			return;
+		}
+		if (typeof got.then === 'function') return C.message(body, 'empty', 'Reading the event from the error queue…');
+		if (got.error) return C.message(body, 'error', got.error);
+		if (got.gone) return C.message(body, 'empty', 'This event is no longer on the error queue: it was deleted.');
+		var ev = got.event && typeof got.event === 'object' ? got.event : null;
+		var box = el('div', 'parked');
+		var line = function (k, v) {
+			if (v == null || v === '') return;
+			var r = box.appendChild(el('div', 'parked__row'));
+			r.appendChild(el('span', 'parked__k', k));
+			var cell = r.appendChild(el('span', 'parked__v'));
+			[].concat(v).forEach(function (x) { cell.appendChild(typeof x === 'string' ? document.createTextNode(x) : x); });
+		};
+		var sent = got.at ? dayText(got.at) + ' ' + R.time(got.at, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + ' · ' + ago(got.at) : null;
+		line('event', shortType(got.type));
+		var from = ev && ev.source ? String(ev.source).replace(/^\/blade\//, '') : null, fromServer = (ev && ev.data && ev.data.server) || got.server;
+		line('sent by', from ? [pickApp(from), ' on ', pickServer(fromServer)] : [pickServer(got.server)]);
+		line('sent', sent);
+		line('parked on', [pickServer(got.server)]);
+		line('why', got.reason);
+		var bus = ((lastNetwork && lastNetwork.sites) || []).map(function (x) { return x.bus; }).filter(Boolean)[0];
+		var takers = ((bus && bus.subscriptions) || []).filter(function (c) {
+			if (c.server !== got.server) return false;
+			var types = selectorTypes(c.selector);
+			return !types || types.indexOf(got.type) >= 0;
+		}).map(function (c) { return c.name; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+		// The broker does not record which subscriber failed it: those that take its type now are the suspects.
+		var named = [];
+		takers.forEach(function (t, i) {
+			if (i) named.push(', ');
+			named.push(pickBus(t));
+			// its log on that server at the moment the event was sent: where its failure is written
+			var log = L.to('log', { server: got.server, app: subscriberApp(t), at: got.at });
+			if (log) { var la = el('a', 'evd__link', ' log ↗'); la.href = log.href; la.target = log.target; la.title = t + '\'s log on ' + got.server + ' when the event was sent'; named.push(la); }
+		});
+		line('taken by', takers.length ? named.concat([' on ' + got.server + ' now. The broker does not record which subscriber failed it; a subscription since gone may have.'])
+			: 'no subscription on ' + got.server + ' takes it now');
+		line('event id', got.eventId);
+		if (ev && ev.data && typeof ev.data === 'object') {
+			box.appendChild(el('p', 'busd__head', 'Data'));
+			Object.keys(ev.data).forEach(function (k) {
+				var v = ev.data[k];
+				line(k, v != null && typeof v === 'object' ? JSON.stringify(v) : String(v));
+			});
+		}
+		box.appendChild(el('p', 'busd__head', 'As published'));
+		box.appendChild(el('pre', 'parked__json', got.event == null ? '(no body)' : typeof got.event === 'string' ? got.event : JSON.stringify(got.event, null, 2)));
+		if (lastBus && lastBus.mayDelete) box.appendChild(deleteButton(got.id, 'Delete this event'));
+		body.appendChild(box);
+	}
+
 	function pickEvent(e) {
 		/* Parked events are older than the problem they raise, which is raised
 		   again each time the board starts: the calls they touched are found
@@ -1467,6 +1656,7 @@
 	}
 
 	function drawEventDetail(body, e) {
+		if (e.trunkRow) return drawTrunkDetail(body, e);
 		var w = opsWord(e), at = e.time ? new Date(e.time).getTime() : null, flap = flapOf(e);
 		var box = el('div', 'evd');
 		var head = el('p', 'evd__head');
@@ -1476,14 +1666,19 @@
 		if (clearable) head.appendChild(clearButton(e));
 		box.appendChild(head);
 		var facts = el('dl', 'evd__facts');
-		var fact = function (k, v) { if (v == null || v === '') return; facts.appendChild(el('dt', '', k)); facts.appendChild(el('dd', '', String(v))); };
+		var fact = function (k, v) {
+			if (v == null || v === '') return;
+			facts.appendChild(el('dt', '', k));
+			var dd = facts.appendChild(el('dd'));
+			[].concat(v).forEach(function (x) { dd.appendChild(typeof x === 'object' ? x : document.createTextNode(String(x))); });
+		};
 		var stamp = function (ms) { return new Date(ms).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }); };
 		if (flap) {
 			fact('about', flap.subject + (flap.app ? ' from ' + flap.app : '') + ' on ' + flap.node);
 			fact('watched by', e.application + ' on ' + e.node);
 		} else {
-			fact('application', e.application);
-			fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised on' : 'server', e.node);
+			fact('application', e.application ? [pickApp(e.application)] : null);
+			fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised on' : 'server', e.node ? [pickServer(e.node)] : null);
 		}
 		fact(e.type === 'org.vorpal.blade.problem.raised' ? 'raised' : 'when', at == null ? null : stamp(at));
 		if (e.until) fact('until', stamp(new Date(e.until).getTime()));
@@ -1518,6 +1713,38 @@
 				loadBus().then(drawParked, function () {});
 			}
 		}
+		body.appendChild(box);
+	}
+
+	/* Outcomes › Problem for a row of Operations › Trunks: the trunk as it
+	   stands at the end of the range, its record over it, and where to look:
+	   the server's log at its last change and the gateway's settings. */
+	function drawTrunkDetail(body, e) {
+		var t = e.trunkRow, at = e.time ? new Date(e.time).getTime() : null;
+		var box = el('div', 'evd'), head = el('p', 'evd__head');
+		head.appendChild(el('span', 'ops-row__what' + (t.state !== 'up' ? ' bad' : ''), t.state === 'up' ? 'registered' : t.state));
+		var sum = head.appendChild(el('span', 'evd__summary', e.trunk + ' on '));
+		sum.appendChild(pickServer(e.node));
+		box.appendChild(head);
+		var facts = el('dl', 'evd__facts');
+		var fact = function (k, v) { if (v == null || v === '') return; facts.appendChild(el('dt', '', k)); facts.appendChild(el('dd', '', String(v))); };
+		fact('since', at == null ? null : new Date(at).toLocaleString([], { timeZone: R.zone(), dateStyle: 'medium', timeStyle: 'medium' }));
+		fact('registered', C.fmt(t.registered) + ' times in the range');
+		fact('failed', C.fmt(t.failed) + ' times in the range');
+		fact('last failure', t.lastFailure);
+		fact('registrar', t.registrar);
+		box.appendChild(facts);
+		var more = el('p', 'evd__links');
+		var log = L.to('log', { server: e.node, at: at, q: e.trunk });
+		var cfg = L.to('config', { application: 'gateway' });
+		[log && { href: log.href, target: log.target, app: e.node + "'s server log at its last change" }, cfg && { href: cfg.href, target: cfg.target, app: 'the gateway settings' }]
+			.forEach(function (l) {
+				if (!l) return;
+				var a = el('a', 'evd__link', 'Open ' + l.app + ' ↗');
+				a.href = l.href; a.target = l.target;
+				more.appendChild(a);
+			});
+		box.appendChild(more);
 		body.appendChild(box);
 	}
 
@@ -1577,12 +1804,25 @@
 		return s ? items.filter(function (e) { return s.indexOf(e.node) >= 0; }) : items;
 	}
 
+	/* This dashboard's own publisher, from /health: { outcome, via }. */
+	var selfPublishing = null;
+
+	/* The board's own failure to publish, said as an issue: nothing else can say
+	   it, since an issue travels on the bus it cannot reach. */
+	function selfIssue() {
+		var p = selfPublishing;
+		if (!p || p.outcome === 'PUBLISHING' || p.outcome === 'OFF') return [];
+		return [{ type: 'org.vorpal.blade.problem.raised', application: 'blade-dashboard', node: 'AdminServer', key: 'bus:self',
+			summary: 'this dashboard cannot publish to the event bus' + (p.via ? ' via ' + p.via : '')
+				+ ': its server and application samples and the issues it raises are stored nowhere. Its log says why.' }];
+	}
+
 	function liveIssues() {
-		if (!lastOps) return [];
-		return onServer(lastOps.endpointsDown.map(function (e) { e.type = 'org.vorpal.blade.endpoint.down'; return e; })
+		if (!lastOps) return selfIssue();
+		return selfIssue().concat(onServer(lastOps.endpointsDown.map(function (e) { e.type = 'org.vorpal.blade.endpoint.down'; return e; })
 			.concat(lastOps.trunksFailing.map(function (e) { e.type = 'org.vorpal.blade.trunk.failed'; return e; }))
 			.concat((lastOps.remotesDown || []).map(function (e) { e.type = 'org.vorpal.blade.remote.down'; return e; }))
-			.concat((lastOps.problems || []).map(function (e) { e.type = 'org.vorpal.blade.problem.raised'; return e; })));
+			.concat((lastOps.problems || []).map(function (e) { e.type = 'org.vorpal.blade.problem.raised'; return e; }))));
 	}
 
 	/* An operations event from the database (ops.issues) in the
@@ -1664,6 +1904,7 @@
 
 	function drawIssues(body) {
 		if (!opsAllowed(body)) return;
+		if (state.bus) return drawBusDetail(body);
 		if (liveFeed()) {
 			return opsRows(body, liveIssues(), opsWord,
 				'No open issues' + (state.server ? ' on ' + state.server : '') + '. An endpoint, trunk, cut-off service or a problem an application raised shows here from the event that reports it until the one that clears it.',
@@ -1677,6 +1918,111 @@
 					return e.times > 1 ? C.fmt(e.times) + ' times · last ' + last : last;
 				});
 		});
+	}
+
+	/* Operations › Issues narrowed to a bus subscription (chosen on the map):
+	   its copy on each server, consuming or not, what waits there, and the
+	   events it takes; then the issues about it.
+	   A leftover copy (NetworkServlet.bus) is said for what it is, since the
+	   map counts it apart. The error queue shows what is parked there and the
+	   issue that reports it, whose click lists the parked events in Outcomes. */
+	function drawBusDetail(body) {
+		var bus = ((lastNetwork && lastNetwork.sites) || []).map(function (x) { return x.bus; }).filter(Boolean)[0];
+		if (!bus) { loadNetwork().catch(function () {}); return C.message(body, 'empty', 'Reading the bus…'); }
+		var box = el('div', 'busd');
+		var issues = (liveFeed() ? liveIssues() : pastIssues());
+		var mine;
+		if (state.bus === 'error queue') {
+			mine = [];
+			if (!lastBus) { loadBus().then(function () { if (state.bus) P.ops.draw(); }, function () {}); return C.message(body, 'empty', 'Reading the error queue…'); }
+			parkedList(box);
+		} else {
+			var copies = (bus.subscriptions || []).filter(function (c) { return c.name === state.bus; });
+			if (!copies.length) {
+				box.appendChild(el('p', 'busd__line', 'The broker has no subscription named ' + state.bus + ' now.'));
+			} else {
+				var takes = selectorTypes(copies.map(function (c) { return c.selector; }).filter(Boolean)[0]);
+				var said = box.appendChild(el('p', 'busd__line', state.bus + ' has a copy on each server that runs it; the application consumes each one. '
+					+ (!takes ? 'It takes every event.' : takes.length <= 6 ? 'It takes ' + takes.map(shortType).join(', ') + '.' : 'It takes ' + takes.length + ' event types.')));
+				if (takes && takes.length > 6) said.title = takes.map(shortType).join('\n');
+				var t = el('table', 'bus__table'), head = el('tr');
+				['server', 'copy', 'waiting', ''].forEach(function (h, i) { head.appendChild(el('th', i === 2 ? 'num' : '', h)); });
+				t.appendChild(el('thead')).appendChild(head);
+				var tb = t.appendChild(el('tbody'));
+				copies.sort(function (a, b) { return a.server < b.server ? -1 : a.server > b.server ? 1 : (b.active ? 1 : 0) - (a.active ? 1 : 0); })
+					.forEach(function (c) {
+						/* The broker's last-received time moves on a copy that took nothing,
+						   so it is no "last event"; on a leftover it stays at its restore. */
+						var word = c.active ? 'consuming' : c.leftover ? 'leftover' + (c.lastReceived ? ' · since ' + clockText(c.lastReceived) : '') : 'NO CONSUMER';
+						var tr = tb.appendChild(el('tr', !c.active && (!c.leftover || c.waiting > 0) ? 'bus__row--bad' : ''));
+						tr.appendChild(el('td')).appendChild(pickServer(c.server));
+						tr.appendChild(el('td', '', word));
+						tr.appendChild(el('td', 'num', C.fmt(c.waiting)));
+						// the application's own log on that server says why it fails or stopped
+						var log = L.to('log', { server: c.server, app: subscriberApp(state.bus) });
+						var lt = tr.appendChild(el('td'));
+						if (log) { var la = lt.appendChild(el('a', 'evd__link', 'log ↗')); la.href = log.href; la.target = log.target; la.title = state.bus + '\'s log on ' + c.server; }
+						tr.title = c.active ? 'The application is attached and taking its events.'
+							: c.leftover ? 'No application owns this copy: the JMS server restored it from its store when it started'
+								+ (c.lastReceived ? ' (' + clockText(c.lastReceived) + ')' : '') + ', beside the one the application made again. It collects the events it takes, which wait here until it is deleted.'
+							: 'The subscription is owned, yet nothing consumes it: the application is stopped or gone from this server.';
+					});
+				box.appendChild(t);
+				var left = copies.filter(function (c) { return !c.active && c.leftover; });
+				if (left.length) {
+					box.appendChild(el('p', 'busd__note', left.length + (left.length === 1 ? ' leftover copy' : ' leftover copies')
+						+ ' (no owner): a JMS server restored it when it started, beside the one ' + state.bus + ' made again. '
+						+ (left.some(function (c) { return c.waiting > 0; }) ? 'Its events wait there, unread. ' : 'It holds nothing yet, but collects what it takes. ')
+						+ 'Delete it from the topic\'s durable subscribers in the WebLogic console.'));
+				}
+			}
+			mine = issues.filter(function (e) { return e.application === state.bus; });
+		}
+		body.appendChild(box);
+		if (mine.length) {
+			box.appendChild(el('p', 'busd__head', 'Issues'));
+			opsRows(box, mine, opsWord, '', liveFeed() ? function (e) { return 'for ' + duration(Date.now() - new Date(e.time).getTime()); } : null);
+		}
+	}
+
+	/* Operations › bus: error queue. What is parked, said first as where and
+	   when and which types, each type a filter; then every parked event, one
+	   row each, whose click shows it whole in Outcomes. */
+	var parkedType = null;
+	function parkedList(box) {
+		var all = lastBus.parked || [], total = lastBus.parkedTotal || all.length;
+		if (!all.length) { box.appendChild(el('p', 'busd__line', 'Nothing is parked on the error queue.')); return; }
+		var ats = all.map(function (m) { return m.at; }).filter(Boolean);
+		var from = Math.min.apply(null, ats), until = Math.max.apply(null, ats);
+		var servers = all.map(function (m) { return m.server; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+		box.appendChild(el('p', 'busd__line', C.fmt(total) + (total === 1 ? ' event' : ' events') + ' parked: a subscriber failed '
+			+ (total === 1 ? 'it' : 'them') + ' until the broker gave up, so ' + (total === 1 ? 'it' : 'they') + ' reached no report. '
+			+ (total > all.length ? 'The ' + all.length + ' read were' : 'All were') + ' parked on ' + servers.join(', ')
+			+ (ats.length ? ', ' + (dayText(from) === dayText(until) ? dayText(from) + ' ' + clockText(from) + ' to ' + clockText(until)
+				: spanText(from, until)) : '') + '. Click one to see it whole in Outcomes.'));
+		var byType = {};
+		all.forEach(function (m) { byType[m.type] = (byType[m.type] || 0) + 1; });
+		var types = el('div', 'busd__types');
+		Object.keys(byType).sort(function (a, b) { return byType[b] - byType[a]; }).forEach(function (t) {
+			var on = parkedType === t, b = el('button', 'busd__type' + (on ? ' busd__type--on' : ''), C.fmt(byType[t]) + ' ' + shortType(t));
+			b.type = 'button';
+			b.title = on ? 'Click: every type again' : 'Click: only ' + shortType(t);
+			b.addEventListener('click', function () { parkedType = on ? null : t; P.ops.draw(); });
+			types.appendChild(b);
+		});
+		box.appendChild(types);
+		var list = el('div', 'ops-list');
+		all.filter(function (m) { return !parkedType || m.type === parkedType; }).forEach(function (m) {
+			var on = !!state.parked && state.parked.id === m.id;
+			var row = el('div', 'ops-row' + (on ? ' ops-row--on' : ''));
+			row.appendChild(el('span', 'ops-row__what bad', 'parked'));
+			row.appendChild(el('span', 'ops-row__main', shortType(m.type) + (m.subject ? ' · ' + m.subject : '') + ' · ' + (m.server || '')));
+			row.appendChild(el('span', 'ops-row__when', m.at ? opsWhen(m.at) : ''));
+			row.title = (m.reason || '') + '\n' + (on ? 'Click: Outcomes again' : 'Click: the event whole in Outcomes');
+			row.addEventListener('click', function () { pickParked(on ? null : m); });
+			list.appendChild(row);
+		});
+		box.appendChild(list);
 	}
 
 	/* A trunk's last refusal in words: what the status says about whose
@@ -1704,15 +2050,25 @@
 			var box = el('div', 'ops-list');
 			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
-				var state = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
-				var row = el('div', 'ops-row ops-row--static');
-				row.appendChild(el('span', 'ops-row__what' + (state !== 'registered' || flapping ? ' bad' : ''),
-					flapping ? 'failing often' : state === 'registered' ? 'up' : state));
-				row.appendChild(el('span', 'ops-row__main', r[col('trunk')] + ' · ' + r[col('server')]));
+				var tstate = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
 				var failure = r[col('last status')] != null || r[col('last reason')] ? trunkFailure(r[col('last status')], r[col('last reason')]) : null;
+				/* A trunk opens in Outcomes as its issue does: its facts, the
+				   server's log at its last change, and the gateway's settings. */
+				var ev = { type: 'org.vorpal.blade.trunk.failed', time: r[col('since')], node: r[col('server')], application: 'gateway',
+					gateway: r[col('trunk')], trunk: r[col('trunk')], status: r[col('last status')], reason: r[col('last reason')],
+					trunkRow: { state: flapping ? 'failing often' : tstate === 'registered' ? 'up' : tstate, registered: r[col('registered')],
+						failed: failed, lastFailure: failure, registrar: r[col('registrar')] } };
+				var row = el('div', 'ops-row');
+				row.appendChild(el('span', 'ops-row__what' + (tstate !== 'registered' || flapping ? ' bad' : ''),
+					flapping ? 'failing often' : tstate === 'registered' ? 'up' : tstate));
+				row.appendChild(el('span', 'ops-row__main', r[col('trunk')] + ' · ' + r[col('server')]));
 				row.appendChild(el('span', 'ops-row__when', 'since ' + opsWhen(r[col('since')]) + ' · registered ' + C.fmt(r[col('registered')])
 					+ ', failed ' + C.fmt(failed) + (failure ? ' · last ' + failure : '') + (r[col('registrar')] ? ' · ' + r[col('registrar')] : '')));
-				row.title = r[col('trunk')] + ' on ' + r[col('server')] + (r[col('registrar')] ? ' via ' + r[col('registrar')] : '');
+				var on = !!state.event && eventKey(state.event) === eventKey(ev);
+				if (on) row.classList.add('ops-row--on');
+				row.title = r[col('trunk')] + ' on ' + r[col('server')] + (r[col('registrar')] ? ' via ' + r[col('registrar')] : '')
+					+ '\nClick: ' + (on ? 'Outcomes again' : 'its detail in Outcomes, with the server log');
+				(function (picked, wasOn) { row.addEventListener('click', function () { pickEvent(wasOn ? null : picked); }); })(ev, on);
 				box.appendChild(row);
 			});
 			body.appendChild(box);
@@ -1732,7 +2088,7 @@
 			var file = r[col('file')], failed = r[col('failed on')];
 			failed = failed && failed !== '[]' ? String(failed).replace(/[\[\]"]/g, '') : '';
 			var d = byDay[day];
-			if (!d) { d = byDay[day] = { day: day, lines: [], servers: {}, apps: {}, configs: [] }; order.push(d); }
+			if (!d) { d = byDay[day] = { day: day, lines: [], entries: [], servers: {}, apps: {}, configs: [] }; order.push(d); }
 			var line;
 			switch (change) {
 			case 'server restarted':
@@ -1752,9 +2108,10 @@
 				if (d.configs.indexOf(line) < 0) d.configs.push(line);
 			}
 			d.lines.push(clockText(at) + ' ' + line);
+			d.entries.push({ at: at, text: line, server: server || null, file: file || null });
 		});
 		order.reverse();
-		return {
+		var out = {
 			columns: [byMinute ? 'time' : 'day', 'what changed'],
 			rows: order.map(function (d) {
 				var parts = [];
@@ -1778,6 +2135,9 @@
 					+ (d.lines.length > shown.length ? '\n… ' + (d.lines.length - shown.length) + ' more' : '');
 			})
 		};
+		// what a row's click shows in Outcomes: its label and every change in it
+		out.details = out.rows.map(function (r, i) { return { label: r[0], entries: order[i].entries }; });
+		return out;
 	}
 
 	/* The onset: when the range's calls began going wrong (the earliest cause
@@ -1819,8 +2179,11 @@
 			// The table draws into a box of its own: it clears what it draws into.
 			var box = el('div', 'panel__fill');
 			body.appendChild(box);
-			fitTable(box, t, { wrap: true, more: span <= 86400000 + 60000 ? 'more' : 'more days' });
-			body.querySelectorAll('tbody tr').forEach(function (tr, i) { tr.title = t.titles[i]; });
+			fitTable(box, t, { wrap: true, more: span <= 86400000 + 60000 ? 'more' : 'more days', rowPick: function (row) {
+				var d = t.details[t.rows.indexOf(row)], on = !!state.change && state.change.label === d.label;
+				return { on: on, title: on ? 'Outcomes again' : 'each change in Outcomes, with its server\'s log', pick: function () { pickChange(on ? null : d); } };
+			} });
+			body.querySelectorAll('tbody tr').forEach(function (tr, i) { tr.title = t.titles[i] + '\n' + tr.title.split('\n').pop(); });
 		});
 	}
 
@@ -1857,7 +2220,10 @@
 					return { name: server, values: buckets.map(function (b) { return [b, b in byServer[server] ? byServer[server][b] : null]; }) };
 				});
 				if (!series.length) return C.message(body, 'empty', 'No server samples at this time.');
-				C.multiLine(body, series, mergeOpts({ pct: true, colors: LINE_COLORS() }, calls ? bucketPick(calls) : {}));
+				// a server's name narrows the board to it, as the Servers list does
+				C.multiLine(body, series, mergeOpts({ pct: true, colors: LINE_COLORS(), seriesPicked: state.server,
+					seriesTitle: function (n) { return 'Traffic and Operations for ' + n + ' only'; },
+					seriesPick: function (n) { choose({ server: state.server === n ? null : n }); } }, calls ? bucketPick(calls) : {}));
 			});
 		};
 	}
@@ -1947,7 +2313,8 @@
 			return { r: r, q: windowQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
 				+ (state.app ? '&app=' + encodeURIComponent(state.app) : '')
 				+ (state.cause ? '&cause=' + encodeURIComponent(state.cause) : '')
-				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : ''),
+				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : '')
+				+ (state.length ? '&length=' + encodeURIComponent(state.length) : ''),
 				headers: state.number ? { 'X-Blade-Number': state.number } : null };
 		}
 	};
@@ -2002,6 +2369,10 @@
 	/* /network, read on the live cycle while its tab shows; the zoomed place
 	   is kept across refreshes so a refresh does not throw the viewer out. */
 	var lastNetwork = null, netAtlases = { us: null, world: null }, netAtlasLoading = false, netZoomed = null;
+	/* The viewer's zoom and position on the whole map ({ x, y, k }), kept across refreshes. */
+	var netView = null;
+	/* Whether the box of what is not on the map is unfolded, kept across refreshes. */
+	var netUnknownOpen = true;
 	/* The server the map last zoomed for. Choosing a server in Servers zooms
 	   the map to its site once; the viewer may zoom elsewhere after that. */
 	var netZoomedFor = null, netSiteFor = null;
@@ -2050,7 +2421,6 @@
 		P.traffic.sub.textContent = mine ? state.server + ' is at ' + mine.name + ' · ' + word(mine) + (mine.summary ? ' · ' + mine.summary : '')
 			: trouble.length ? word(trouble[0]) + ': ' + trouble[0].name + ' · ' + trouble[0].summary
 			: 'every site working · refusals over the last ' + lastNetwork.windowMinutes + ' min';
-		var foot = [];
 		var unplaced = lastNetwork.unplaced || {};
 		/* What the dashboard located is on the map now; the lists keep only
 		   what is still nowhere. */
@@ -2062,29 +2432,66 @@
 		(unplaced.endpoints || []).forEach(function (e) { uris[e.name] = e.uri; });
 		var endpoints = window.BladeNetwork.endpointMembers(unplaced, Date.now())
 			.filter(function (m) { return nowhere(uris[m.label] || m.label); });
-		if (origins.length) {
-			foot.push('Calls from addresses not on the map: ' + origins.map(function (o) { return o.origin + ' (' + o.calls + ')'; }).join(', '));
-		}
-		if (failures.length) {
-			foot.push('Refused by servers not on the map: ' + failures.map(function (f) {
-				return f.server + ' ' + f.calls + ' × ' + f.status + ' ' + f.meaning + (f.reason ? ' "' + f.reason + '"' : '');
-			}).join(', '));
-		}
-		if (remotes.length) {
-			foot.push('Failing services not on the map: ' + remotes.map(function (r) {
-				return r.kind + ' ' + r.remote + ' (' + r.failures + ' of ' + r.calls + ')';
-			}).join(', '));
-		}
-		if (endpoints.length) {
-			foot.push('Balancer endpoints not on the map: ' + endpoints.map(function (m) {
-				return m.label + ' (' + m.note + ')';
-			}).join(', '));
-		}
-		// DB-IP's licence (CC BY 4.0) asks for this wherever its data is shown.
-		if (model.locatedBy.some(function (f) { return /^db-ip/.test(f); })) foot.push('IP geolocation by DB-IP (db-ip.com)');
 		var noCoords = model.sites.filter(function (s) { return s.lat == null || s.lon == null; });
-		if (noCoords.length) foot.push('No coordinates: ' + noCoords.map(function (s) { return s.name + ' (' + s.state + ')'; }).join(', '));
-		if (lastNetwork.analyticsError) foot.push('Call data unavailable: ' + lastNetwork.analyticsError);
+		/* What is not on the map, each linked to the setting that would place
+		   it: a balancer endpoint to its site (or to itself, for a site), and
+		   anything else to the dashboard's own sites, where an address is
+		   given to a site. */
+		var raw = {};
+		(unplaced.endpoints || []).forEach(function (e) { raw[e.name] = raw[e.name] || e; });
+		var fix = function (application, path) { var l = L.to('config', { application: application, path: path }); return l || {}; };
+		var mine = function (path) { return fix('blade-dashboard', path || 'sites'); };
+		/* A balancer endpoint is placed by its site, so the site is what is
+		   listed: one row per site, in the worst of its endpoints' states. An
+		   endpoint with no site is listed itself. */
+		var unknown = [], bySite = {};
+		/* Each row carries a model site, so it opens its diagram as a place does. */
+		var row = function (label, state, why, l, members) {
+			return { label: label, state: state, title: why, href: l.href, target: l.target,
+				site: { name: label, state: state, members: members || [] } };
+		};
+		var endpointMember = {};
+		endpoints.forEach(function (m) { endpointMember[m.label] = { label: m.label, state: m.state, note: m.note, kind: 'sip' }; });
+		endpoints.forEach(function (m) {
+			var e = raw[m.label] || {};
+			var line = m.label + ' (' + m.note + ')' + (uris[m.label] ? ' · ' + uris[m.label] : '');
+			if (!e.site) {
+				unknown.push(row(m.label, m.state, 'Balancer endpoint with no site.\n' + line, fix(e.config || 'proxy-balancer', e.fix), [endpointMember[m.label]]));
+				return;
+			}
+			var key = (e.config || 'proxy-balancer') + '|' + e.site, s = bySite[key];
+			if (!s) {
+				s = bySite[key] = row(e.site, m.state, 'Balancer site with no coordinates.', fix(e.config || 'proxy-balancer', e.fix), []);
+				unknown.push(s);
+			}
+			s.state = s.site.state = window.BladeNetwork.rank(m.state) > window.BladeNetwork.rank(s.state) ? m.state : s.state;
+			s.site.members.push(endpointMember[m.label]);
+			s.title += '\n' + line;
+		});
+		origins.forEach(function (o) {
+			unknown.push(row(o.origin, 'up', 'Calls arrive from this address: ' + o.calls + (o.calls === 1 ? ' call' : ' calls')
+				+ '.\nGive it to a site in the dashboard settings.', mine(),
+				[{ label: o.origin, state: 'up', note: o.calls + (o.calls === 1 ? ' call' : ' calls') + ' arriving', kind: 'sip' }]));
+		});
+		failures.forEach(function (f) {
+			var refused = 'refused ' + f.calls + ' × ' + f.status + (f.meaning ? ' ' + f.meaning : '') + (f.reason ? ' "' + f.reason + '"' : '');
+			unknown.push(row(f.server, f.kind === 'failing' ? 'down' : 'warn', refused + '.\nGive it to a site in the dashboard settings.', mine(),
+				[{ label: f.server, state: f.kind === 'failing' ? 'down' : 'warn', note: refused, kind: 'sip' }]));
+		});
+		remotes.forEach(function (r) {
+			unknown.push(row(r.kind + ' ' + r.remote, 'warn', r.failures + ' of ' + r.calls + ' failed.\nGive it to a site in the dashboard settings.', mine(),
+				[{ label: r.kind + ' ' + r.remote, state: 'warn', note: r.failures + ' of ' + r.calls + ' failed', kind: 'remote' }]));
+		});
+		noCoords.forEach(function (s) {
+			var u = row(s.name, s.state, 'Site with no coordinates in the dashboard settings.', mine());
+			u.site = s;
+			unknown.push(u);
+		});
+		if (lastNetwork.analyticsError) {
+			var u = row('Call data unavailable', 'down', lastNetwork.analyticsError, {});
+			delete u.site;
+			unknown.push(u);
+		}
 		var jump;
 		if (state.server !== netZoomedFor) {
 			jump = state.server ? siteOfServer(state.server) : (netZoomedFor ? (state.site ? state.site.split(' + ')[0] : null) : undefined);
@@ -2096,9 +2503,14 @@
 			netSiteFor = state.site;
 		}
 		C.networkMap(body, netAtlases, model, {
-			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, foot: foot.join(' · '),
+			zoomed: netZoomed, onZoom: function (k) { netZoomed = k; }, 			// DB-IP's licence (CC BY 4.0) asks for this wherever its data is shown.
+			credit: model.locatedBy.some(function (f) { return /^db-ip/.test(f); }) ? 'IP geolocation by DB-IP' : null,
+			view: netView, onView: function (v) { netView = v; },
+			unknown: unknown, unknownOpen: netUnknownOpen, onUnknown: function (open) { netUnknownOpen = open; },
 			zoomSite: jump, focus: state.server,
 			onServer: function (name) { choose({ server: state.server === name ? null : name }); },
+			peer: state.peer, onPeer: function (host) { if (host) P.apps.select('peers'); choose({ peer: host }); },
+			bus: state.bus, onBus: function (name) { if (name) P.ops.select('issues'); choose({ bus: name }); },
 			/* A site with our servers is a choice the panels after Traffic follow;
 			   zooming out lets it go. A site running none of ours only zooms. */
 			onSite: function (names) {
@@ -2175,7 +2587,7 @@
 				fetch: function () { loadNetwork().catch(function () {}); } }
 		]);
 
-		P.ops = new Panel('ops', 'Operations', null, true, ['server', 'site', 'slice']);
+		P.ops = new Panel('ops', 'Operations', null, true, ['server', 'site', 'slice', 'bus']);
 		P.ops.setViews([
 			{ key: 'issues', label: 'Issues', live: liveFeed,
 				sub: function () { return liveFeed() ? 'open now' : 'open at the end of the range'; }, tip: 'An issue stays until it is cleared', draw: drawIssues },
@@ -2191,7 +2603,7 @@
 			if (state.slice && !live) this.range.hidden = true;
 		};
 
-		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server', 'site', 'event']);
+		P.outcomes = new Panel('outcomes', 'Outcomes', 'outcomes', true, ['server', 'site', 'event', 'parked', 'change']);
 		P.outcomes.setViews([
 			{ key: 'ended', label: 'Ended', sub: 'click one to narrow', tip: 'Each call counted once. Click an outcome to narrow Applications and Calls to it', draw: function (body) {
 				guard(D.outcomes && D.outcomes['outcomes.ended'], body, function (res) {
@@ -2234,14 +2646,17 @@
 					// Five flat lines at zero say nothing: say why it is empty.
 					if (!res.rows.some(function (r) { return r.slice(1).some(function (v) { return +v; }); })) return C.message(body, 'empty', 'No call ended in this range.');
 					C.multiLine(body, seriesOf(res, OUTCOME_NAMES),
-						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }) });
+						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }),
+							// an outcome's name narrows Applications and Calls to it, as Ended does
+							seriesPicked: state.outcome, seriesTitle: function (o) { return 'Applications and Calls for ' + o + ' calls only'; },
+							seriesPick: function (o) { choose({ outcome: state.outcome === o ? null : o }); } });
 				});
 			} },
 			{ key: 'apps', label: 'By application', sub: 'per application', draw: function (body) {
-				guard(D.outcomes && D.outcomes['outcomes.by-application'], body, function (res) { fitTable(body, res); });
+				guard(D.outcomes && D.outcomes['outcomes.by-application'], body, function (res) { fitTable(body, res, { rowPick: appPick }); });
 			} },
 			{ key: 'problem', label: 'Problem', narrow: false, remember: false,
-				sub: function () { return state.event ? 'chosen in Operations' : state.server ? 'open on ' + state.server : state.site ? 'open on ' + state.site : 'click an issue in Operations'; },
+				sub: function () { return state.event || state.parked || state.change ? 'chosen in Operations' : state.server ? 'open on ' + state.server : state.site ? 'open on ' + state.site : 'click an issue in Operations'; },
 				tip: 'The Operations row you clicked, in full, and where to look next', draw: drawProblem }
 		]);
 
@@ -2257,17 +2672,21 @@
 			} },
 			{ key: 'causes', label: 'Causes', sub: 'click one to narrow', tip: 'What the flight recorder found on the calls that went wrong, grouped by cause, most calls first. Click a cause to narrow Calls to it', draw: drawCauses },
 			{ key: 'peers', label: 'Downstream', sub: 'click one to narrow', tip: 'Each server the calls were sent to that the flight recorder found failing them, most calls first. Click one to narrow Calls to its calls', draw: drawPeers },
-			{ key: 'length', label: 'Length', sub: 'calls by duration', draw: function (body) {
-				guard(D.apps && D.apps['duration.bands'], body, function (res) { C.bar(body, res.rows, { empty: 'No call ended in this range.' }); });
+			{ key: 'length', label: 'Length', sub: 'click one to narrow', draw: function (body) {
+				// a length narrows Calls to the calls that lasted it, as an application does
+				guard(D.apps && D.apps['duration.bands'], body, function (res) {
+					C.hbar(body, res.rows, { empty: 'No call ended in this range.', labelWidth: 80,
+						pick: function (r) { choose({ length: state.length === r[0] ? null : r[0] }); }, picked: state.length });
+				});
 			} },
 			{ key: 'gaps', label: 'Gaps', sub: 'events never sent', tip: 'Lifecycle events each application never sends, over the calls shown', draw: function (body) {
 				guard(D.apps && D.apps['health.coverage'], body, function (res) {
-					fitTable(body, pick(res, ['application', 'calls', 'gaps']));
+					fitTable(body, pick(res, ['application', 'calls', 'gaps']), { rowPick: appPick });
 				});
 			} }
 		]);
 
-		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'site', 'event', 'outcome', 'app', 'cause', 'peer', 'number']);
+		P.risk = new Panel('risk', 'Calls', 'risk', true, ['server', 'site', 'event', 'outcome', 'app', 'cause', 'peer', 'length', 'number']);
 		P.risk.setViews([
 			{ key: 'list', label: 'Calls', sub: '↗ opens Trace', tip: 'Newest first. The arrow after a failed or dropped call opens what the flight recorder kept of it in Trace', fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
@@ -2297,6 +2716,7 @@
 					// The table draws into a box of its own: it clears what it draws into.
 					var box = el('div', 'panel__fill');
 					body.appendChild(box);
+					if (callShown) return drawCallEvents(box, callShown);
 					guard(D.calls && D.calls['calls.list'], box, function (res) {
 						if (!res.rows.length) return C.message(box, 'empty', state.number ? 'No call to or from a number ending ' + state.number.slice(-4) + ' in this range. Widen the range to look further back.' : 'No calls at this time.');
 						var at = res.columns.indexOf('started'), len = res.columns.indexOf('length'), band = res.columns.indexOf('worst band');
@@ -2316,11 +2736,20 @@
 						var oc = res.columns.indexOf('outcome');
 						fitTable(box, shortened, { wrap: true, rowOpen: function (row) {
 							return oc < 0 || row[oc] === 'failed' || row[oc] === 'dropped' ? L.to('call', { call: row[0] }) : null;
+						}, rowPick: function (row) {
+							// every call opens here, event by event: Calls is the last panel
+							return { on: false, title: 'the call event by event', pick: function () { callShown = { id: row[0], row: row, columns: shortened.columns }; P.risk.draw(); } };
 						} });
 					});
 				} },
 			{ key: 'bands', label: 'Risk', sub: 'calls by worst band reached', draw: function (body) {
-				guard(D.calls && D.calls['highrisk.by-band'], body, function (res) { R.bandList(body, res.rows); });
+				// a band opens Watched with only the calls that reached it
+				guard(D.calls && D.calls['highrisk.by-band'], body, function (res) {
+					R.bandList(body, res.rows, { picked: riskBand, pick: function (b) {
+						riskBand = riskBand === b ? null : b;
+						if (riskBand) P.risk.select('flagged'); else P.risk.draw();
+					} });
+				});
 			} },
 			{ key: 'daily', label: 'Over time', sub: 'calls assessed', draw: function (body) {
 				guard(D.calls && D.calls['risk.daily'], body, function (res) {
@@ -2334,14 +2763,71 @@
 					// Four columns fit a third of the screen; the full report has the rest.
 					guard(D.calls && D.calls['highrisk.calls'], body, function (res) {
 						var t = pick(res, ['worst band', 'peak score', 'call', 'first assessed']);
-						fitTable(body, { columns: t.columns, rows: t.rows.map(function (r) {
+						var rows = t.rows.filter(function (r) { return !riskBand || r[0] === riskBand; });
+						if (riskBand) {
+							var only = body.appendChild(el('p', 'busd__line', 'Only the calls that reached ' + riskBand + '. '));
+							only.appendChild(chooser('every band', 'every band again', function () { riskBand = null; P.risk.draw(); }));
+						}
+						var box = body.appendChild(el('div', 'panel__fill'));
+						fitTable(box, { columns: t.columns, rows: rows.map(function (r) {
 							// "(none)": no call on record carries the scored session's X-Vorpal-ID.
 							return [r[0], r[1], r[2] === '(none)' ? 'not recorded' : r[2], stampText(r[3])];
-						}) });
+						}) }, { rowOpen: function (row) { return row[2] === 'not recorded' ? null : L.to('call', { call: row[2] }); } });
 					});
 				} }
 		]);
 	}
+
+	/* The call opened in Calls › Calls, shown event by event in its place: page
+	   state, { id, row, columns } as the list had it. */
+	var callShown = null;
+	var callEventsCache = {};
+
+	/* One call as it happened: what the list said of it, then each event its
+	   applications published and what the flight recorder found, in order
+	   (the call.events report). Calls is the board's last panel, so the call
+	   opens in place, with a way back to the list and, when the flight
+	   recorder kept it, on to Trace. */
+	function drawCallEvents(box, c) {
+		var head = box.appendChild(el('div', 'busd'));
+		var back = head.appendChild(el('p', 'busd__line'));
+		back.appendChild(chooser('‹ all calls', 'the list again', function () { callShown = null; P.risk.draw(); }));
+		var said = c.columns.map(function (k, i) { return c.row[i] == null ? null : k + ' ' + c.row[i]; }).filter(Boolean).join(' · ');
+		head.appendChild(el('p', 'busd__line', said));
+		var trace = L.to('call', { call: c.id });
+		var oc = c.columns.indexOf('outcome'), out = oc >= 0 ? c.row[oc] : null;
+		if (trace && (out === 'failed' || out === 'dropped')) {
+			var a = head.appendChild(el('a', 'evd__link', 'Its trace, as the flight recorder kept it, in Trace ↗'));
+			a.href = trace.href; a.target = trace.target;
+		}
+		var key = c.id + windowQuery();
+		var got = callEventsCache[key];
+		if (!got) {
+			callEventsCache[key] = 'loading';
+			getJson('data?r=call.events&call=' + encodeURIComponent(c.id) + windowQuery() + scopeQuery() + '&tz=' + encodeURIComponent(R.zone()))
+				.then(function (d) { callEventsCache[key] = d['call.events'] || { rows: [] }; if (callShown === c) P.risk.draw(); },
+					function (e) { callEventsCache[key] = { error: String(e.message || e) }; if (callShown === c) P.risk.draw(); });
+			head.appendChild(el('p', 'busd__note', 'Reading its events…'));
+			return;
+		}
+		if (got === 'loading') return head.appendChild(el('p', 'busd__note', 'Reading its events…'));
+		if (got.error) return head.appendChild(el('p', 'busd__note', got.error));
+		if (!got.rows.length) return head.appendChild(el('p', 'busd__note', 'No event of this call is on record in this range.'));
+		got.rows.forEach(function (r) {
+			var row = head.appendChild(el('div', 'parked__row'));
+			row.appendChild(el('span', 'parked__k', R.time(r[0], { hour: 'numeric', minute: '2-digit', second: '2-digit' })));
+			var v = row.appendChild(el('span', 'parked__v', shortType(r[1]) + ' · '));
+			if (r[2]) v.appendChild(pickApp(r[2]));
+			if (r[3]) v.appendChild(document.createTextNode(' · ' + r[3]));
+		});
+		// what is missing is the clue: a call no event ended
+		var ended = got.rows.some(function (r) { return /completed|abandoned|declined|failed|dropped|ended/i.test(r[1]); });
+		if (!ended) head.appendChild(el('p', 'busd__note', 'Nothing after ' + shortType(got.rows[got.rows.length - 1][1])
+			+ ': no event says this call ended, so its length runs to when its session was closed.'));
+	}
+
+	/* The band chosen under Calls › Risk, which Watched shows alone: page state. */
+	var riskBand = null;
 
 	function drawAll() { Object.keys(P).forEach(function (k) { P[k].draw(); }); }
 
@@ -2359,6 +2845,7 @@
 		return getJson('health').then(function (r) {
 			if (!r || r.error) { kpi('nodes', null, (r && r.error) || 'health failed', true); return; }
 			lastNodes = r.nodes || [];
+			selfPublishing = r.publishing ? { outcome: r.publishing, via: r.publishingVia } : null;
 			/* A past range may have drawn before this domain's name was known. */
 			var named = r.domain && !localDomain;
 			if (r.domain) localDomain = r.domain;
@@ -2534,6 +3021,7 @@
 
 	state = readHash();
 	buildPanels();
+	if (state.bus) P.ops.select('issues');
 	buildKpis();
 	buildRange();
 	R.zoneSelect(document.getElementById('tz'), zoneChanged);

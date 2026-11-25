@@ -119,7 +119,7 @@ public class AnalyticsServlet extends HttpServlet {
 		}
 		filter = filter.forAccount(req.getParameter("account")).onServer(req.getParameter("server"))
 				.forCalls(req.getParameter("outcome"), req.getParameter("app"))
-				.forCause(req.getParameter("cause")).forPeer(req.getParameter("peer"))
+				.forCause(req.getParameter("cause")).forPeer(req.getParameter("peer")).forLength(req.getParameter("length")).forCall(req.getParameter("call"))
 				// A header, not a parameter: a phone number stays out of the
 				// address, the browser's history and the access log.
 				.forNumber(req.getHeader("X-Blade-Number"))

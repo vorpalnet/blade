@@ -331,6 +331,14 @@
 		}).join('text').attr('class', 'end').attr('fill', function (d) { return d.color; })
 			.attr('x', function (d) { return x(d.last[0]) + 6; }).attr('y', function (d) { return d.y; }).attr('dy', '.35em')
 			.text(function (d) { return d.name + ' ' + fmt(d.last[1]) + (opts.pct ? '%' : ''); });
+		/* opts.seriesPick(name): a line's name was clicked; opts.seriesPicked,
+		   the one chosen, is drawn bold. */
+		if (opts.seriesPick) {
+			lines.selectAll('text.end').style('cursor', 'pointer').style('pointer-events', 'all')
+				.style('font-weight', function (d) { return d.name === opts.seriesPicked ? 800 : null; })
+				.on('click', function (ev, d) { ev.stopPropagation(); opts.seriesPick(d.name); })
+				.append('title').text(function (d) { return 'Click: ' + (d.name === opts.seriesPicked ? 'all again' : (opts.seriesTitle ? opts.seriesTitle(d.name) : d.name + ' only')); });
+		}
 	}
 
 	/* One line: rows of [label, value], named at its end with its latest value
@@ -393,6 +401,19 @@
 
 	/* A report table: {columns, rows}. A column named like "band" renders as a
 	   pill (colour + word); numbers right-align. */
+	/* A row the viewer can click: it chooses something on the board (`pick`),
+	   `on` while that is chosen (a second click lets it go), and its tooltip
+	   says what a click does. */
+	function pickRow(tr, on, title, pick) {
+		tr.classList.add('pick-row');
+		if (on) tr.classList.add('pick-row--on');
+		tr.title = (tr.title ? tr.title + '\n' : '') + 'Click: ' + title;
+		tr.addEventListener('click', function (ev) {
+			if (ev.target.closest('a, button')) return;
+			pick();
+		});
+	}
+
 	function table(el, result, opts) {
 		opts = opts || {};
 		if (!result || !result.rows || !result.rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
@@ -416,6 +437,12 @@
 			   Another application opens from a small arrow after the first cell,
 			   never from the whole row. */
 			var link = opts.rowOpen ? opts.rowOpen(row) : null;
+			/* opts.rowPick(row): what a click on the whole row chooses on the
+			   board, {pick(), on, title} or null. */
+			var pick = opts.rowPick ? opts.rowPick(row) : null;
+			if (pick) pickRow(tr, pick.on, pick.title, pick.pick);
+			// with nothing to choose on the board, the whole row opens where its arrow leads
+			else if (link) pickRow(tr, false, 'open in ' + link.app, function () { window.open(link.href, link.target || '_blank'); });
 			row.forEach(function (v, i) {
 				var td = tr.insertCell();
 				if (i === bandCol && BAND_TOKENS[v]) td.appendChild(bandPill(v)); // a score has its own column
@@ -509,7 +536,9 @@
 	   the stoplight colour of its health AND a shape that says the same: a
 	   circle working, a diamond in trouble, a square down, a hollow circle for
 	   no data. Sites close enough to overlap share one mark, the worst of
-	   them; clicking it zooms in: the servers and SIP peers there (members
+	   them until the viewer zooms in far enough to part them (opts.view, the
+	   viewer's zoom and position, kept by the caller across refreshes, and
+	   opts.onView(view) told of each change); clicking a place zooms in: the servers and SIP peers there (members
 	   of kind 'server' and 'sip') on spokes, and beside them the other
 	   connections listed by kind, worst first, each with its state in words.
 	   Past networkMap.maxSpokes spokes the names no longer read: the place
@@ -521,8 +550,19 @@
 	   is told when the viewer zooms in or out. opts.zoomSite: a site's name to
 	   zoom to now, animated (null zooms out, undefined leaves it); opts.focus:
 	   a member to mark when its place is zoomed in. opts.onServer(name): a
-	   server spoke was clicked. opts.onSite(names): the viewer zoomed in on a
-	   place (its sites' names) or out (null). opts.foot: a line under it. */
+	   server spoke was clicked. opts.onPeer(host): a SIP peer or a refusing
+	   server (a member's `peer`) was clicked (null: let it go); opts.peer, the
+	   one chosen. opts.onBus(name): a bus subscription in a
+	   place's list was clicked (null: let it go); opts.bus, the one chosen.
+	   opts.onSite(names): the viewer zoomed in on a
+	   place (its sites' names) or out (null). Over the map: in the lower left,
+	   opts.credit, a source's attribution; in the upper left, opts.unknown,
+	   what the map cannot place ([{ label, state, title, site, href, target }]:
+	   its mark and name open its diagram, as a place's does, when `site` (a
+	   model site) is given, and "edit" opens `href`, the setting that would
+	   place it), in a box that folds
+	   (opts.unknownOpen; opts.onUnknown(open) is told). The
+	   legend sits beside the zoom buttons, over the map, taking no room. */
 	var NET_RANK = { down: 3, warn: 2, up: 1, none: 0 };
 	var NET_WORD = { up: 'working', warn: 'trouble', down: 'down', none: 'no data' };
 
@@ -556,7 +596,7 @@
 	   kind with the worst member comes first, and the worst member first in it. */
 	var NET_KINDS = { refusal: 'Refusals', server: 'Servers', sip: 'SIP peers', pool: 'Databases', remote: 'Services', bus: 'Event bus' };
 
-	function netList(list, p, rows) {
+	function netList(list, p, rows, opts) {
 		var head = document.createElement('div');
 		head.className = 'net__places';
 		head.textContent = p.sites.map(function (s) { return s.name; }).join(' · ');
@@ -579,10 +619,39 @@
 						row.querySelector('.net__row-label').textContent = r.label;
 						row.querySelector('.net__row-note').textContent = r.where + NET_WORD[r.state] + (r.note ? ' · ' + r.note : '');
 						row.title = r.site + ' · ' + r.label + ': ' + NET_WORD[r.state] + (r.note ? ' · ' + r.note : '');
+						/* A bus subscription narrows Operations to it, where its copies
+						   on each server are shown; again, every issue. */
+						if (r.peer && !r.bus && opts && opts.onPeer) {
+							var pon = opts.peer === r.peer;
+							row.className += ' net__row--pick' + (pon ? ' net__row--on' : '');
+							row.title += '\nClick: ' + (pon ? 'every call again' : 'the calls ' + r.peer + ' failed, in Applications and Calls');
+							row.addEventListener('click', function () { opts.onPeer(pon ? null : r.peer); });
+						}
+						if (r.bus && opts && opts.onBus) {
+							var on = opts.bus === r.bus;
+							row.className += ' net__row--pick' + (on ? ' net__row--on' : '');
+							row.title += '\nClick: ' + (on ? 'every issue in Operations again' : 'its detail in Operations');
+							row.addEventListener('click', function () { opts.onBus(on ? null : r.bus); });
+						}
 						list.appendChild(row);
 					});
 			});
 		if (!rows.length) list.appendChild(document.createTextNode('No other connections reported here.'));
+	}
+
+	/* Shortens an SVG text, ending it with an ellipsis, until it is no wider
+	   than `room` (in the drawing's units). */
+	function fitText(node, room) {
+		if (!node || !node.getComputedTextLength || room <= 0) return;
+		var full = node.textContent;
+		if (node.getComputedTextLength() <= room) return;
+		var lo = 0, hi = full.length;
+		while (lo < hi) {
+			var mid = Math.ceil((lo + hi) / 2);
+			node.textContent = full.slice(0, mid).trimEnd() + '…';
+			if (node.getComputedTextLength() <= room) lo = mid; else hi = mid - 1;
+		}
+		node.textContent = full.slice(0, lo).trimEnd() + '…';
 	}
 
 	function networkMap(el, atlases, model, opts) {
@@ -603,40 +672,71 @@
 		   (/blade/portal/lib/blade-map.js), the same one Trace's route map uses. */
 		var base = BladeMap.canvas(stage, atlases, placed, 'Network map');
 		var svg = base.svg, zoom = base.layer, W = base.W, H = base.H;
-		var grouped = BladeMap.places(placed, base.project);
-		var places = grouped.list, byName = grouped.byName;
-		places.forEach(function (p) {
-			p.state = netWorst(p.sites.map(function (s) { return s.state; }));
-			p.key = p.sites.map(function (s) { return s.name; }).sort().join(' + ');
-			var home = p.sites.filter(function (s) { return (s.roles || []).indexOf('cluster') >= 0; })[0] || p.sites[0];
-			p.label = home.name;
-		});
-
-		model.links.forEach(function (l) {
-			var a = byName[l.from], b = byName[l.to];
-			if (!a || !b || a === b) return;
-			zoom.append('path').attr('class', 'net-link').attr('d', BladeMap.arc(a.x, a.y, b.x, b.y))
-				.style('stroke', netColor(l.state)).append('title').text(l.note);
-		});
-
-		places.forEach(function (p) {
-			var g = zoom.append('g').attr('class', 'net-place').attr('transform', 'translate(' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ')');
-			// a target a finger or a slightly-off pointer can hit; the mark itself is small
-			g.append('circle').attr('class', 'net-hit').attr('r', 20);
-			netMark(g, p.state, p.sites.length > 1 ? 13 : 9);
-			if (p.sites.length > 1) g.append('text').attr('class', 'net-count').attr('dy', '0.35em').text(p.sites.length);
-			g.append('text').attr('class', 'net-name').attr('y', -20).text(p.label);
-			g.append('title').text(p.sites.map(function (s) {
-				return s.name + (s.city ? ' (' + s.city + ')' : '') + ': ' + NET_WORD[s.state]
-					+ (s.summary ? ' · ' + s.summary : '');
-			}).join('\n') + (p.sites.some(function (s) { return s.roles && s.roles.indexOf('cluster') >= 0; }) && opts.onSite
-				? '\nClick: zoom in, and narrow Operations and the panels after it to this site.' : '\nClick to zoom in.'));
-			g.on('click', function (ev) {
-				ev.stopPropagation();
-				zoomTo(p, true);
-				if (opts.onSite) opts.onSite(p.sites.map(function (s) { return s.name; }));
+		/* The viewer zooms (wheel, pinch, the buttons) and drags the map. The
+		   marks and lines keep their size on screen, and places that share a
+		   mark are grouped again at each scale, so a crowded mark comes apart
+		   as the viewer zooms in. Names show on hover; a place in trouble or
+		   down keeps its name showing. */
+		var marks = zoom.append('g'), places = [], byName = {}, drawnK = null;
+		function drawMarks(k) {
+			if (k === drawnK) return;
+			drawnK = k;
+			marks.selectAll('*').remove();
+			var grouped = BladeMap.places(placed, base.project, 18 / k);
+			places = grouped.list;
+			byName = grouped.byName;
+			places.forEach(function (p) {
+				p.state = netWorst(p.sites.map(function (s) { return s.state; }));
+				p.key = p.sites.map(function (s) { return s.name; }).sort().join(' + ');
+				var home = p.sites.filter(function (s) { return (s.roles || []).indexOf('cluster') >= 0; })[0] || p.sites[0];
+				p.label = home.name + (p.sites.length > 1 ? ' + ' + (p.sites.length - 1) : '');
 			});
-		});
+			model.links.forEach(function (l) {
+				var a = byName[l.from], b = byName[l.to];
+				if (!a || !b || a === b) return;
+				var d = BladeMap.arc(a.x, a.y, b.x, b.y);
+				marks.append('path').attr('class', 'net-link').attr('d', d).style('stroke', netColor(l.state));
+				/* A line opens the place at its far end: the one that is not the
+				   cluster's (its other end, when both are). */
+				var far = (b.sites || []).some(function (s) { return (s.roles || []).indexOf('cluster') >= 0; }) ? a : b;
+				marks.append('path').attr('class', 'net-link-hit').attr('d', d)
+					.on('click', function (ev) {
+						ev.stopPropagation();
+						zoomTo(far, true);
+						if (opts.onSite) opts.onSite(far.sites.map(function (s) { return s.name; }));
+					})
+					.append('title').text(l.note + '\nClick: the site at its far end');
+			});
+			places.forEach(function (p) {
+				var g = marks.append('g').attr('class', 'net-place' + (p.state === 'down' || p.state === 'warn' ? ' net-place--named' : ''))
+					.attr('transform', 'translate(' + p.x.toFixed(2) + ',' + p.y.toFixed(2) + ') scale(' + (1 / k) + ')');
+				// a target a finger or a slightly-off pointer can hit; the mark itself is small
+				g.append('circle').attr('class', 'net-hit').attr('r', 20);
+				netMark(g, p.state, p.sites.length > 1 ? 13 : 9);
+				if (p.sites.length > 1) g.append('text').attr('class', 'net-count').attr('dy', '0.35em').text(p.sites.length);
+				g.append('text').attr('class', 'net-name').attr('y', -20).text(p.label);
+				g.append('title').text(p.sites.map(function (s) {
+					return s.name + (s.city ? ' (' + s.city + ')' : '') + ': ' + NET_WORD[s.state]
+						+ (s.summary ? ' · ' + s.summary : '');
+				}).join('\n') + (p.sites.some(function (s) { return s.roles && s.roles.indexOf('cluster') >= 0; }) && opts.onSite
+					? '\nClick: zoom in, and narrow Operations and the panels after it to this site.' : '\nClick to zoom in.'));
+				g.on('click', function (ev) {
+					ev.stopPropagation();
+					zoomTo(p, true);
+					if (opts.onSite) opts.onSite(p.sites.map(function (s) { return s.name; }));
+				});
+			});
+		}
+		var view = d3.zoomIdentity, before = null;
+		var zb = d3.zoom().scaleExtent([1, 24]).translateExtent([[0, 0], [W, H]]).extent([[0, 0], [W, H]])
+			// the viewer's own zoom and drag work on the whole map only, not a place's detail
+			.filter(function (ev) { return back.hidden && (!ev.ctrlKey || ev.type === 'wheel') && !ev.button; })
+			.on('zoom', function (ev) {
+				zoom.attr('transform', ev.transform);
+				drawMarks(ev.transform.k);
+				if (back.hidden) { view = ev.transform; if (opts.onView) opts.onView({ x: view.x, y: view.y, k: view.k }); }
+			});
+		svg.call(zb).on('dblclick.zoom', null);
 
 		var detail = svg.append('g').attr('class', 'net-detail');
 		var back = document.createElement('button');
@@ -646,28 +746,47 @@
 		back.hidden = true;
 		back.addEventListener('click', function () { zoomTo(null, true); if (opts.onSite) opts.onSite(null); });
 		wrap.appendChild(back);
+		var tools = document.createElement('div');
+		tools.className = 'net__zoom';
+		[['+', 'Zoom in', function () { svg.transition().duration(250).call(zb.scaleBy, 2); }],
+			['−', 'Zoom out', function () { svg.transition().duration(250).call(zb.scaleBy, 0.5); }],
+			['⤢', 'The whole map', function () { svg.transition().duration(400).call(zb.transform, d3.zoomIdentity); }]]
+			.forEach(function (b) {
+				var btn = document.createElement('button');
+				btn.type = 'button';
+				btn.className = 'net__zoom-btn';
+				btn.textContent = b[0];
+				btn.title = b[1];
+				btn.setAttribute('aria-label', b[1]);
+				btn.addEventListener('click', b[2]);
+				tools.appendChild(btn);
+			});
+		wrap.appendChild(tools);
 		stage.appendChild(list);
 		svg.on('click', function () { if (!back.hidden) { zoomTo(null, true); if (opts.onSite) opts.onSite(null); } });
 
 		function zoomTo(p, animate) {
 			var k = 3.2;
-			var t = p ? 'translate(' + (W / 2 - k * p.x) + ',' + (H / 2 - k * p.y) + ') scale(' + k + ')' : 'translate(0,0) scale(1)';
-			(animate ? zoom.transition().duration(550) : zoom).attr('transform', t);
-			detail.selectAll('*').remove();
+			if (p && back.hidden) before = view;
+			var t = p ? d3.zoomIdentity.translate(W / 2 - k * p.x, H / 2 - k * p.y).scale(k) : before || view;
 			back.hidden = !p;
+			// named apart from the frame's ('frame') transition, which would otherwise cancel this one
+			(animate ? svg.transition('zoom').duration(550) : svg).call(zb.transform, t);
+			if (!p) before = null;
+			detail.selectAll('*').remove();
 			list.hidden = !p;
 			list.textContent = '';
 			wrap.classList.toggle('net--zoomed', !!p);
-			zoom.selectAll('.net-name, .net-count').style('opacity', p ? 0 : null);
+			wrap.classList.toggle('net--detail', !!p);
 			if (opts.onZoom) opts.onZoom(p ? p.key : null);
 			if (!p) {
-				(animate ? svg.transition().duration(550) : svg).attr('viewBox', '0 0 ' + W + ' ' + H);
+				(animate ? svg.transition('frame').duration(550) : svg).attr('viewBox', '0 0 ' + W + ' ' + H);
 				return;
 			}
 			var peers = [], others = [];
 			p.sites.forEach(function (s) {
 				(s.members.length ? s.members : [{ label: s.name, state: s.state, note: 'nothing reported', kind: 'server' }]).forEach(function (m) {
-					var row = { label: m.label, state: m.state, site: s.name, note: m.note || '', kind: m.kind,
+					var row = { label: m.label, state: m.state, site: s.name, note: m.note || '', kind: m.kind, bus: m.bus, peer: m.peer,
 						where: p.sites.length > 1 ? s.name + ' · ' : '' };
 					(m.kind === 'sip' || m.kind === 'server' ? peers : others).push(row);
 				});
@@ -684,9 +803,10 @@
 			/* The spokes: the servers and SIP peers, framed tight so their names read. */
 			var cx = W / 2, cy = H / 2, ring = peers.length ? Math.min(170, 60 + peers.length * 16) : 0;
 			var hw = ring + 250, hh = Math.max(ring + 60, hw * 0.62);
-			(animate ? svg.transition().duration(550) : svg).attr('viewBox', (cx - hw) + ' ' + (cy - hh) + ' ' + 2 * hw + ' ' + 2 * hh);
+			(animate ? svg.transition('frame').duration(550) : svg).attr('viewBox', (cx - hw) + ' ' + (cy - hh) + ' ' + 2 * hw + ' ' + 2 * hh);
 			var d = detail.attr('opacity', 0);
-			d.append('rect').attr('class', 'net-backdrop').attr('x', cx - hw).attr('y', cy - hh).attr('width', 2 * hw).attr('height', 2 * hh);
+			// wider than the frame: a panel wider than the frame's shape shows past its sides
+			d.append('rect').attr('class', 'net-backdrop').attr('x', cx - 4 * hw).attr('y', cy - 4 * hh).attr('width', 8 * hw).attr('height', 8 * hh);
 			peers.forEach(function (m, i) {
 				var a = -Math.PI / 2 + 2 * Math.PI * i / peers.length;
 				var x = cx + ring * Math.cos(a), y = cy + ring * Math.sin(a);
@@ -694,17 +814,28 @@
 					.style('stroke', netColor(m.state));
 				var g = d.append('g').attr('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
 				netMark(g, m.state, 9);
-				var right = Math.cos(a) >= -0.01;
+				/* A spoke at the top or bottom has its words centred above or below
+				   its mark; any other beside it, on the outside. Words wider than
+				   the frame are shortened to fit; the hover has them whole. */
+				var cos = Math.cos(a), right = cos >= -0.01, centred = Math.abs(cos) < 0.35, below = Math.sin(a) > 0;
+				var anchor = centred ? 'middle' : right ? 'start' : 'end', tx = centred ? 0 : right ? 15 : -15;
+				var room = centred ? 2 * Math.min(x - (cx - hw), cx + hw - x) - 8 : right ? cx + hw - x - tx - 4 : x + tx - (cx - hw) - 4;
 				var focus = opts.focus && m.label === opts.focus;
-				g.append('text').attr('class', 'net-member' + (focus ? ' net-member--on' : ''))
-					.attr('x', right ? 15 : -15).attr('dy', '-0.1em')
-					.attr('text-anchor', right ? 'start' : 'end').text((focus ? '▸ ' : '') + m.label);
-				g.append('text').attr('class', 'net-member-note').attr('x', right ? 15 : -15).attr('dy', '1.1em')
-					.attr('text-anchor', right ? 'start' : 'end').text(m.where + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
+				var name = g.append('text').attr('class', 'net-member' + (focus ? ' net-member--on' : ''))
+					.attr('x', tx).attr('y', centred ? (below ? 26 : -30) : 0).attr('dy', centred ? 0 : '-0.1em')
+					.attr('text-anchor', anchor).text((focus ? '▸ ' : '') + m.label);
+				var note = g.append('text').attr('class', 'net-member-note').attr('x', tx).attr('y', centred ? (below ? 42 : -14) : 0)
+					.attr('dy', centred ? 0 : '1.1em').attr('text-anchor', anchor).text(m.where + NET_WORD[m.state] + (m.note ? ' · ' + m.note : ''));
+				fitText(name.node(), room);
+				fitText(note.node(), room);
 				g.append('title').text(m.site + ' · ' + m.label + ': ' + NET_WORD[m.state] + (m.note ? ' · ' + m.note : '')
 					+ (m.kind === 'server' && opts.onServer ? '\nClick: Operations and the panels after it for ' + m.label + (focus ? ' (again: every server)' : '') : ''));
 				if (m.kind === 'server' && opts.onServer) {
 					g.attr('class', 'net-pick').on('click', function (ev) { ev.stopPropagation(); opts.onServer(m.label); });
+				} else if (m.peer && opts.onPeer) {
+					var pon = opts.peer === m.peer;
+					g.attr('class', 'net-pick').on('click', function (ev) { ev.stopPropagation(); opts.onPeer(pon ? null : m.peer); });
+					g.select('title').text(g.select('title').text() + '\nClick: ' + (pon ? 'every call again' : 'the calls ' + m.peer + ' failed, in Applications and Calls'));
 				}
 			});
 			var c = d.append('g').attr('transform', 'translate(' + cx + ',' + cy + ')');
@@ -713,31 +844,92 @@
 			if (!peers.length) c.append('text').attr('class', 'net-member-note').attr('y', 34).attr('text-anchor', 'middle').text(crowded ? others.length + ' listed' : 'no servers or SIP peers here');
 			d.on('click', function (ev) { ev.stopPropagation(); });
 			(animate ? d.transition().delay(350).duration(300) : d).attr('opacity', 1);
-			netList(list, p, others);
+			netList(list, p, others, opts);
 		}
 
 		var legend = document.createElement('div');
 		legend.className = 'net__legend';
 		legend.innerHTML = ['up', 'warn', 'down', 'none'].map(function (s) {
 			return '<span class="net__key"><svg viewBox="-10 -10 20 20" width="12" height="12"><g></g></svg>' + NET_WORD[s] + '</span>';
-		}).join('') + '<span class="net__note">a line is the route between two sites · click a site to see its servers and connections</span>';
+		}).join('');
+		legend.title = 'A line is the route between two sites. Point at a site for its name; click it for its servers and connections. Scroll or pinch to zoom, drag to move.';
 		wrap.appendChild(legend);
 		['up', 'warn', 'down', 'none'].forEach(function (s, i) {
 			netMark(d3.select(legend.querySelectorAll('.net__key g')[i]), s, 6);
 		});
-		if (opts.foot) {
-			var foot = document.createElement('div');
+		/* What the map cannot place still opens like a place: its diagram is
+		   drawn over the middle of the map, which the backdrop covers. */
+		(opts.unknown || []).forEach(function (u) {
+			if (!u.site) return;
+			u.place = { x: W / 2, y: H / 2, sites: [u.site], state: u.state || u.site.state, label: u.label, key: 'unplaced: ' + u.label };
+		});
+		if (opts.unknown && opts.unknown.length) {
+			var box = document.createElement('div');
+			box.className = 'net__unknown';
+			var head = document.createElement('button');
+			head.type = 'button';
+			head.className = 'net__unknown-head';
+			head.textContent = 'Not on the map · ' + opts.unknown.length;
+			var rows = document.createElement('div');
+			rows.className = 'net__unknown-rows';
+			opts.unknown.forEach(function (u) {
+				var row = document.createElement('div');
+				row.className = 'net__unknown-row';
+				var open = document.createElement(u.place ? 'button' : 'span');
+				open.className = 'net__unknown-open';
+				open.title = (u.title || '') + (u.place ? '\nClick: its servers and connections' : '');
+				open.innerHTML = '<svg viewBox="-10 -10 20 20" width="11" height="11"><g></g></svg><span class="net__unknown-name"></span>';
+				netMark(d3.select(open.querySelector('g')), u.state || 'none', 7);
+				open.querySelector('.net__unknown-name').textContent = u.label;
+				if (u.place) {
+					open.type = 'button';
+					open.addEventListener('click', function () {
+						zoomTo(u.place, true);
+						if (opts.onSite) opts.onSite(u.place.sites.map(function (s) { return s.name; }));
+					});
+				}
+				row.appendChild(open);
+				if (u.href) {
+					var edit = document.createElement('a');
+					edit.className = 'net__unknown-edit';
+					edit.href = u.href;
+					edit.target = u.target || '_blank';
+					edit.textContent = 'edit';
+					edit.title = 'The setting that places it on the map';
+					row.appendChild(edit);
+				}
+				rows.appendChild(row);
+			});
+			var unfold = function (open) {
+				rows.hidden = !open;
+				head.setAttribute('aria-expanded', String(open));
+				if (opts.onUnknown) opts.onUnknown(open);
+			};
+			unfold(opts.unknownOpen !== false);
+			head.addEventListener('click', function () { unfold(rows.hidden); });
+			box.appendChild(head);
+			box.appendChild(rows);
+			wrap.appendChild(box);
+		}
+		if (opts.credit) {
+			var foot = document.createElement('a');
 			foot.className = 'net__foot';
-			foot.textContent = opts.foot;
+			foot.href = 'https://db-ip.com';
+			foot.target = '_blank';
+			foot.rel = 'noopener';
+			foot.textContent = opts.credit;
 			wrap.appendChild(foot);
 		}
+		var kept = opts.view;
+		svg.call(zb.transform, kept ? d3.zoomIdentity.translate(kept.x, kept.y).scale(kept.k) : d3.zoomIdentity);
 		if (opts.zoomSite !== undefined) {
 			zoomTo(opts.zoomSite ? places.filter(function (p) {
 				return p.sites.some(function (s) { return s.name === opts.zoomSite; });
 			})[0] || null : null, true);
 			return;
 		}
-		var zoomed = opts.zoomed && places.filter(function (p) { return p.key === opts.zoomed; })[0];
+		var zoomed = opts.zoomed && (places.filter(function (p) { return p.key === opts.zoomed; })[0]
+			|| (opts.unknown || []).map(function (u) { return u.place; }).filter(function (p) { return p && p.key === opts.zoomed; })[0]);
 		if (zoomed) zoomTo(zoomed, false);
 	}
 
@@ -745,6 +937,6 @@
 
 	global.BladeCharts = {
 		bar: bar, stackBar: stackBar, hbar: hbar, line: line, multiLine: multiLine, heatmap: heatmap,
-		sparkline: sparkline, statesMap: statesMap, networkMap: networkMap, table: table, message: message, fmt: fmt, token: token, bandPill: bandPill
+		sparkline: sparkline, statesMap: statesMap, networkMap: networkMap, table: table, pickRow: pickRow, message: message, fmt: fmt, token: token, bandPill: bandPill
 	};
 })(window);

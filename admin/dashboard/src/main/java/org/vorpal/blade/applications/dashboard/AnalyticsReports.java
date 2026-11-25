@@ -134,6 +134,11 @@ public class AnalyticsReports {
 		/// Calls the flight recorder found a downstream server at this address
 		/// failing; null for all.
 		String peer;
+		/// One call, by its id, for the `call.events` report; null for none.
+		String call;
+		/// Calls of one length, a band of [#LENGTHS] as the `duration.bands`
+		/// report names it; null for all.
+		String length;
 		/// Calls whose caller, callee, ANI or DNIS carries these digits (the
 		/// last ten of what the operator typed); null for all. Content: it
 		/// finds a person's calls.
@@ -178,6 +183,8 @@ public class AnalyticsReports {
 			c.cause = cause;
 			c.peer = peer;
 			c.number = number;
+			c.length = length;
+			c.call = call;
 			c.weekday = weekday;
 			c.hourOfDay = hourOfDay;
 			return c;
@@ -247,6 +254,21 @@ public class AnalyticsReports {
 			Filter c = copy();
 			String digits = typed == null ? "" : typed.replaceAll("[^0-9]", "");
 			c.number = digits.length() < 4 ? null : digits.substring(Math.max(0, digits.length() - 10));
+			return c;
+		}
+
+		/// This scope about one call, for the `call.events` report.
+		public Filter forCall(String callId) {
+			Filter c = copy();
+			c.call = blank(callId);
+			return c;
+		}
+
+		/// This scope narrowed to the calls of one length, a band of [#LENGTHS];
+		/// anything else is no narrowing.
+		public Filter forLength(String band) {
+			Filter c = copy();
+			c.length = band != null && Arrays.asList(LENGTHS).contains(band) ? band : null;
 			return c;
 		}
 
@@ -325,7 +347,8 @@ public class AnalyticsReports {
 					+ (account == null ? "" : account) + '|' + (from == null ? "" : from.getTime() + "-" + now.getTime())
 					+ '|' + (server == null ? "" : server) + '|' + (outcome == null ? "" : outcome) + '|'
 					+ (application == null ? "" : application) + '|' + (weekday == null ? "" : weekday + "@" + hourOfDay) + '|'
-					+ (cause == null ? "" : cause) + '|' + (peer == null ? "" : peer) + '|' + (number == null ? "" : number);
+					+ (cause == null ? "" : cause) + '|' + (peer == null ? "" : peer) + '|' + (number == null ? "" : number)
+					+ '|' + (length == null ? "" : length) + '|' + (call == null ? "" : call);
 		}
 	}
 
@@ -366,7 +389,7 @@ public class AnalyticsReports {
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
 			"health.publishing-daily", "health.stored", "health.database", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
-			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "calls.causes", "calls.peers", "metrics.summary",
+			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "call.events", "calls.causes", "calls.peers", "metrics.summary",
 			"metrics.counters", "metrics.timings", "risk.verdicts", "risk.calibration"));
 
 	// Lifecycle names as the views carry them: the short names, plus the camelCase
@@ -513,6 +536,7 @@ public class AnalyticsReports {
 			case "ops.trunks": return opsTrunks(em, f);
 			case "queues.depth": return queuesDepth(em, f);
 			case "calls.list": return callsList(em, f);
+			case "call.events": return callEvents(em, f);
 			case "calls.causes": return callsCauses(em, f);
 			case "calls.peers": return callsPeers(em, f);
 			case "metrics.summary": return metricsSummary(em, f);
@@ -953,9 +977,25 @@ public class AnalyticsReports {
 		return new Table("average", "median", "longest").row(avg, median(all), max);
 	}
 
-	private Table durationBands(EntityManager em, Filter f) {
-		String[] names = { "under 15 s", "15-30 s", "30-60 s", "1-3 min", "3-10 min", "10 min +" };
-		double[] upper = { 15, 30, 60, 180, 600, Double.MAX_VALUE };
+	/// The lengths a call is counted in, shortest first, and the end of each
+	/// in seconds: the `duration.bands` report's rows and what [Filter#length]
+	/// narrows to.
+	static final String[] LENGTHS = { "under 15 s", "15-30 s", "30-60 s", "1-3 min", "3-10 min", "10 min +" };
+	private static final double[] LENGTH_ENDS = { 15, 30, 60, 180, 600, Double.MAX_VALUE };
+
+	/// The band of [#LENGTHS] a call of `seconds` falls in.
+	static int lengthBand(double seconds) {
+		int i = 0;
+		while (seconds >= LENGTH_ENDS[i]) {
+			i++;
+		}
+		return i;
+	}
+
+	private Table durationBands(EntityManager em, Filter chosen) {
+		// follows the board's choices, never its own length
+		Filter f = chosen.forLength(null);
+		String[] names = LENGTHS;
 		long[] counts = new long[names.length];
 		Set<String> only = narrowed(em, f);
 		for (Object[] r : only == null ? durations(em, f)
@@ -964,12 +1004,7 @@ public class AnalyticsReports {
 			if (only != null && !only.contains((String) r[0])) {
 				continue;
 			}
-			double d = (Double) r[1];
-			int i = 0;
-			while (d >= upper[i]) {
-				i++;
-			}
-			counts[i]++;
+			counts[lengthBand((Double) r[1])]++;
 		}
 		Table t = new Table("length", "calls");
 		for (int i = 0; i < names.length; i++) {
@@ -2108,7 +2143,7 @@ public class AnalyticsReports {
 	/// before; a set, and the report filters its rows by it here.
 	private Set<String> narrowed(EntityManager em, Filter f) {
 		if (f.outcome == null && f.application == null && f.cause == null && f.peer == null && f.number == null
-				&& f.server == null) {
+				&& f.server == null && f.length == null) {
 			return null;
 		}
 		Set<String> calls = null;
@@ -2128,11 +2163,26 @@ public class AnalyticsReports {
 				calls.retainAll(dialled);
 			}
 		}
+		if (f.length != null) {
+			int want = Arrays.asList(LENGTHS).indexOf(f.length);
+			Set<String> lasted = new HashSet<>();
+			for (Object[] r : list(em, "SELECT c.callId, c.durationSeconds FROM CallRow c" + where("c", "c.startedAt", f)
+					+ " AND c.durationSeconds IS NOT NULL", f, true)) {
+				if (lengthBand((Double) r[1]) == want) {
+					lasted.add((String) r[0]);
+				}
+			}
+			if (calls == null) {
+				calls = lasted;
+			} else {
+				calls.retainAll(lasted);
+			}
+		}
 		if (f.cause != null || f.peer != null) {
 			Set<String> found = new HashSet<>();
 			for (Object[] r : traced(em, f)) {
 				if ((f.cause == null || f.cause.equals(causeKey(r)))
-						&& (f.peer == null || ("downstream".equals(r[1]) && f.peer.equals(r[5])))) {
+						&& (f.peer == null || ("downstream".equals(r[1]) && f.peer.equals(host(r[5]))))) {
 					found.add((String) r[0]);
 				}
 			}
@@ -2221,14 +2271,67 @@ public class AnalyticsReports {
 				+ (f.server != null ? " AND t.server IN :server" : ""), f, true);
 	}
 
+	/// One call as it happened ([Filter#call]): each event its applications
+	/// published, in order, and what the flight recorder found on it, so the
+	/// board can show a call that Trace never kept. Within the window and the
+	/// viewer's access, as every report.
+	private Table callEvents(EntityManager em, Filter f) {
+		Table t = new Table("at", "event", "application", "detail");
+		if (f.call == null) {
+			return t;
+		}
+		// the board's lists name a call by its X-Vorpal-ID; the events also carry the container's call id
+		TypedQuery<Object[]> q = em.createQuery("SELECT e.occurredAt, e.eventType, e.application, e.callId FROM EventRow e"
+				+ where("e", "e.occurredAt", f) + " AND (e.callId = :call OR e.vorpalId = :call) ORDER BY e.occurredAt", Object[].class);
+		bind(q, f, true);
+		q.setParameter("call", f.call);
+		List<Object[]> rows = new ArrayList<>();
+		Set<String> ids = new HashSet<>(Collections.singleton(f.call));
+		for (Object[] r : q.getResultList()) {
+			rows.add(new Object[] { r[0], r[1], r[2], null });
+			if (r[3] != null) {
+				ids.add((String) r[3]);
+			}
+		}
+		for (Object[] r : traced(em, f)) {
+			if (ids.contains(r[0])) {
+				rows.add(new Object[] { r[8], "traced", r[6],
+						label(r[1]) + " · " + label(r[2]) + " · " + label(r[3]) + (r[4] == null ? "" : " " + num(r[4])) + " · " + label(r[5]) });
+			}
+		}
+		rows.sort(Comparator.comparing((Object[] r) -> instant(r[0])));
+		for (Object[] r : rows) {
+			t.row(instant(r[0]).getTime(), r[1], r[2], r[3]);
+		}
+		return t;
+	}
+
 	/// The cause a [#traced] row names: whose fault, what was found, about
-	/// which message, and who. A downstream fault is the server's address; an
+	/// which message, and who. A downstream fault is the server's host ([#host]); an
 	/// application's fault (or a drop with no finding) is that application on
 	/// its server, since the peer there is the caller and differs on every call.
 	static String causeKey(Object[] r) {
 		String fault = r[1] == null ? "dropped" : (String) r[1];
-		String who = "downstream".equals(fault) ? label(r[5]) : label(r[6]) + " on " + label(r[7]);
+		String who = "downstream".equals(fault) ? label(host(r[5])) : label(r[6]) + " on " + label(r[7]);
 		return fault + '|' + label(r[2]) + '|' + label(r[3]) + '|' + (r[4] == null ? "" : num(r[4])) + '|' + who;
+	}
+
+	/// A downstream peer without its port. A caller's source port changes on
+	/// every call, so `203.0.113.7:59641` and `203.0.113.7:63272` are one
+	/// party; kept apart, a scan of the honeypot filled Causes with one row
+	/// per port. A bracketed IPv6 address keeps its brackets; a bare one, which
+	/// carries no port, is left whole.
+	static String host(Object peer) {
+		if (peer == null) {
+			return null;
+		}
+		String p = peer.toString();
+		if (p.startsWith("[")) {
+			int end = p.indexOf(']');
+			return end < 0 ? p : p.substring(0, end + 1);
+		}
+		int colon = p.indexOf(':');
+		return colon > 0 && colon == p.lastIndexOf(':') ? p.substring(0, colon) : p;
 	}
 
 	/// Why the window's calls went wrong: the flight recorder's findings grouped
@@ -2286,7 +2389,7 @@ public class AnalyticsReports {
 			if (!"downstream".equals(r[1]) || r[5] == null || (only != null && !only.contains(call))) {
 				continue;
 			}
-			String peer = (String) r[5];
+			String peer = host(r[5]);
 			calls.computeIfAbsent(peer, k -> new HashSet<>()).add(call);
 			findings.computeIfAbsent(peer, k -> new TreeMap<>()).merge(label(r[2]), 1, Integer::sum);
 			if (r[4] != null) {

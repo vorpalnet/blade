@@ -597,8 +597,8 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList("cause", "calls", "fault", "finding", "method", "status", "who", "first", "last"),
 				t.columns);
 		assertEquals(3, t.rows.size());
-		assertEquals(Arrays.asList("downstream|error|INVITE|503|198.51.100.20:5060", 2L, "downstream", "error",
-				"INVITE", 503L, "198.51.100.20:5060"), t.rows.get(0).subList(0, 7), "two calls, one server: first");
+		assertEquals(Arrays.asList("downstream|error|INVITE|503|198.51.100.20", 2L, "downstream", "error",
+				"INVITE", 503L, "198.51.100.20"), t.rows.get(0).subList(0, 7), "two calls, one server: first");
 		assertEquals("listener on engine0", t.rows.stream().filter(r -> "application".equals(r.get(2))).findFirst()
 				.get().get(6), "our fault names the application and its server, not the caller");
 		assertEquals(Instant.parse("2026-10-03T08:01:00Z").toEpochMilli(), t.rows.get(0).get(7));
@@ -808,13 +808,13 @@ class AnalyticsReportsTest {
 	void eachDownstreamServerHasARecordAndNarrowsTheCalls() {
 		AnalyticsReports.Table t = reports.run("calls.peers", filter(7, false, "east-1"));
 		assertEquals(Arrays.asList("peer", "calls", "findings", "statuses", "first", "last"), t.columns);
-		assertEquals(Arrays.asList("198.51.100.20:5060", 2L, "error 2", "503"), t.rows.get(0).subList(0, 4),
+		assertEquals(Arrays.asList("198.51.100.20", 2L, "error 2", "503"), t.rows.get(0).subList(0, 4),
 				"most calls first; the application's own fault is not a server's");
 		assertEquals(2, t.rows.size());
 		assertEquals(Arrays.asList("000000C2", "000000C1"),
-				reports.run("calls.list", filter(7, false, "east-1").forPeer("198.51.100.20:5060")).rows.stream()
+				reports.run("calls.list", filter(7, false, "east-1").forPeer("198.51.100.20")).rows.stream()
 						.map(r -> r.get(0)).collect(java.util.stream.Collectors.toList()));
-		assertEquals(2, reports.run("calls.peers", filter(7, false, "east-1").forPeer("198.51.100.20:5060")).rows.size(),
+		assertEquals(2, reports.run("calls.peers", filter(7, false, "east-1").forPeer("198.51.100.20")).rows.size(),
 				"never narrows to its own choice");
 	}
 
@@ -870,5 +870,18 @@ class AnalyticsReportsTest {
 		assertEquals(100.0, share, 0.5);
 		assertTrue(reports.run("outcomes.usual", filter(30, false, "east-1")).rows.isEmpty(),
 				"no usual for a window longer than a week");
+	}
+
+	@Test
+	void aDownstreamPeerIsItsHostWhateverThePort() {
+		assertEquals("203.0.113.7", AnalyticsReports.host("203.0.113.7:59641"));
+		assertEquals("admin.example.net", AnalyticsReports.host("admin.example.net:5060"));
+		assertEquals("[2001:db8::1]", AnalyticsReports.host("[2001:db8::1]:5060"));
+		assertEquals("2001:db8::1", AnalyticsReports.host("2001:db8::1"));
+		assertEquals("203.0.113.7", AnalyticsReports.host("203.0.113.7"));
+		assertNull(AnalyticsReports.host(null));
+		Object[] a = { "c1", "downstream", "timeout", "BYE", 408, "203.0.113.7:59641", "honeypot", "engine2", null, false };
+		Object[] b = { "c2", "downstream", "timeout", "BYE", 408, "203.0.113.7:63272", "honeypot", "engine2", null, false };
+		assertEquals(AnalyticsReports.causeKey(a), AnalyticsReports.causeKey(b), "one cause for one caller");
 	}
 }

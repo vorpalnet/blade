@@ -217,7 +217,7 @@ final class NetworkMap {
 			});
 			seen.values().forEach(ep -> {
 				claimed.add(ep.path("name").asText());
-				endpoint(ep, view.path("server").asText(), out.addObject());
+				endpoint(ep, view, out.addObject());
 			});
 		}
 	}
@@ -232,7 +232,7 @@ final class NetworkMap {
 					seen.putIfAbsent(ep.path("name").asText(), ep);
 				}
 			});
-			seen.values().forEach(ep -> endpoint(ep, view.path("server").asText(), out.addObject()));
+			seen.values().forEach(ep -> endpoint(ep, view, out.addObject()));
 		}
 	}
 
@@ -242,11 +242,19 @@ final class NetworkMap {
 
 	/// One engine's view of one endpoint: its pings, a refusal (`refused`, the
 	/// 503 and its reason phrase) and its back-off (`downUntil`, epoch ms), and
-	/// the calls it was offered on that engine.
-	private static void endpoint(JsonNode ep, String node, ObjectNode e) {
+	/// the calls it was offered on that engine. `config` and `fix` say where
+	/// in the balancer's settings its place is set: its site, when the
+	/// balancer names that site (it then needs `lat` and `lon`), else the
+	/// endpoint itself (it needs a `site`).
+	private static void endpoint(JsonNode ep, JsonNode view, ObjectNode e) {
 		e.put("name", ep.path("name").asText());
 		e.put("uri", ep.path("uri").asText(null));
-		e.put("node", node);
+		e.put("node", view.path("server").asText());
+		String site = ep.path("site").asText(null);
+		e.put("site", site);
+		e.put("config", view.path("config").asText("proxy-balancer"));
+		e.put("fix", site != null && view.path("health").path("sites").has(site) ? "sites." + site
+				: "endpoints." + ep.path("name").asText());
 		e.put("status", ep.path("status").asText("unknown"));
 		e.put("routable", ep.path("routable").asBoolean(true));
 		e.put("enabled", ep.path("enabled").asBoolean(true));

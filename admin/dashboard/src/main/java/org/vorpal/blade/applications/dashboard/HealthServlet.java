@@ -76,7 +76,14 @@ public class HealthServlet extends HttpServlet {
 		// domain from its samples.
 		ObjectName config = obj(dr, new ObjectName(DRS), "DomainConfiguration");
 		String domain = config == null ? null : str(dr, config, "Name");
-		out.write("{\"domain\":" + (domain == null ? "null" : ("\"" + esc(domain) + "\"")) + ",\"nodes\":[");
+		// This dashboard's own publisher: when it cannot publish, its server and
+		// application samples and the issues it raises are stored nowhere, and
+		// nothing on the bus can say so. The page says it instead.
+		org.vorpal.blade.framework.v3.events.EventBus.Outcome bus = org.vorpal.blade.framework.v3.events.EventBus.outcome();
+		out.write("{\"publishing\":" + (bus == null ? "null" : "\"" + bus.name() + "\"")
+				+ ",\"publishingVia\":" + (org.vorpal.blade.framework.v3.events.EventBus.getProviderUrl() == null ? "null"
+						: "\"" + esc(org.vorpal.blade.framework.v3.events.EventBus.getProviderUrl()) + "\""));
+		out.write(",\"domain\":" + (domain == null ? "null" : ("\"" + esc(domain) + "\"")) + ",\"nodes\":[");
 		boolean first = true;
 		java.util.Set<String> up = new java.util.HashSet<>();
 		for (ObjectName sr : servers) {

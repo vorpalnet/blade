@@ -150,9 +150,18 @@ public class NetworkServlet extends HttpServlet {
 
 	/// The event bus as the broker sees it: each durable subscription (its
 	/// name before the `@` WebLogic appends, the server hosting it, whether a
-	/// consumer is attached, the messages waiting for it), the messages parked
-	/// on the error queue, and the consumers on the topic. Read from the JMS
-	/// runtime, so it is true whatever the subscribing application believes.
+	/// consumer is attached, the messages waiting for it, the broker's
+	/// last-received time (it moves even on a copy that took nothing, so it is
+	/// shown only for a leftover, where it stays at the restore), the selector
+	/// naming the events it takes, and whether it is a leftover), the messages parked on the error queue, and the consumers on
+	/// the topic. Read from the JMS runtime, so it is true whatever the
+	/// subscribing application believes.
+	///
+	/// A leftover is a subscription no client owns (no client ID) and nothing
+	/// consumes. A JMS server restores its durable subscriptions from its store
+	/// when it starts; the application then subscribes again under the same
+	/// name, so the restored copy sits beside the live one, unowned. It still
+	/// collects the events its selector matches, which wait there for ever.
 	static JsonNode bus(MBeanServer dr) throws Exception {
 		ObjectNode bus = MAPPER.createObjectNode();
 		com.fasterxml.jackson.databind.node.ArrayNode subs = bus.putArray("subscriptions");
@@ -162,9 +171,19 @@ public class NetworkServlet extends HttpServlet {
 			ObjectNode sub = subs.addObject();
 			sub.put("name", at > 0 ? name.substring(0, at) : name);
 			sub.put("server", on.getKeyProperty("Location"));
-			sub.put("active", Boolean.TRUE.equals(HealthServlet.get(dr, on, "Active")));
+			boolean active = Boolean.TRUE.equals(HealthServlet.get(dr, on, "Active"));
+			sub.put("active", active);
 			Object waiting = HealthServlet.get(dr, on, "MessagesCurrentCount");
 			sub.put("waiting", waiting instanceof Number ? ((Number) waiting).longValue() : 0L);
+			Object last = HealthServlet.get(dr, on, "LastMessagesReceivedTime");
+			if (last instanceof Number && ((Number) last).longValue() > 0) {
+				sub.put("lastReceived", ((Number) last).longValue());
+			}
+			Object selector = HealthServlet.get(dr, on, "Selector");
+			if (selector != null && !String.valueOf(selector).trim().isEmpty()) {
+				sub.put("selector", String.valueOf(selector));
+			}
+			sub.put("leftover", !active && HealthServlet.get(dr, on, "ClientID") == null);
 		}
 		long parked = 0, consumers = 0;
 		boolean topic = false;
@@ -242,6 +261,9 @@ public class NetworkServlet extends HttpServlet {
 					ObjectNode view = MAPPER.createObjectNode();
 					String location = on.getKeyProperty("Location");
 					view.put("server", location == null ? "local" : location);
+					// whose settings these are: a copy deployed under another name has its own
+					String deployment = on.getKeyProperty("Deployment");
+					view.put("config", deployment == null ? "proxy-balancer" : ObjectName.unquote(deployment));
 					view.set("health", MAPPER.readTree((String) json));
 					views.add(view);
 				}

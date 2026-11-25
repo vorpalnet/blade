@@ -77,7 +77,7 @@
 	function endpointMembers(site, now) {
 		var byName = {};
 		(site.endpoints || []).forEach(function (e) { (byName[e.name] = byName[e.name] || []).push(e); });
-		return Object.keys(byName).map(function (name) {
+		var out = Object.keys(byName).map(function (name) {
 			var views = byName[name].filter(function (v) { return v.enabled; });
 			if (!views.length) return { label: name, state: 'none', note: 'disabled' };
 			var calls = traffic(views);
@@ -92,10 +92,18 @@
 				return { label: name, state: 'warn', note: 'refused: ' + refusing[0].refused
 					+ (refusing.length === views.length ? '' : ' on ' + nodeNames(refusing)) + until(refusing, now) + calls };
 			}
-			if (views.every(function (v) { return v.status === 'unknown'; })) return { label: name, state: 'none', note: 'not pinged yet' + calls };
+			/* The balancer starts each endpoint "up" with the note "unchecked" and
+			   keeps it so until a ping or a call reaches it: with pinging off and
+			   no call sent there, that "up" was never seen. */
+			if (views.every(function (v) { return v.status === 'unknown' || v.note === 'unchecked'; })) {
+				return { label: name, state: 'none', note: 'never checked: not pinged, no call sent to it' + calls };
+			}
 			var rtt = views.map(function (v) { return v.rttMs; }).filter(function (r) { return r != null && r >= 0; });
 			return { label: name, state: 'up', note: (rtt.length ? 'pings ' + Math.max.apply(null, rtt) + ' ms' : 'answering') + calls };
 		});
+		// the address calls go to, which the board narrows Applications and Calls by
+		out.forEach(function (m) { var v = byName[m.label] && byName[m.label][0]; m.peer = hostOf((v && v.uri) || m.label); });
+		return out;
 	}
 
 	/* How long a refusal keeps calls away: the Retry-After it asked for, or,
@@ -173,18 +181,47 @@
 		});
 	}
 
-	/* The event bus as the broker sees it: a subscription with no consumer is
-	   down (it receives nothing, and its messages pile up), a backlog of a
-	   thousand is trouble, and so is anything parked on the error queue. */
+	/* The event bus as the broker sees it, one member per subscription name
+	   (each server holds its own copy): down when no copy has a consumer, so
+	   nothing receives its events; trouble when a thousand wait, or when a
+	   leftover copy (restored by a JMS server's start beside the one the
+	   application made again, NetworkServlet.bus) holds events; a leftover
+	   holding none is only noted. Anything parked on the error queue is
+	   trouble. Each member's `bus` is its name, which Operations narrows to. */
 	function busMembers(bus) {
 		if (!bus) return [];
-		var out = (bus.subscriptions || []).map(function (s) {
-			var label = 'bus: ' + s.name;
-			if (!s.active) return { label: label, state: 'down', note: 'receiving nothing, ' + s.waiting + ' waiting' };
-			if (s.waiting >= 1000) return { label: label, state: 'warn', note: s.waiting + ' waiting' };
-			return { label: label, state: 'up', note: 'consuming' + (s.waiting ? ', ' + s.waiting + ' waiting' : '') };
+		var byName = {}, order = [];
+		(bus.subscriptions || []).forEach(function (s) {
+			if (!byName[s.name]) { byName[s.name] = []; order.push(s.name); }
+			byName[s.name].push(s);
 		});
-		if (bus.errorQueue > 0) out.push({ label: 'bus: error queue', state: 'warn', note: bus.errorQueue + (bus.errorQueue === 1 ? ' event' : ' events') + ' failed processing' });
+		var out = order.map(function (name) {
+			var copies = byName[name], label = 'bus: ' + name;
+			var live = copies.filter(function (c) { return c.active; });
+			var left = copies.filter(function (c) { return !c.active && c.leftover; });
+			var idle = copies.filter(function (c) { return !c.active && !c.leftover; });
+			var sum = function (cs) { return cs.reduce(function (n, c) { return n + (c.waiting || 0); }, 0); };
+			var where = function (cs) { return cs.map(function (c) { return c.server; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', '); };
+			var m = { label: label, bus: name };
+			if (!live.length) {
+				m.state = 'down';
+				m.note = 'receiving nothing, ' + sum(copies) + ' waiting';
+			} else if (idle.length) {
+				m.state = 'warn';
+				m.note = 'no consumer on ' + where(idle) + ', ' + sum(idle) + ' waiting';
+			} else if (sum(left) > 0) {
+				m.state = 'warn';
+				m.note = sum(left) + ' waiting on a leftover subscription on ' + where(left);
+			} else if (sum(live) >= 1000) {
+				m.state = 'warn';
+				m.note = sum(live) + ' waiting';
+			} else {
+				m.state = 'up';
+				m.note = 'consuming' + (sum(live) ? ', ' + sum(live) + ' waiting' : '') + (left.length ? ' · ' + left.length + ' empty leftover on ' + where(left) : '');
+			}
+			return m;
+		});
+		if (bus.errorQueue > 0) out.push({ label: 'bus: error queue', bus: 'error queue', state: 'warn', note: bus.errorQueue + (bus.errorQueue === 1 ? ' event' : ' events') + ' failed processing' });
 		if (bus.topicConsumers === 0) out.push({ label: 'bus: topic', state: 'warn', note: 'nothing subscribed' });
 		return out;
 	}
@@ -242,7 +279,8 @@
 	/* The unplaced addresses the dashboard located (net.located, from the
 	   BLADE_NETWORK_ADDRESS table). A private one was placed at a site
 	   ("site Ashburn") and joins it; a public one joins a place named for its
-	   city, with "(located)" in its name and its source in its description,
+	   city (with its region or country added when a configured site already
+	   has that name) and its source in its description,
 	   and a line to the cluster: from it for calls arriving, to it otherwise.
 	   The configured sites always claim first; this only places the rest.
 	   Returns { extra: raw sites to add, members: site name -> members to add,
@@ -262,9 +300,10 @@
 				return;
 			}
 			var where = [l.city, l.region, l.country].filter(Boolean).join(', ') || address;
-			var key = where + '|' + l.lat + '|' + l.lon, s = byPlace[key];
+			// one place per city: two addresses there are rarely given the same coordinates
+			var key = where, s = byPlace[key];
 			if (!s) {
-				s = byPlace[key] = { name: (l.city || address) + ' (located)', city: where + ' · located by ' + (l.from || 'geo-IP'),
+				s = byPlace[key] = { name: unique(l, address), city: where + ' · located by ' + (l.from || 'geo-IP'),
 					lat: l.lat, lon: l.lon, roles: [], located: true, extraMembers: [] };
 				out.extra.push(s);
 			}
@@ -276,12 +315,21 @@
 				s.roles.push('downstream');
 			}
 		}
+		/* A place's name: its city, unless a site already has it; then the
+		   city with its region, then with its country, then the address. */
+		function unique(l, address) {
+			var tries = [l.city, [l.city, l.region].filter(Boolean).join(', '), [l.city, l.region, l.country].filter(Boolean).join(', '), address];
+			for (var i = 0; i < tries.length; i++) {
+				if (tries[i] && !names[tries[i]]) { names[tries[i]] = true; return tries[i]; }
+			}
+			return address + ' · ' + l.lat + ',' + l.lon;
+		}
 		(un.origins || []).forEach(function (o) {
-			put(hostOf(o.origin), { label: o.origin, kind: 'sip', state: 'up',
+			put(hostOf(o.origin), { label: o.origin, kind: 'sip', state: 'up', peer: hostOf(o.origin),
 				note: o.calls + (o.calls === 1 ? ' call' : ' calls') + (o.last ? ', last ' + ago(o.last, now) : '') }, true, o.last);
 		});
 		(un.failures || []).forEach(function (f) {
-			put(hostOf(f.server), { label: f.server, kind: 'refusal', state: f.kind === 'failing' ? 'down' : 'warn',
+			put(hostOf(f.server), { label: f.server, kind: 'refusal', peer: hostOf(f.server), state: f.kind === 'failing' ? 'down' : 'warn',
 				note: f.calls + ' × ' + f.status + ' ' + (f.meaning || '') }, false);
 		});
 		(un.remotes || []).forEach(function (r) {
@@ -309,6 +357,7 @@
 			var route = members.slice();
 			busMembers(s.bus).forEach(function (m) { members.push(kind(m, 'bus')); });
 			failureMembers(s, net).forEach(function (f) {
+				if (!f.peer) f.peer = hostOf(f.label);
 				members.push(kind(f, 'refusal'));
 				if (f.route) route.push(f);
 			});

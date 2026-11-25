@@ -11,6 +11,7 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -62,6 +63,30 @@ final class ParkedEvents {
 			return row;
 		} catch (Exception e) {
 			logger.log(Level.FINE, "unreadable parked message", e);
+			return null;
+		}
+	}
+
+	/// A parked message's body, from the broker's XML rendering of it: the
+	/// CloudEvent the application published, as JSON; its text when it is not
+	/// JSON; null when the rendering carries no body.
+	static JsonNode body(String xml) {
+		try {
+			DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+			f.setNamespaceAware(true);
+			f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+			Document doc = f.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+			String text = text(doc, "Text");
+			if (text == null) {
+				return null;
+			}
+			try {
+				return MAPPER.readTree(text);
+			} catch (Exception notJson) {
+				return MAPPER.getNodeFactory().textNode(text);
+			}
+		} catch (Exception e) {
+			logger.log(Level.FINE, "unreadable parked message body", e);
 			return null;
 		}
 	}
