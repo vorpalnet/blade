@@ -1,7 +1,9 @@
 package org.vorpal.blade.applications.logs;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Logger;
 
 import javax.management.MBeanServer;
@@ -11,6 +13,12 @@ import javax.management.ObjectName;
 /// Adapts the JMX walk used by `admin/tuning/.../ClusterSettings.java` so the
 /// log-viewer can offer the same set of servers an operator already sees in
 /// the Performance/Tuning console.
+///
+/// `DomainConfiguration.Servers` holds only the servers configured one by one.
+/// A dynamic cluster's members are made from its server template and are not
+/// in it, so each server with a log reader ([LogReaderClient]) that the walk
+/// did not find is added too, with its cluster read from its runtime: those
+/// are exactly the servers whose logs can be read.
 public class ClusterDiscovery {
 
 	private static final Logger log = Logger.getLogger(ClusterDiscovery.class.getName());
@@ -56,6 +64,20 @@ public class ClusterDiscovery {
 				String clusterName = clusterRef != null ? strAttr(mbs, clusterRef, "Name") : "";
 				out.add(new ServerInfo(name, listen, port, clusterName));
 			}
+			Set<String> known = new HashSet<>();
+			out.forEach(s -> known.add(s.name));
+			for (ObjectName reader : mbs.queryNames(new ObjectName("vorpal.blade:Type=LogReader,*"), null)) {
+				String name = reader.getKeyProperty("Name");
+				if (name == null || !known.add(name)) {
+					continue;
+				}
+				ObjectName runtime = new ObjectName("com.bea:Name=" + name + ",Type=ServerRuntime,Location=" + name);
+				ObjectName clusterRuntime = onAttr(mbs, runtime, "ClusterRuntime");
+				int port = intAttr(mbs, runtime, "ListenPort", 0);
+				out.add(new ServerInfo(name, strAttr(mbs, runtime, "ListenAddress"), port,
+						clusterRuntime != null ? clusterRuntime.getKeyProperty("Name") : ""));
+			}
+			out.sort(java.util.Comparator.comparing(s -> s.name));
 		}
 		return out;
 	}
