@@ -727,8 +727,8 @@
 	function serversStatus() {
 		var found = [], flagged = {};
 		(lastNodes || []).forEach(function (n) {
-			// out of RUNNING on an admin's request (a lifecycle task running) is maintenance, not a fault
-			if (n.state !== 'RUNNING' && n.task) return;
+			// out of RUNNING on an admin's request is maintenance, not a fault
+			if (byAdmin(n)) return;
 			if (n.state !== 'RUNNING') found.push({ state: 'down', why: n.server + ' ' + String(n.state || 'not answering').toLowerCase() });
 			else if (n.threadsStuck > 0) found.push({ state: 'warn', why: n.server + ': ' + n.threadsStuck + ' stuck threads' });
 			else if (n.heapUsedPct >= HEAP_HIGH) found.push({ state: 'warn', why: n.server + ': heap ' + n.heapUsedPct + '%' });
@@ -865,15 +865,25 @@
 
 	var lastNodes = [], lastOps = null;
 
+	/* Out of RUNNING on an admin's request: a lifecycle task running now, or a
+	   shutdown an admin ran that the server has not started since (CrashRestarts
+	   keeps it after WebLogic forgets the task). Maintenance, not a fault. */
+	function byAdmin(n) {
+		if (n.state === 'RUNNING') return false;
+		if (n.task) return true;
+		var rec = crashLog && crashLog.servers && crashLog.servers[n.server];
+		return !!(rec && rec.stopped) && String(n.state || '').toUpperCase() === 'SHUTDOWN';
+	}
+
 	function stateWord(n) {
 		if (n.drained) return 'DRAINING';
 		// out of RUNNING on an admin's request: said as the request, not the fault
-		if (n.task && n.state !== 'RUNNING') return String(n.state || '').toUpperCase() + ' (ADMIN)';
+		if (byAdmin(n)) return String(n.state || '').toUpperCase() + ' (ADMIN)';
 		return String(n.state || 'UNKNOWN').toUpperCase();
 	}
 
 	function stateClass(n) {
-		if (n.drained || (n.task && n.state !== 'RUNNING')) return 'state-draining';
+		if (n.drained || byAdmin(n)) return 'state-draining';
 		switch (stateWord(n)) {
 			case 'RUNNING': return 'state-running';
 			case 'SHUTDOWN': case 'FAILED': case 'FORCE_SHUTTING_DOWN': case 'REMOVED': return 'state-down';

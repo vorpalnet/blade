@@ -1,6 +1,7 @@
 package org.vorpal.blade.applications.dashboard;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -40,5 +41,19 @@ class CrashRestartsTest {
 		CrashRestarts.observe(s, "engine2", 5000, 5500, false);
 		assertEquals(0, crashes(s, "engine2"));
 		assertEquals(5000, s.path("servers").path("engine2").path("activated").asLong());
+	}
+
+	@Test
+	void anAdminsShutdownIsOnPurposeUntilTheServerStartsAgain() {
+		ObjectNode s = new ObjectMapper().createObjectNode();
+		CrashRestarts.observe(s, "engine0", 1_000, 1_000, false);
+		CrashRestarts.stoppedByAdmin(s, "engine0", 5_000);
+		assertEquals(5_000, s.path("servers").path("engine0").path("stopped").asLong(), "shut down by an admin");
+		CrashRestarts.stoppedByAdmin(s, "engine0", 500);
+		assertEquals(5_000, s.path("servers").path("engine0").path("stopped").asLong(), "an older task changes nothing");
+		CrashRestarts.observe(s, "engine0", 9_000, 9_000, true);
+		assertTrue(s.path("servers").path("engine0").path("stopped").isMissingNode(), "it runs again");
+		CrashRestarts.stoppedByAdmin(s, "engine0", 5_000);
+		assertTrue(s.path("servers").path("engine0").path("stopped").isMissingNode(), "a shutdown before its start is over");
 	}
 }

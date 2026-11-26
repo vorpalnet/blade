@@ -44,7 +44,8 @@ final class CrashRestarts {
 	/// How many crash times are kept per server, newest last.
 	static final int KEEP = 50;
 
-	/// `{ "since": ms, "checkedAt": ms, "servers": { name: { "activated": ms, "crashes": [ms, ...] } } }`.
+	/// `{ "since": ms, "checkedAt": ms, "servers": { name: { "activated": ms, "crashes": [ms, ...], "stopped": ms } } }`,
+	/// `stopped` while a server an admin shut down has not started again.
 	private static volatile ObjectNode state;
 
 	private CrashRestarts() {
@@ -72,6 +73,7 @@ final class CrashRestarts {
 				ObjectName lc = new ObjectName("com.bea:Name=" + name + ",Type=ServerLifeCycleRuntime");
 				observe(s, String.valueOf(name), ((Number) at).longValue(), now, startedByAdmin(dr, lc, since));
 			}
+			noteAdminStops(dr, s);
 		} catch (Exception e) {
 			logger.log(Level.FINE, "restart counts unreadable", e);
 			return;
@@ -99,6 +101,37 @@ final class CrashRestarts {
 		return false;
 	}
 
+	/// Note each server an admin shut down: a lifecycle task whose operation
+	/// shuts it down (`shutdown`, `forceShutdown`), begun after the server's
+	/// last activation. WebLogic forgets a finished task after a while; kept
+	/// here, a server shut down on purpose stays on purpose until it starts
+	/// again ([#observe] clears it), so the board need not call it down.
+	static void noteAdminStops(MBeanServer dr, ObjectNode s) throws Exception {
+		for (ObjectName lc : dr.queryNames(new ObjectName("com.bea:Type=ServerLifeCycleRuntime,*"), null)) {
+			Object tasks = HealthServlet.get(dr, lc, "Tasks");
+			if (!(tasks instanceof ObjectName[])) {
+				continue;
+			}
+			for (ObjectName t : (ObjectName[]) tasks) {
+				Object op = HealthServlet.get(dr, t, "Operation");
+				Object begin = HealthServlet.get(dr, t, "BeginTime");
+				if (op != null && String.valueOf(op).toLowerCase(java.util.Locale.ROOT).contains("shutdown")
+						&& begin instanceof Number) {
+					stoppedByAdmin(s, lc.getKeyProperty("Name"), ((Number) begin).longValue());
+				}
+			}
+		}
+	}
+
+	/// Record an admin's shutdown of `server` begun at `at`, unless the server
+	/// has started since. Package-private for the test.
+	static void stoppedByAdmin(ObjectNode s, String server, long at) {
+		ObjectNode one = s.with("servers").with(server);
+		if (at > one.path("activated").asLong(0) && at > one.path("stopped").asLong(0)) {
+			one.put("stopped", at);
+		}
+	}
+
 	/// One reading of a server's activation time: a new one is a restart, a
 	/// crash at its activation unless an admin's start (`byAdmin`) explains it.
 	/// The first reading of a server only sets where it starts.
@@ -119,6 +152,7 @@ final class CrashRestarts {
 			return false;
 		}
 		one.put("activated", activated);
+		one.remove("stopped"); // it runs again: whatever stopped it is over
 		if (!byAdmin) {
 			ArrayNode crashes = one.withArray("crashes");
 			crashes.add(activated);

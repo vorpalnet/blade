@@ -152,6 +152,41 @@ public class AppsServlet extends HttpServlet {
 		return names;
 	}
 
+	/// An application's deployment targets (server and cluster names), or
+	/// null when they cannot be read, which keeps every server.
+	static java.util.Set<String> targets(MBeanServer dr, String id) {
+		try {
+			Object t = dr.getAttribute(new ObjectName("com.bea:Name=" + id + ",Type=AppDeployment"), "Targets");
+			if (!(t instanceof ObjectName[])) {
+				return null;
+			}
+			java.util.Set<String> out = new java.util.HashSet<>();
+			for (ObjectName on : (ObjectName[]) t) {
+				out.add(on.getKeyProperty("Name"));
+			}
+			return out;
+		} catch (Exception unknown) {
+			return null;
+		}
+	}
+
+	/// Running server name to the cluster it belongs to.
+	static Map<String, String> clusters(MBeanServer dr) {
+		Map<String, String> out = new java.util.HashMap<>();
+		try {
+			for (ObjectName sr : (ObjectName[]) dr.getAttribute(new ObjectName(HealthServlet.DRS), "ServerRuntimes")) {
+				ObjectName cr = HealthServlet.obj(dr, sr, "ClusterRuntime");
+				String name = HealthServlet.str(dr, sr, "Name");
+				if (name != null && cr != null) {
+					out.put(name, HealthServlet.str(dr, cr, "Name"));
+				}
+			}
+		} catch (Exception unknown) {
+			// none read: the caller then keeps every server
+		}
+		return out;
+	}
+
 	/// Each application's state on each running server it is deployed to,
 	/// with the framework its `Metrics` MBean reports. Shared libraries are
 	/// left out.
@@ -164,6 +199,7 @@ public class AppsServlet extends HttpServlet {
 					v == null ? null : String.valueOf(v));
 		}
 		Map<String, String> config = configs(dr);
+		Map<String, String> clusterOf = clusters(dr);
 		String[] ids = (String[]) dr.getAttribute(state, "ApplicationIds");
 		java.util.Arrays.sort(ids);
 		for (String id : ids) {
@@ -182,7 +218,14 @@ public class AppsServlet extends HttpServlet {
 			} catch (Exception unknown) {
 				// an older server: judge by the current state alone
 			}
+			java.util.Set<String> targets = targets(dr, id);
 			for (String server : running) {
+				// WebLogic reports a state (PREPARED) even on a server the application
+				// is not deployed to, which read as "meant to run, not running"
+				if (targets != null && !clusterOf.isEmpty() && !targets.contains(server)
+						&& !targets.contains(clusterOf.get(server))) {
+					continue;
+				}
 				Object st;
 				try {
 					st = dr.invoke(state, "getCurrentState", new Object[] { id, server },
