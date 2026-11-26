@@ -257,15 +257,35 @@
 		if (m) {
 			var iso = m[1] + "T" + m[2] + "." + m[3];
 			if (!serverZone) return Date.parse(iso);
-			var asUtc = Date.parse(iso + "Z");
-			// The offset at the wall time itself is an hour off for an hour
-			// around a change of clocks; a second pass settles it.
-			var t = asUtc - zoneOffset(asUtc, serverZone);
-			return asUtc - zoneOffset(t, serverZone);
+			return wallInServerZone(Date.parse(iso + "Z"));
 		}
 		// WLS: "Aug 4, 2026 10:12:33,123 AM UTC" — drop the millis, which no
 		// engine parses in that position, and let Date handle the rest.
-		return Date.parse(String(s).replace(/,(\d{1,3})(?=\s)/, ""));
+		var text = String(s).replace(/,(\d{1,3})(?=\s)/, "");
+		var t = Date.parse(text);
+		if (!isNaN(t)) return t;
+		// A JDK may write the zone's long name ("Nov 26, 2026, 12:58:32 PM
+		// Greenwich Mean Time"), which Date does not read: every WebLogic line
+		// on such a server had no time, and a link to a moment opened the
+		// oldest log. UTC's names are read as UTC; any other long name is the
+		// server's wall clock, read in its zone when the page knows it.
+		var named = / ([A-Z][a-z]+(?: [A-Z][a-z]+)* Time)$/.exec(text);
+		if (!named) return NaN;
+		var wall = text.slice(0, named.index);
+		if (UTC_NAMES.indexOf(named[1]) >= 0) return Date.parse(wall + " UTC");
+		return serverZone ? wallInServerZone(Date.parse(wall + " UTC")) : Date.parse(wall);
+	}
+
+	/// The long names a JDK writes for UTC.
+	var UTC_NAMES = ["Greenwich Mean Time", "Coordinated Universal Time"];
+
+	/// An instant from a wall-clock time in the server's zone, given as if it
+	/// were UTC. The offset at the wall time itself is an hour off for an hour
+	/// around a change of clocks; a second pass settles it.
+	function wallInServerZone(asUtc) {
+		if (isNaN(asUtc)) return NaN;
+		var t = asUtc - zoneOffset(asUtc, serverZone);
+		return asUtc - zoneOffset(t, serverZone);
 	}
 
 	/// Recognise a record header. Returns null for a continuation line.

@@ -292,6 +292,18 @@ test('a vorpal timestamp is read in the servers\' zone once the page knows it', 
 	}
 });
 
+test('a WebLogic timestamp with the zone\'s long name is read (the ashburn rig writes them)', function () {
+	assert.strictEqual(P.parseTime('Nov 26, 2026, 12:58:32,528 PM Greenwich Mean Time'), Date.UTC(2026, 10, 26, 12, 58, 32),
+		'UTC by its long name');
+	try {
+		P.setZone('America/Chicago');
+		assert.strictEqual(P.parseTime('Nov 26, 2026, 6:58:32,528 AM Central Standard Time'), Date.UTC(2026, 10, 26, 12, 58, 32),
+			'another long name is the servers\' wall clock');
+	} finally {
+		P.setZone(null);
+	}
+});
+
 test('timestamps are ordered, which is what the time seek bisects on', function () {
 	var a = P.parseTime('2026-08-04 14:32:05.123');
 	var b = P.parseTime('2026-08-04 14:32:05.124');
