@@ -56,7 +56,9 @@ public class GatewaySettingsManager extends SettingsManager<GatewaySettings> {
 		for (VirtualGateway vg : plan.register) {
 			TrunkRegistrar registrar = (vg.getStyle() == null) ? null : vg.getStyle().newRegistrar(vg);
 			if (registrar == null) {
-				sipLogger.info("gateway " + vg.getName() + ": no registration required (ip-auth or none)");
+				sipLogger.info("gateway " + vg.getName() + ": sends no REGISTER ("
+						+ (vg.getStyle() instanceof DigestStyle ? "digest: credentials for outbound calls only"
+								: vg.getStyle() == null ? "no style" : "ip-auth") + ")");
 				continue;
 			}
 			// Best-effort outbound-interface pin (multi-homed engines). outboundInterface

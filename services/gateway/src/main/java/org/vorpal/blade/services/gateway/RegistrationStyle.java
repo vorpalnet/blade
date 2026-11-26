@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		defaultImpl = RegisterDigestStyle.class)
 @JsonSubTypes({
 		@JsonSubTypes.Type(value = RegisterDigestStyle.class, name = "register-digest"),
+		@JsonSubTypes.Type(value = DigestStyle.class, name = "digest"),
 		@JsonSubTypes.Type(value = IpAuthStyle.class, name = "ip-auth")
 })
 public abstract class RegistrationStyle implements Serializable {

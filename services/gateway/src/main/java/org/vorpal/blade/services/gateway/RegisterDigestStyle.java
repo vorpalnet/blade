@@ -1,28 +1,20 @@
 package org.vorpal.blade.services.gateway;
 
-import org.vorpal.blade.framework.v2.config.FormLayout;
-
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.annotation.JsonSetter;
 
 /// `type: "register-digest"` — keep the trunk alive with an outbound SIP REGISTER and
 /// HTTP‑digest authentication on the 401/407 challenge (most credentialed
 /// SIP trunks). Refreshed by a SIP servlet timer before {@link #getExpires()} lapses.
 ///
-/// With {@link #getRegister()} false the trunk sends no REGISTER, yet its credentials still
-/// answer the carrier's digest challenge on outbound calls. Use it when two trunks reach the
-/// same carrier account through different registrars: a carrier that holds two bindings for
-/// one account delivers each inbound call to both, so the same call arrives twice. Let one
-/// trunk register and keep the other for outbound only.
-@JsonPropertyOrder({ "type", "register", "userId", "authName", "password", "expires", "contact", "allow",
-		"userAgent" })
-public class RegisterDigestStyle extends RegistrationStyle {
+/// The credentials are [DigestStyle]'s, which also answer outbound challenges; a trunk that
+/// must not register is a `digest` trunk. A `register` flag here once said that, and is
+/// refused now ([#setRegister]) so that an old file cannot start registering unnoticed.
+@JsonPropertyOrder({ "type", "userId", "authName", "password", "expires", "contact", "allow", "userAgent" })
+public class RegisterDigestStyle extends DigestStyle {
 	private static final long serialVersionUID = 1L;
 
-	private boolean register = true;
-	private String userId;
-	private String authName;
-	private String password;
 	private int expires = 300;
 	private String contact;
 	private String allow = "INVITE, ACK, CANCEL, BYE, OPTIONS, INFO, REFER, NOTIFY, MESSAGE, SUBSCRIBE";
@@ -30,51 +22,18 @@ public class RegisterDigestStyle extends RegistrationStyle {
 
 	@Override
 	public TrunkRegistrar newRegistrar(VirtualGateway gateway) {
-		return register ? new RegisterCallflow(gateway, this) : null;
+		return new RegisterCallflow(gateway, this);
 	}
 
-	@Override
-	public String outboundIdentity() {
-		return userId; // present the registered account/DID on outbound calls
-	}
-
-	@JsonPropertyDescription("Send a REGISTER for this trunk. False keeps the credentials for outbound digest "
-			+ "challenges but takes no inbound calls by registration. When two trunks share one carrier account, "
-			+ "register only one of them, or the carrier delivers each inbound call to both.")
-	public boolean getRegister() {
-		return register;
-	}
-
-	public void setRegister(boolean register) {
-		this.register = register;
-	}
-
-	@JsonPropertyDescription("SIP account / DID used as the address‑of‑record (the From/To user of the REGISTER).")
-	public String getUserId() {
-		return userId;
-	}
-
-	public void setUserId(String userId) {
-		this.userId = userId;
-	}
-
-	@JsonPropertyDescription("Digest authentication username (often differs from the userId / DID).")
-	public String getAuthName() {
-		return authName;
-	}
-
-	public void setAuthName(String authName) {
-		this.authName = authName;
-	}
-
-	@JsonPropertyDescription("Trunk password. Encrypted at rest by the Configurator ({CLEARTEXT}→{AES}); never store plaintext.")
-	@FormLayout(password = true)
-	public String getPassword() {
-		return password;
-	}
-
-	public void setPassword(String password) {
-		this.password = password;
+	/// The retired `register` flag, read so it is not ignored: the settings mapper skips
+	/// unknown properties, and a skipped `false` would register a trunk meant to stay quiet,
+	/// so each inbound call would arrive once per binding again. `true` was the default and
+	/// changes nothing.
+	@JsonSetter("register")
+	void setRegister(boolean register) {
+		if (!register) {
+			throw new IllegalArgumentException("\"register\": false is retired; give this trunk \"type\": \"digest\" instead");
+		}
 	}
 
 	@JsonPropertyDescription("Registration lifetime in seconds; the gateway re‑REGISTERs shortly before this lapses.")

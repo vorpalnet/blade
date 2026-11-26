@@ -17,6 +17,9 @@ One `GatewaySipServlet` hosts **N `VirtualGateway`s** — one per outbound trunk
     challenge, kept alive by a recurring SIP servlet timer at `expires − margin`. The
     `password` getter is `@FormLayout(password=true)` and stored encrypted
     (`{CLEARTEXT}`→`{AES}`) by the Configurator. Runtime: `RegisterCallflow`.
+  - **`digest`** (`DigestStyle`) — the same credentials, answering the carrier's 401/407 on
+    outbound calls, with no REGISTER. Inbound calls come by the carrier's own route for the
+    number (a host route to the engine), not by registration.
   - **`ip-auth`** (`IpAuthStyle`) — IP-allowlisted carriers that need no
     REGISTER; `newRegistrar()` returns null.
   - **new carriers** = one `@JsonSubTypes.Type` line + a subclass.
@@ -26,9 +29,10 @@ One `GatewaySipServlet` hosts **N `VirtualGateway`s** — one per outbound trunk
   to the Contact; for those, keep `expires` under the carrier's idle-connection timeout and
   the engine channel's `IdleConnectionTimeout` above the refresh period, so a live connection
   always exists.
-- two trunks that reach one carrier account through different registrars register only one of
-  them; the other sets `register: false` and keeps its credentials for outbound calls. A carrier
-  holding two bindings for one account delivers each inbound call to both, so it arrives twice.
+- a carrier holding several bindings for one account delivers each inbound call to every one,
+  so it arrives several times. Every engine that runs the gateway registers its trunks, and
+  each registrar of one account adds a binding: register one trunk on a one-engine domain, or
+  make every trunk `digest` and route the number to the engines without registration.
 - optionally carries a `dialPrefix`, which goes in front of the dialed number when the carrier
   wants an account tech prefix there (`12345678*18165551234`), and a `callerId`, the number
   presented as the From user instead of the registration identity.

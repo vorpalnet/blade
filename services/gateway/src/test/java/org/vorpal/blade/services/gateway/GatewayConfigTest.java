@@ -1,6 +1,8 @@
 package org.vorpal.blade.services.gateway;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.fail;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -66,13 +68,38 @@ public class GatewayConfigTest {
 	}
 
 	@Test
-	public void anOutboundOnlyDigestTrunkSendsNoRegister() throws Exception {
-		VirtualGateway vg = M.readValue("{\"name\":\"t\",\"style\":{\"type\":\"register-digest\","
-				+ "\"register\":false,\"authName\":\"acct\"}}", VirtualGateway.class);
-		RegisterDigestStyle d = (RegisterDigestStyle) vg.getStyle();
+	public void aDigestTrunkKeepsCredentialsAndSendsNoRegister() throws Exception {
+		VirtualGateway vg = M.readValue("{\"name\":\"t\",\"style\":{\"type\":\"digest\","
+				+ "\"userId\":\"15551234567\",\"authName\":\"acct\"}}", VirtualGateway.class);
+		assertTrue("the digest style, not register-digest", vg.getStyle().getClass() == DigestStyle.class);
+		DigestStyle d = (DigestStyle) vg.getStyle();
 		assertNull("no REGISTER", d.newRegistrar(vg));
 		assertEquals("credentials kept for outbound challenges", "acct", d.getAuthName());
-		assertTrue("registers by default", new RegisterDigestStyle().getRegister());
+		assertEquals("presents the account on outbound calls", "15551234567", d.outboundIdentity());
+		assertTrue("round trip keeps the type",
+				M.writeValueAsString(vg).contains("\"type\":\"digest\""));
+	}
+
+	@Test
+	public void aRegisterDigestTrunkAlwaysRegisters() throws Exception {
+		VirtualGateway vg = M.readValue("{\"name\":\"t\",\"style\":{\"type\":\"register-digest\","
+				+ "\"authName\":\"acct\"}}", VirtualGateway.class);
+		assertNotNull(vg.getStyle().newRegistrar(vg));
+		assertFalse("the retired flag is not written", M.writeValueAsString(vg).contains("\"register\""));
+	}
+
+	@Test
+	public void theRetiredRegisterFalseIsRefusedNotIgnored() throws Exception {
+		try {
+			M.readValue("{\"name\":\"t\",\"style\":{\"type\":\"register-digest\",\"register\":false}}",
+					VirtualGateway.class);
+			fail("an ignored false would start registering a trunk meant to stay quiet");
+		} catch (com.fasterxml.jackson.databind.JsonMappingException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("\"type\": \"digest\""));
+		}
+		// true was the default: still read, changes nothing
+		M.readValue("{\"name\":\"t\",\"style\":{\"type\":\"register-digest\",\"register\":true}}",
+				VirtualGateway.class);
 	}
 
 	@Test

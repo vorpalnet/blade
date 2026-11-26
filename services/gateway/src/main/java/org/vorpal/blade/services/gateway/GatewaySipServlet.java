@@ -174,16 +174,17 @@ public class GatewaySipServlet extends B2buaServlet implements CalleeAuthenticat
 
 	/// The carrier challenged an outbound INVITE (a digest-authenticated trunk, such as one
 	/// that dials without an IP allow-list): answer with the credentials of the trunk the
-	/// call went out on, which a `register-digest` trunk already holds for its REGISTER.
+	/// call went out on: a `digest` trunk's, or a `register-digest` trunk's, which also
+	/// signs its REGISTER.
 	/// Null, so the challenge is relayed, for a trunk with no credentials.
 	@Override
 	public AuthInfo credentials(SipServletResponse challenge) {
 		Object trunk = challenge.getSession().getAttribute(TRUNK_ATTR);
 		VirtualGateway vg = findGateway(trunk == null ? null : trunk.toString());
-		if (vg == null || !(vg.getStyle() instanceof RegisterDigestStyle)) {
+		if (vg == null || !(vg.getStyle() instanceof DigestStyle)) {
 			return null;
 		}
-		RegisterDigestStyle style = (RegisterDigestStyle) vg.getStyle();
+		DigestStyle style = (DigestStyle) vg.getStyle();
 		AuthInfo authInfo = sipFactory.createAuthInfo();
 		String password = CredentialEncryption.plaintext(style.getPassword());
 		for (Iterator<String> realms = challenge.getChallengeRealms(); realms.hasNext();) {
