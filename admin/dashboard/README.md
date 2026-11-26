@@ -51,15 +51,21 @@ An endpoint or trunk that goes down three times within an hour on one server, or
 its application raises and clears three times (overload), is raised as flapping
 (`flapDowns`, `flapWindowMinutes`): the downs clear themselves, the flapping stays until an
 admin clears it. Traffic › Queues charts the most callers each queue held waiting,
-every server added up; the Queued now tile reads the queue app's gauges live. Servers
-› Bus says whether the board can be trusted: how fresh the stored events are, each
+every server added up; the Queued now tile reads the queue app's gauges live.
+
+The **Status** panel's tabs (Servers, JDBC, Bus, Headroom, Apps) each carry the map's mark
+for their state, whichever tab is showing: a circle working, a diamond trouble, a square
+down, with a count of what is wrong and the reasons on hover. A pool not running, a
+subscription nothing consumes or an application not ACTIVE marks its tab down, so the
+database going away shows on the JDBC tab while the admin looks at Servers. The worst
+tab's mark also sits beside the panel's title. Status › Bus says whether the board can be trusted: how fresh the stored events are, each
 subscription's backlog, and the events the bus parked, which an Admin or Operator deletes.
-Servers › Apps lists each application's state and framework build per server, and says when a
+Status › Apps lists each application's state and framework build per server, and says when a
 server's metaspace has grown enough from redeploys that a restart would pay; a server past
 `metaspaceCeilingPercent` of its maximum is also raised under Issues, since its next class load fails. It also
 says whether each application runs its configuration file, and how long each TLS certificate has
 left. Operations › Trunks and Applications › Downstream follow each trunk and each server the
-calls were sent to over the range. Calls finds a phone number's calls; Servers ›
+calls were sent to over the range. Calls finds a phone number's calls; Status ›
 Headroom sets each server's busiest minute against its measured capacity; and the `notify`
 settings send each problem, trunk, endpoint and remote change to webhooks and email.
 

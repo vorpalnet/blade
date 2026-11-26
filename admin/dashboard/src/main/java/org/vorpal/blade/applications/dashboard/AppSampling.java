@@ -118,6 +118,7 @@ final class AppSampling implements Runnable {
 			parked(dr);
 			MetaspaceCeiling.check(dr, settings == null ? 75 : settings.getMetaspaceCeilingPercent());
 			StuckThreads.check(dr);
+			CrashRestarts.check(dr, now);
 		} catch (Throwable t) {
 			logger.log(Level.WARNING, "application sampling pass failed", t);
 		}

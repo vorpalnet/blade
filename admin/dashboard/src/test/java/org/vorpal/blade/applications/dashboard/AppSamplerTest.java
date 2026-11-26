@@ -57,6 +57,34 @@ class AppSamplerTest {
 	}
 
 	@Test
+	void aRestartSeenOlderThanTheLastLookIsStillARestart() {
+		// engine1 on 2026-11-25: seen 45 s after a start, then out of the looks
+		// while it shut down and started again, then seen 60 s old
+		AppSampler s = new AppSampler();
+		s.observe("", "engine1", null, 1_000_000, 45_000, totals(0, 0, 0, 0));
+		AppSampler.Delta d = s.observe("", "engine1", null, 1_520_000, 60_000, totals(0, 0, 0, 0));
+		assertTrue(d.restarted, "it started again after the last look");
+		assertEquals(60, d.seconds);
+	}
+
+	@Test
+	void aStartReadALittleLaterIsNoRestart() {
+		AppSampler s = new AppSampler();
+		s.observe("meetings", "engine0", null, 60_000, 600_000, totals(50, 0, 10, 0));
+		AppSampler.Delta d = s.observe("meetings", "engine0", null, 120_000, 658_000, totals(51, 0, 10, 0));
+		assertFalse(d.restarted, "two seconds between reading the uptime and the clock");
+	}
+
+	@Test
+	void aServerClockAheadNeverGivesNegativeSeconds() {
+		AppSampler s = new AppSampler();
+		s.observe("", "engine1", null, 60_000, 600_000, totals(0, 0, 0, 0));
+		AppSampler.Delta d = s.observe("", "engine1", null, 120_000, -1_200, totals(0, 0, 0, 0));
+		assertTrue(d.restarted);
+		assertEquals(0, d.seconds);
+	}
+
+	@Test
 	void aCounterGoingBackwardsIsARestartToo() {
 		// An MBean reset() zeroes the counters without restarting the application.
 		AppSampler s = new AppSampler();

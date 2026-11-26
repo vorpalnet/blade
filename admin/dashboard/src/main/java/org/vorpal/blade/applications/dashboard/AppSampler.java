@@ -19,9 +19,10 @@ import java.util.Map;
 /// totals instead would count again everything a previous dashboard instance
 /// already recorded, every time this one starts.
 ///
-/// **A restart is seen, not guessed at.** When the uptime goes down, or any
-/// counter does, the source restarted between two looks, and its current
-/// totals are what it did since: they become the delta. What it did between the
+/// **A restart is seen, not guessed at.** When the source's start (now less
+/// its uptime) moves later, its uptime goes down, or any counter does, the
+/// source restarted between two looks, and its current totals are what it did
+/// since: they become the delta. What it did between the
 /// last look and the restart is lost; at one look a minute that is at most a
 /// minute's worth.
 ///
@@ -31,6 +32,10 @@ import java.util.Map;
 /// total as one minute's work. Sums never decide a restart, and a sum that
 /// dips counts as zero.
 final class AppSampler {
+
+	/// How much later a source's start may read, look to look, without a
+	/// restart: its uptime and this look's clock are not read at one instant.
+	static final long START_SLACK_MS = 5_000L;
 
 	/// The suffix of a total that may dip without a restart.
 	static final String SUM = "#sum";
@@ -103,7 +108,13 @@ final class AppSampler {
 		if (previous == null) {
 			return null;
 		}
-		boolean restarted = uptime < previous.uptime;
+		// The start moved later: compared as start times, not uptimes, because a
+		// source seen young, then restarted and seen again older than that, has
+		// a larger uptime yet started again (engine1, 2026-11-25: seen 45 s old,
+		// then 60 s old after a restart between looks). The slack covers the
+		// moments between a source reading its uptime and this look's clock.
+		boolean restarted = uptime < previous.uptime
+				|| (now - uptime) > (previous.at - previous.uptime) + START_SLACK_MS;
 		for (Map.Entry<String, Long> e : totals.entrySet()) {
 			Long before = previous.totals.get(e.getKey());
 			restarted |= before != null && e.getValue() < before && !e.getKey().endsWith(SUM);
@@ -113,7 +124,8 @@ final class AppSampler {
 			long before = restarted ? 0 : previous.totals.getOrDefault(e.getKey(), 0L);
 			counts.put(e.getKey(), Math.max(0, e.getValue() - before));
 		}
-		long seconds = Math.round((restarted ? Math.min(uptime, now - previous.at) : now - previous.at) / 1000.0);
+		// a server's clock a little ahead of this one's makes a fresh uptime negative
+		long seconds = Math.round(Math.max(0, restarted ? Math.min(uptime, now - previous.at) : now - previous.at) / 1000.0);
 		return new Delta(app, node, cluster, seconds, counts, restarted);
 	}
 }

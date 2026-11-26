@@ -83,9 +83,12 @@ public class HealthServlet extends HttpServlet {
 		out.write("{\"publishing\":" + (bus == null ? "null" : "\"" + bus.name() + "\"")
 				+ ",\"publishingVia\":" + (org.vorpal.blade.framework.v3.events.EventBus.getProviderUrl() == null ? "null"
 						: "\"" + esc(org.vorpal.blade.framework.v3.events.EventBus.getProviderUrl()) + "\""));
+		// when Node Manager restarted each server after a failure (CrashRestarts)
+		out.write(",\"crashes\":" + CrashRestarts.snapshot().toString());
 		out.write(",\"domain\":" + (domain == null ? "null" : ("\"" + esc(domain) + "\"")) + ",\"nodes\":[");
 		boolean first = true;
 		java.util.Set<String> up = new java.util.HashSet<>();
+		Map<String, String> tasks = adminTasks(dr);
 		for (ObjectName sr : servers) {
 			String name = str(dr, sr, "Name");
 			if (name == null) name = "?";
@@ -93,6 +96,9 @@ public class HealthServlet extends HttpServlet {
 			if (!first) out.write(',');
 			first = false;
 			out.write("{\"server\":\"" + esc(name) + "\",\"state\":\"" + esc(str(dr, sr, "State")) + "\"");
+			if (tasks.containsKey(name)) {
+				out.write(",\"task\":\"" + esc(tasks.get(name)) + "\"");
+			}
 
 			// Cluster membership: a clustered server has a ClusterRuntime child; the
 			// AdminServer does not, which is exactly how it stands alone in the UI.
@@ -141,7 +147,8 @@ public class HealthServlet extends HttpServlet {
 			first = false;
 			String cluster = clusterOf.get(down.getKey());
 			out.write("{\"server\":\"" + esc(down.getKey()) + "\",\"state\":\"" + esc(down.getValue()) + "\",\"cluster\":"
-					+ (cluster == null ? "null" : ("\"" + esc(cluster) + "\"")) + ",\"up\":false}");
+					+ (cluster == null ? "null" : ("\"" + esc(cluster) + "\"")) + ",\"up\":false"
+					+ (tasks.containsKey(down.getKey()) ? ",\"task\":\"" + esc(tasks.get(down.getKey())) + "\"" : "") + "}");
 		}
 		out.write("],\"asOf\":" + System.currentTimeMillis() + '}');
 	}
@@ -172,6 +179,31 @@ public class HealthServlet extends HttpServlet {
 
 	/// Server name to its last `ProcessCpuTime` (ns) and when it was read (ms).
 	private final Map<String, long[]> cpuLast = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/// Each server an admin is starting, stopping or suspending right now
+	/// (`shutdown`, `start`, ...): the lifecycle task WebLogic runs for that
+	/// request, while it runs. A server out of RUNNING with one of these is
+	/// being worked on, not failing; the board says so instead of calling it
+	/// down. WebLogic clears finished tasks, so this sees only the present.
+	static Map<String, String> adminTasks(MBeanServer dr) {
+		Map<String, String> out = new java.util.HashMap<>();
+		try {
+			for (ObjectName lc : dr.queryNames(new ObjectName("com.bea:Type=ServerLifeCycleRuntime,*"), null)) {
+				Object tasks = get(dr, lc, "Tasks");
+				if (!(tasks instanceof ObjectName[])) {
+					continue;
+				}
+				for (ObjectName t : (ObjectName[]) tasks) {
+					if (Boolean.TRUE.equals(get(dr, t, "Running"))) {
+						out.put(lc.getKeyProperty("Name"), String.valueOf(get(dr, t, "Operation")));
+					}
+				}
+			}
+		} catch (Exception e) {
+			// no tasks known: every server out of RUNNING reads as it is
+		}
+		return out;
+	}
 
 	/// Name to lifecycle state of each defined server not in `up`, from the
 	/// domain's ServerLifeCycleRuntimes: one per server the domain defines,

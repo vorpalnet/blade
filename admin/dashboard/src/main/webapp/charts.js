@@ -937,6 +937,6 @@
 
 	global.BladeCharts = {
 		bar: bar, stackBar: stackBar, hbar: hbar, line: line, multiLine: multiLine, heatmap: heatmap,
-		sparkline: sparkline, statesMap: statesMap, networkMap: networkMap, table: table, pickRow: pickRow, message: message, fmt: fmt, token: token, bandPill: bandPill
+		sparkline: sparkline, statesMap: statesMap, networkMap: networkMap, table: table, pickRow: pickRow, mark: netMark, stateWord: NET_WORD, message: message, fmt: fmt, token: token, bandPill: bandPill
 	};
 })(window);

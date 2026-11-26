@@ -1,0 +1,171 @@
+package org.vorpal.blade.applications.dashboard;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+import javax.management.MBeanServer;
+import javax.management.ObjectName;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+/// When a server restarted that nobody asked to restart: a crash, which Node
+/// Manager restarted on its own.
+///
+/// WebLogic does not say who restarted a server. `NodeManagerRestartCount` is
+/// no help: on the rig (2026-11-25) it rose for an admin's start and stayed put
+/// when Node Manager restarted a killed engine1 ("Server failed so attempting
+/// to restart"). What does tell them apart is the lifecycle task an admin's
+/// start leaves on the server's ServerLifeCycleRuntime, which WebLogic keeps
+/// for a while after it ends. So the minute sampling ([AppSampling]) reads
+/// each running server's `ActivationTime`: when it changes, the server
+/// restarted, and a start task begun since the last reading makes that the
+/// admin's choice; no such task makes it a crash, whose time is kept. A
+/// restart with no crash beside it was somebody's choice, and the board
+/// counts it as working. A start through Node Manager directly, with no
+/// AdminServer involved, leaves no task and reads as a crash.
+///
+/// Kept in `servers/<this server>/data/blade-dashboard/restarts.json` beside
+/// the domain's other server data, so a redeploy of the dashboard keeps it.
+/// Since when it has watched is kept too: a restart before that has no cause
+/// on record.
+final class CrashRestarts {
+
+	private static final Logger logger = Logger.getLogger(CrashRestarts.class.getName());
+	private static final ObjectMapper MAPPER = new ObjectMapper();
+
+	/// How many crash times are kept per server, newest last.
+	static final int KEEP = 50;
+
+	/// `{ "since": ms, "checkedAt": ms, "servers": { name: { "activated": ms, "crashes": [ms, ...] } } }`.
+	private static volatile ObjectNode state;
+
+	private CrashRestarts() {
+	}
+
+	static Path file() {
+		return Paths.get("servers", System.getProperty("weblogic.Name", "AdminServer"), "data", "blade-dashboard",
+				"restarts.json");
+	}
+
+	/// Read every running server's activation time and note each restart that
+	/// no admin's start explains.
+	static synchronized void check(MBeanServer dr, long now) {
+		ObjectNode s = load();
+		long since = s.path("checkedAt").asLong(now - 120_000L);
+		try {
+			ObjectName service = new ObjectName("com.bea:Name=DomainRuntimeService,"
+					+ "Type=weblogic.management.mbeanservers.domainruntime.DomainRuntimeServiceMBean");
+			for (ObjectName sr : (ObjectName[]) dr.getAttribute(service, "ServerRuntimes")) {
+				Object name = HealthServlet.get(dr, sr, "Name");
+				Object at = HealthServlet.get(dr, sr, "ActivationTime");
+				if (name == null || !(at instanceof Number)) {
+					continue;
+				}
+				ObjectName lc = new ObjectName("com.bea:Name=" + name + ",Type=ServerLifeCycleRuntime");
+				observe(s, String.valueOf(name), ((Number) at).longValue(), now, startedByAdmin(dr, lc, since));
+			}
+		} catch (Exception e) {
+			logger.log(Level.FINE, "restart counts unreadable", e);
+			return;
+		}
+		// the reading time is kept with the record, so an admin's start is matched after a redeploy too
+		s.put("checkedAt", now);
+		save(s);
+	}
+
+	/// Whether an admin's start of this server began since `since` (with a
+	/// minute to spare): a lifecycle task whose operation starts the server.
+	static boolean startedByAdmin(MBeanServer dr, ObjectName lc, long since) {
+		Object tasks = HealthServlet.get(dr, lc, "Tasks");
+		if (!(tasks instanceof ObjectName[])) {
+			return false;
+		}
+		for (ObjectName t : (ObjectName[]) tasks) {
+			Object op = HealthServlet.get(dr, t, "Operation");
+			Object begin = HealthServlet.get(dr, t, "BeginTime");
+			if (op != null && String.valueOf(op).toLowerCase(java.util.Locale.ROOT).startsWith("start")
+					&& begin instanceof Number && ((Number) begin).longValue() >= since - 60_000L) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/// One reading of a server's activation time: a new one is a restart, a
+	/// crash at its activation unless an admin's start (`byAdmin`) explains it.
+	/// The first reading of a server only sets where it starts.
+	/// Package-private for the test.
+	static boolean observe(ObjectNode s, String server, long activated, long now, boolean byAdmin) {
+		ObjectNode servers = s.with("servers");
+		ObjectNode one = (ObjectNode) servers.get(server);
+		if (one == null || !one.has("activated")) {
+			if (one == null) {
+				one = servers.putObject(server);
+			}
+			one.remove("count");
+			one.put("activated", activated);
+			one.withArray("crashes");
+			return true;
+		}
+		if (activated == one.path("activated").asLong()) {
+			return false;
+		}
+		one.put("activated", activated);
+		if (!byAdmin) {
+			ArrayNode crashes = one.withArray("crashes");
+			crashes.add(activated);
+			while (crashes.size() > KEEP) {
+				crashes.remove(0);
+			}
+		}
+		return true;
+	}
+
+	/// What the board reads: since when crashes are on record, and each
+	/// server's crash times.
+	static JsonNode snapshot() {
+		return load();
+	}
+
+	private static ObjectNode load() {
+		ObjectNode s = state;
+		if (s != null) {
+			return s;
+		}
+		try {
+			Path f = file();
+			if (Files.exists(f)) {
+				JsonNode read = MAPPER.readTree(Files.readAllBytes(f));
+				if (read instanceof ObjectNode) {
+					return state = (ObjectNode) read;
+				}
+			}
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "restarts.json unreadable, starting a new record: " + e);
+		}
+		s = MAPPER.createObjectNode();
+		s.put("since", System.currentTimeMillis());
+		s.putObject("servers");
+		return state = s;
+	}
+
+	private static void save(ObjectNode s) {
+		try {
+			Path f = file();
+			Files.createDirectories(f.getParent());
+			Path tmp = f.resolveSibling("restarts.json.tmp");
+			Files.write(tmp, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(s).getBytes(StandardCharsets.UTF_8));
+			Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "restarts.json not written: " + e);
+		}
+	}
+}

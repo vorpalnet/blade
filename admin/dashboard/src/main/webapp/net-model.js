@@ -188,8 +188,22 @@
 	   application made again, NetworkServlet.bus) holds events; a leftover
 	   holding none is only noted. Anything parked on the error queue is
 	   trouble. Each member's `bus` is its name, which Operations narrows to. */
-	function busMembers(bus) {
+	/* A consumer attached to a copy where events wait, that has taken nothing
+	   for this long, is stuck: attached reads as fine, yet nothing it holds is
+	   handled (analytics-db on engine0, 2026-11-26: attached, 211 waiting,
+	   nothing taken for 42 min after engine1 crashed, so no call on engine0
+	   was stored while the board said analytics was current). */
+	var STALL_MS = 2 * 60000;
+
+	/* Whether a copy of a subscription is stuck (see STALL_MS). */
+	function stalled(c, now) {
+		return !!c.active && c.waiting > 0 && !!c.lastReceived && (now || Date.now()) - c.lastReceived > STALL_MS;
+	}
+
+	/* `clock` words a time (the board passes its own, in the chosen zone). */
+	function busMembers(bus, now, clock) {
 		if (!bus) return [];
+		clock = clock || function (ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 		var byName = {}, order = [];
 		(bus.subscriptions || []).forEach(function (s) {
 			if (!byName[s.name]) { byName[s.name] = []; order.push(s.name); }
@@ -197,13 +211,18 @@
 		});
 		var out = order.map(function (name) {
 			var copies = byName[name], label = 'bus: ' + name;
-			var live = copies.filter(function (c) { return c.active; });
+			var stuck = copies.filter(function (c) { return stalled(c, now); });
+			var live = copies.filter(function (c) { return c.active && !stalled(c, now); });
 			var left = copies.filter(function (c) { return !c.active && c.leftover; });
 			var idle = copies.filter(function (c) { return !c.active && !c.leftover; });
 			var sum = function (cs) { return cs.reduce(function (n, c) { return n + (c.waiting || 0); }, 0); };
 			var where = function (cs) { return cs.map(function (c) { return c.server; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', '); };
 			var m = { label: label, bus: name };
-			if (!live.length) {
+			if (stuck.length) {
+				m.state = 'down';
+				m.note = 'stuck on ' + where(stuck) + ': its consumer has taken nothing since '
+					+ clock(Math.max.apply(null, stuck.map(function (c) { return c.lastReceived; }))) + ', ' + sum(stuck) + ' waiting';
+			} else if (!live.length) {
 				m.state = 'down';
 				m.note = 'receiving nothing, ' + sum(copies) + ' waiting';
 			} else if (idle.length) {
@@ -399,5 +418,5 @@
 	function rank(state) { return { down: 3, warn: 2, up: 1 }[state] || 0; }
 
 	global.BladeNetwork = { model: model, rank: rank, hostOf: hostOf, ago: ago, endpointMembers: endpointMembers, queueFill: queueFill,
-		serverMember: serverMember };
+		serverMember: serverMember, busMembers: busMembers, stalled: stalled };
 })(typeof window !== 'undefined' ? window : globalThis);

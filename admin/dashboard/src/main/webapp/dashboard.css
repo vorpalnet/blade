@@ -457,6 +457,22 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 }
 .tabs button:hover { color: var(--ink); border-color: var(--line-2); }
 .tabs button.on { background: var(--accent-3); color: #fff; font-weight: 800; }
+/* A tab's state (Panel.markTabs): the map's mark first, a count beside it.
+   Trouble and down also tint the tab and outline it, so a tab not showing
+   draws the eye; the shape and the count say which, the colour only backs
+   them up. */
+.tabs button { display: inline-flex; align-items: center; gap: 5px; }
+.tab__mark { display: inline-flex; align-items: center; gap: 2px; }
+.panel__head .tab__mark svg, .panel__head .panel__mark svg { display: block; width: 10px; height: 10px; }
+.tab__mark .net-mark { stroke-width: 1; }
+.tab__count { font-size: 10.5px; font-weight: 800; }
+.tabs button.tab--warn { border-color: color-mix(in srgb, var(--geo-fair) 70%, transparent); background: color-mix(in srgb, var(--geo-fair) 16%, transparent); color: var(--ink); }
+.tabs button.tab--down { border-color: var(--geo-bad); background: color-mix(in srgb, var(--geo-bad) 18%, transparent); color: var(--ink); font-weight: 800; }
+.tabs button.on.tab--warn, .tabs button.on.tab--down { background: var(--accent-3); color: #fff; }
+.tabs button.on .net-mark { stroke: #fff; }
+.panel__mark { display: inline-flex; align-items: center; margin: 0 2px; }
+.panel__mark .net-mark { stroke-width: 1; }
+.panel__head .panel__mark svg { width: 12px; height: 12px; }
 .seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; }
 .seg button {
 	font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink-2);

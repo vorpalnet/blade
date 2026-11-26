@@ -170,6 +170,18 @@ public class AppsServlet extends HttpServlet {
 			if (id.contains("#")) {
 				continue;
 			}
+			// What an admin asked for: an application stopped on purpose is
+			// intended PREPARED, one that failed to start or was never started
+			// on a server that joined later is intended ACTIVE. Asked per server
+			// below, since a stop on one server leaves the application's own
+			// intent ACTIVE; this is the fallback for a server that cannot say.
+			String intended = null;
+			try {
+				Object i = dr.invoke(state, "getIntendedState", new Object[] { id }, new String[] { String.class.getName() });
+				intended = i == null ? null : String.valueOf(i).replaceFirst("^STATE_", "");
+			} catch (Exception unknown) {
+				// an older server: judge by the current state alone
+			}
 			for (String server : running) {
 				Object st;
 				try {
@@ -185,6 +197,19 @@ public class AppsServlet extends HttpServlet {
 				a.put("app", id);
 				a.put("server", server);
 				a.put("state", String.valueOf(st).replaceFirst("^STATE_", ""));
+				String meant = intended;
+				try {
+					Object i = dr.invoke(state, "getIntendedState", new Object[] { id, server },
+							new String[] { String.class.getName(), String.class.getName() });
+					if (i != null) {
+						meant = String.valueOf(i).replaceFirst("^STATE_", "");
+					}
+				} catch (Exception unknown) {
+					// keep the application's own intent
+				}
+				if (meant != null) {
+					a.put("intended", meant);
+				}
 				String key = id + "|" + server;
 				if (framework.containsKey(key)) {
 					a.put("framework", framework.get(key));

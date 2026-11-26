@@ -66,6 +66,28 @@ final class Certificates {
 		latest = found;
 	}
 
+	/// Whether `host` (as a URI gives it: `[0:0:0:0:0:0:0:1%lo]`, `127.0.0.1`,
+	/// `localhost`) is this machine's loopback. A literal address is read
+	/// without a name lookup.
+	static boolean loopback(String host) {
+		if (host == null) {
+			return false;
+		}
+		String h = host.replaceAll("^\\[|\\]$", "");
+		int scope = h.indexOf('%');
+		if (scope >= 0) {
+			h = h.substring(0, scope);
+		}
+		if (h.equalsIgnoreCase("localhost")) {
+			return true;
+		}
+		try {
+			return (h.indexOf(':') >= 0 || h.matches("[0-9.]+")) && java.net.InetAddress.getByName(h).isLoopbackAddress();
+		} catch (Exception notAnAddress) {
+			return false;
+		}
+	}
+
 	/// Secure listeners by `host:port`: {server, protocol}. HTTPS, T3S and the
 	/// rest share a port, and one handshake reads it once.
 	static Map<String, String[]> listeners(MBeanServer dr) {
@@ -79,6 +101,12 @@ final class Certificates {
 				URI u = URI.create(String.valueOf(url));
 				String scheme = String.valueOf(u.getScheme()).toLowerCase(java.util.Locale.ROOT);
 				if (!(scheme.equals("https") || scheme.equals("sips") || scheme.equals("t3s"))) {
+					continue;
+				}
+				// A loopback channel is no caller's listener, and another server's
+				// loopback cannot be reached from here: read as a failure, it raised
+				// "unreadable" for certificates nobody is ever shown.
+				if (loopback(u.getHost())) {
 					continue;
 				}
 				String key = u.getHost() + ":" + u.getPort();
