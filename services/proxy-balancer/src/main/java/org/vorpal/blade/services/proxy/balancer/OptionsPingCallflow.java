@@ -134,8 +134,8 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 			if (Boolean.FALSE.equals(endpoint.getPing())) {
 				continue;
 			}
-			EndpointHealth health = config.endpointHealth.get(name);
-			if (health == null) {
+			EndpointHealth known = config.endpointHealth.get(name);
+			if (known == null) {
 				continue;
 			}
 
@@ -147,6 +147,21 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 				final long pingStart = System.nanoTime();
 				final long sentAt = System.currentTimeMillis();
 				sendRequest(options, (response) -> {
+					// Look the health up again, never capture it: the callback
+					// is kept on the SIP session, so the container may hand it
+					// back deserialized, holding a copy of the health as it
+					// stood at the send. A verdict on that copy changes nothing
+					// routing reads, announces a Down on every failed ping, and
+					// never announces the answer that ends it.
+					EndpointHealth health = ProxyBalancerServlet.settingsManager.getCurrent().endpointHealth.get(name);
+					SipApplicationSession pingSession = response.getApplicationSession();
+					if (health == null) {
+						// the endpoint left the configuration while the ping was out
+						if (pingSession != null && pingSession.isValid()) {
+							pingSession.invalidate();
+						}
+						return;
+					}
 					int rttMs = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - pingStart) / 1_000_000L);
 					int status = response.getStatus();
 					if (!health.takesPingVerdict(sentAt)) {
@@ -182,7 +197,6 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 								+ health.getStatus() + " (" + health.getNote() + ")");
 					}
 
-					SipApplicationSession pingSession = response.getApplicationSession();
 					if (pingSession != null && pingSession.isValid()) {
 						pingSession.invalidate();
 					}
@@ -190,8 +204,8 @@ public class OptionsPingCallflow extends Callflow implements Serializable {
 			} catch (Exception badEndpoint) {
 				// one unpingable endpoint (e.g. a malformed URI) must not
 				// stop the rest of the cycle — and the dashboard should say so
-				if (health.markDown("unpingable: " + badEndpoint.getMessage(), null, "ping", -1)) {
-					BalancerEvents.down(name, health, null);
+				if (known.markDown("unpingable: " + badEndpoint.getMessage(), null, "ping", -1)) {
+					BalancerEvents.down(name, known, null);
 				}
 			}
 
