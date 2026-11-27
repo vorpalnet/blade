@@ -38,6 +38,16 @@ public class OpsServlet extends HttpServlet {
 		resp.setCharacterEncoding("UTF-8");
 		resp.setHeader("Cache-Control", "no-store");
 		ObjectNode out = OpsFeed.FEED.snapshot();
+		// A certificate's warning is read live (Certificates#open), raised on
+		// the bus only once a day: the feed's copy of a raise is left out.
+		com.fasterxml.jackson.databind.node.ArrayNode problems = MAPPER.createArrayNode();
+		out.path("problems").forEach(p -> {
+			if (!p.path("key").asText("").startsWith("cert:")) {
+				problems.add(p);
+			}
+		});
+		problems.addAll(Certificates.open());
+		out.set("problems", problems);
 		out.set("queuedNow", queuedNow());
 		out.set("remotesDown", remotesDown());
 		out.put("mayClear", BusServlet.mayDelete(req));

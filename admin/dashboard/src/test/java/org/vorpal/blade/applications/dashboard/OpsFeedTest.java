@@ -34,6 +34,55 @@ class OpsFeedTest {
 		assertEquals("engine2", feed.snapshot().path("endpointsDown").get(0).path("node").asText());
 	}
 
+	private static CloudEvent at(CloudEvent e, String time) {
+		e.setTime(time);
+		return e;
+	}
+
+	/// The rig on 2026-11-27: engine2's options refused for ten seconds, edge
+	/// on engine1 announced the Down and never its answer, edge on engine2
+	/// announced both. The Down says engine2 was overloaded, and that it has
+	/// been heard answering since.
+	@Test
+	void aDownSaysWhyItWasRefusedAndThatAnotherNodeHeardItAnswer() {
+		OpsFeed feed = new OpsFeed();
+		ObjectNode overload = MAPPER.createObjectNode();
+		overload.put("key", "overload").put("application", "options").put("node", "engine2")
+				.put("summary", "Refusing new calls: SIP messages taking 200 ms or more");
+		feed.apply(at(CloudEvent.create(BladeEventTypes.PROBLEM_RAISED, "/blade/options", "overload", overload),
+				"2026-11-27T11:10:44.940Z"));
+		CloudEvent down = event(BladeEventTypes.ENDPOINT_DOWN, "endpoint", "engine2", "engine1");
+		((ObjectNode) down.getData()).put("note", "OPTIONS 503 Server busy");
+		feed.apply(at(down, "2026-11-27T11:10:53.732Z"));
+		feed.apply(at(event(BladeEventTypes.ENDPOINT_UP, "endpoint", "engine2", "engine2"), "2026-11-27T11:10:55.542Z"));
+		ObjectNode cleared = MAPPER.createObjectNode();
+		cleared.put("key", "overload").put("application", "options").put("node", "engine2");
+		feed.apply(at(CloudEvent.create(BladeEventTypes.PROBLEM_CLEARED, "/blade/options", "overload", cleared),
+				"2026-11-27T11:11:24.981Z"));
+
+		com.fasterxml.jackson.databind.JsonNode d = feed.snapshot().path("endpointsDown").get(0);
+		assertEquals("engine1", d.path("node").asText(), "engine1's own Down stays until engine1 says otherwise");
+		assertEquals("engine2", d.path("answeredSince").path("node").asText());
+		assertEquals("Refusing new calls: SIP messages taking 200 ms or more", d.path("refusedBy").path("summary").asText());
+		assertEquals("2026-11-27T11:11:24.981Z", d.path("refusedBy").path("clearedAt").asText());
+	}
+
+	@Test
+	void anOlderAnswerOrAnotherServersOverloadExplainsNothing() {
+		OpsFeed feed = new OpsFeed();
+		feed.apply(at(event(BladeEventTypes.ENDPOINT_UP, "endpoint", "engine2", "engine2"), "2026-11-27T11:00:00Z"));
+		ObjectNode overload = MAPPER.createObjectNode();
+		overload.put("key", "overload").put("application", "options").put("node", "engine1");
+		feed.apply(at(CloudEvent.create(BladeEventTypes.PROBLEM_RAISED, "/blade/options", "overload", overload),
+				"2026-11-27T11:10:44Z"));
+		CloudEvent down = event(BladeEventTypes.ENDPOINT_DOWN, "endpoint", "engine2", "engine1");
+		((ObjectNode) down.getData()).put("note", "OPTIONS 503 Server busy");
+		feed.apply(at(down, "2026-11-27T11:10:53Z"));
+		com.fasterxml.jackson.databind.JsonNode d = feed.snapshot().path("endpointsDown").get(0);
+		assertTrue(d.path("answeredSince").isMissingNode());
+		assertTrue(d.path("refusedBy").isMissingNode());
+	}
+
 	@Test
 	void aRemoteCutOffIsNotKeptAsState() {
 		OpsFeed feed = new OpsFeed();

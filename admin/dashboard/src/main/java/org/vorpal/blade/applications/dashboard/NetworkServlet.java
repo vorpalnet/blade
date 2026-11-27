@@ -199,6 +199,18 @@ public class NetworkServlet extends HttpServlet {
 			}
 		}
 		bus.put("errorQueue", parked);
+		if (parked > 0) {
+			try {
+				// when the parked events were parked: left from a moment that is over, or failing now
+				ObjectNode sum = BusServlet.summary(dr);
+				if (sum.has("newest")) {
+					bus.put("errorQueueOldest", sum.path("oldest").asLong());
+					bus.put("errorQueueNewest", sum.path("newest").asLong());
+				}
+			} catch (Exception e) {
+				// the count stands alone
+			}
+		}
 		if (topic) {
 			bus.put("topicConsumers", consumers);
 		}

@@ -2,6 +2,7 @@ package org.vorpal.blade.applications.dashboard;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -38,5 +39,29 @@ class ParkedEventsTest {
 	@Test
 	void anUnreadableMessageIsSkipped() {
 		assertNull(ParkedEvents.message("<not xml"));
+	}
+
+	@Test
+	void theSummaryCountsEveryParkedEventAndItsWindow() {
+		com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
+		java.util.List<ObjectNode> rows = new java.util.ArrayList<>();
+		// engine2's start on 2026-11-23: lifecycle events parked over seven minutes
+		long t0 = 1_795_424_400_000L;
+		String[] types = { "call.event", "application.started", "call.event", "application.stopped" };
+		for (int i = 0; i < types.length; i++) {
+			ObjectNode r = m.createObjectNode();
+			r.put("at", t0 + i * 140_000L);
+			r.put("type", types[i]);
+			r.put("server", "engine2");
+			rows.add(r);
+		}
+		ObjectNode s = ParkedEvents.summarize(rows);
+		assertEquals(4, s.path("count").asLong());
+		assertEquals(t0, s.path("oldest").asLong());
+		assertEquals(t0 + 420_000L, s.path("newest").asLong(), "the newest says whether it goes on");
+		assertEquals(2, s.path("types").path("call.event").asLong());
+		assertEquals(4, s.path("servers").path("engine2").asLong());
+		assertTrue(ParkedEvents.summarize(java.util.Collections.<ObjectNode>emptyList()).path("newest").isMissingNode(),
+				"no times when nothing is parked");
 	}
 }

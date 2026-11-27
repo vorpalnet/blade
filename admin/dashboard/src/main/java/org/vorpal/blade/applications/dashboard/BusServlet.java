@@ -74,6 +74,9 @@ public class BusServlet extends HttpServlet {
 			}
 			// more may be parked than are listed (MAX_PARKED a queue)
 			out.put("parkedTotal", total);
+			if (total > 0) {
+				out.set("parkedSummary", summary(dr));
+			}
 		} catch (Exception e) {
 			logger.log(Level.FINE, "bus read failed", e);
 			out.put("error", "the broker could not be read: " + e);
@@ -116,6 +119,7 @@ public class BusServlet extends HttpServlet {
 			MAPPER.writeValue(resp.getWriter(), java.util.Collections.singletonMap("error", String.valueOf(e)));
 			return;
 		}
+		summary = null; // the next read counts again
 		logger.info("dashboard: " + req.getRemoteUser() + " deleted " + deleted + " parked event(s) (" + which + ")");
 		MAPPER.writeValue(resp.getWriter(), java.util.Collections.singletonMap("deleted", deleted));
 	}
@@ -164,6 +168,55 @@ public class BusServlet extends HttpServlet {
 			}
 		}
 		return null;
+	}
+
+	/// At most this many headers are read for [#summary].
+	static final int MAX_SUMMARIZED = 20_000;
+	/// How long a [#summary] is reused: the map asks on every poll.
+	static final long SUMMARY_MS = 60_000L;
+	private static volatile ObjectNode summary;
+	private static volatile long summaryAt;
+
+	/// Every parked event added up ([ParkedEvents#summarize]): each header read,
+	/// page by page, through a browse cursor. Reused for a minute.
+	static ObjectNode summary(MBeanServer dr) throws Exception {
+		long now = System.currentTimeMillis();
+		ObjectNode s = summary;
+		if (s != null && now - summaryAt < SUMMARY_MS) {
+			return s;
+		}
+		java.util.List<ObjectNode> rows = new java.util.ArrayList<>();
+		for (ObjectName queue : errorQueues(dr)) {
+			Object count = dr.getAttribute(queue, "MessagesCurrentCount");
+			if (!(count instanceof Number) || ((Number) count).longValue() == 0) {
+				continue;
+			}
+			String cursor = (String) dr.invoke(queue, "getMessages", new Object[] { "", Integer.valueOf(0) },
+					new String[] { String.class.getName(), Integer.class.getName() });
+			try {
+				while (rows.size() < MAX_SUMMARIZED) {
+					CompositeData[] items = (CompositeData[]) dr.invoke(queue, "getNext",
+							new Object[] { cursor, Integer.valueOf(MAX_PARKED) },
+							new String[] { String.class.getName(), Integer.class.getName() });
+					if (items == null || items.length == 0) {
+						break;
+					}
+					for (CompositeData item : items) {
+						ObjectNode row = ParkedEvents.message(String.valueOf(item.get("MessageXMLText")));
+						if (row != null) {
+							row.put("server", queue.getKeyProperty("Location"));
+							rows.add(row);
+						}
+					}
+				}
+			} finally {
+				dr.invoke(queue, "closeCursor", new Object[] { cursor }, new String[] { String.class.getName() });
+			}
+		}
+		s = ParkedEvents.summarize(rows);
+		summary = s;
+		summaryAt = now;
+		return s;
 	}
 
 	/// Each parked event's headers, read through a browse cursor, which takes

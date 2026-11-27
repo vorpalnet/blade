@@ -102,4 +102,35 @@ final class ParkedEvents {
 		NodeList n = doc.getElementsByTagNameNS("*", local);
 		return n.getLength() == 0 ? null : n.item(0).getTextContent().trim();
 	}
+
+	/// What every parked event adds up to, from their headers ([#message]
+	/// rows, each with its `server`): `{count, oldest, newest, types: {type: n},
+	/// servers: {server: n}}`. The window says whether anything is failing now or
+	/// the events are left from a moment that is over, which the oldest few the
+	/// table lists cannot say.
+	static ObjectNode summarize(Iterable<? extends JsonNode> rows) {
+		ObjectNode out = MAPPER.createObjectNode();
+		ObjectNode types = MAPPER.createObjectNode(), servers = MAPPER.createObjectNode();
+		long count = 0, oldest = Long.MAX_VALUE, newest = Long.MIN_VALUE;
+		for (JsonNode r : rows) {
+			count++;
+			if (r.has("at")) {
+				long at = r.path("at").asLong();
+				oldest = Math.min(oldest, at);
+				newest = Math.max(newest, at);
+			}
+			String type = r.path("type").asText("unknown");
+			types.put(type, types.path(type).asLong() + 1);
+			String server = r.path("server").asText("unknown");
+			servers.put(server, servers.path(server).asLong() + 1);
+		}
+		out.put("count", count);
+		if (oldest != Long.MAX_VALUE) {
+			out.put("oldest", oldest);
+			out.put("newest", newest);
+		}
+		out.set("types", types);
+		out.set("servers", servers);
+		return out;
+	}
 }

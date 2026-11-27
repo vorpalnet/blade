@@ -1214,6 +1214,8 @@
 		if (P.cluster.current === 'bus') P.cluster.draw();
 		// Problem shows them for a chosen row and for a chosen server's issues alike.
 		if (P.outcomes.current === 'problem') P.outcomes.draw();
+		// the live parked issue takes its time from the oldest parked event
+		if (liveFeed() && P.ops.current === 'issues') P.ops.draw();
 	}
 
 	function ago(ms) {
@@ -1366,20 +1368,46 @@
 		body.appendChild(box);
 	}
 
+	/* Whether anything was parked in the last hour: something failing now, not
+	   events left from a moment that is over. True when the times are unknown. */
+	function parkedRecent() {
+		var sum = lastBus && lastBus.parkedSummary;
+		return !sum || !sum.newest || Date.now() - sum.newest < window.BladeNetwork.PARKED_RECENT_MS;
+	}
+
+	/* "between Mon 11/23 3:00 AM and 3:07 AM, nothing parked since (80 h ago)",
+	   or "the newest 4 min ago" while it goes on. */
+	function parkedWindow(sum) {
+		var day = function (ms) { return dayText(ms) + ' ' + clockText(ms); };
+		var sameDay = dayText(sum.oldest) === dayText(sum.newest);
+		var span = sum.oldest === sum.newest ? 'at ' + day(sum.oldest)
+			: 'between ' + day(sum.oldest) + ' and ' + (sameDay ? clockText(sum.newest) : day(sum.newest));
+		return span + (parkedRecent() ? ', the newest ' + ago(sum.newest) : '; nothing parked since (' + ago(sum.newest) + ')');
+	}
+
 	/* The events the bus parked: what failed, when and where, each deletable
 	   by an Admin or Operator. Shown under Status › Bus, and in Outcomes for
 	   the problem they raise. */
 	function parkedSection(box) {
 		var parked = lastBus.parked || [];
-		var ph = el('p', 'bus__line' + (parked.length ? ' bus__line--bad' : ''));
-		ph.appendChild(el('span', 'bus__word', parked.length ? 'PARKED' : 'NONE PARKED'));
+		var sum = lastBus.parkedSummary, recent = parkedRecent();
+		var ph = el('p', 'bus__line' + (parked.length && recent ? ' bus__line--bad' : ''));
+		ph.appendChild(el('span', 'bus__word', !parked.length ? 'NONE PARKED' : recent ? 'PARKED' : 'PARKED EARLIER'));
 		var total = Math.max(lastBus.parkedTotal || 0, parked.length);
-		ph.appendChild(document.createTextNode(parked.length
-			? C.fmt(total) + (total === 1 ? ' event' : ' events') + ' failed processing and reached no report'
-				+ (total > parked.length ? ' (the oldest ' + parked.length + ' listed).' : '.')
-			: 'Nothing on the error queue.'));
+		ph.appendChild(document.createTextNode(!parked.length ? 'Nothing on the error queue.'
+			: C.fmt(total) + (total === 1 ? ' event' : ' events') + ' failed processing and reached no report'
+				+ (sum && sum.oldest ? ', ' + parkedWindow(sum) + '.' : '.')
+				+ (total > parked.length ? ' The oldest ' + parked.length + ' are listed.' : '')));
 		if (parked.length && lastBus.mayDelete) ph.appendChild(deleteButton('all', 'Delete all'));
 		box.appendChild(ph);
+		/* What they were and where, counted over every parked event: a pattern
+		   (one server, a few minutes, lifecycle events only) says what happened
+		   before a single row is opened. */
+		if (sum && sum.count) {
+			var by = function (o) { return Object.keys(o).sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return C.fmt(o[k]) + ' ' + shortType(k); }).join(' · '); };
+			var servers = Object.keys(sum.servers || {});
+			box.appendChild(el('p', 'bus__note', by(sum.types || {}) + (servers.length ? ', parked on ' + servers.join(', ') : '') + '.'));
+		}
 		if (parked.length) {
 			var pt = el('table', 'bus__table'), phd = el('tr');
 			['sent', 'event', 'subject', 'sent from', ''].forEach(function (h) { phd.appendChild(el('th', '', h)); });
@@ -1672,7 +1700,8 @@
 
 	function opsSummary(e) {
 		switch (e.type) {
-		case 'org.vorpal.blade.endpoint.down': return e.endpoint + (e.note ? ' · ' + e.note : '');
+		case 'org.vorpal.blade.endpoint.down': return e.endpoint + (e.note ? ' · ' + e.note : '')
+			+ (e.answeredSince ? ' · answering again since ' + clockText(new Date(e.answeredSince.time).getTime()) : '');
 		case 'org.vorpal.blade.remote.down': return (e.kind ? e.kind + ' ' : '') + e.remote + (e.application ? ' · ' + e.application : '') + (e.reason ? ' · ' + e.reason : '');
 		case 'org.vorpal.blade.trunk.failed': return e.gateway + ' · ' + (e.status || '') + ' ' + (e.reason || '');
 		case 'org.vorpal.blade.problem.raised': return (e.application ? e.application + ' · ' : '') + (e.summary || e.key);
@@ -1898,7 +1927,7 @@
 	function clearsWhen(e) {
 		var key = String(e.key || '');
 		switch (e.type) {
-		case 'org.vorpal.blade.endpoint.down': return 'Clears when the endpoint answers again.';
+		case 'org.vorpal.blade.endpoint.down': return 'Clears when ' + (e.appName || 'the balancer') + ' on ' + e.node + ' hears ' + e.endpoint + ' answer again.';
 		case 'org.vorpal.blade.remote.down': return 'Clears when that domain reports to this one again.';
 		case 'org.vorpal.blade.trunk.failed': return 'Clears when the trunk registers again.';
 		}
@@ -1968,6 +1997,7 @@
 		fact('endpoint', e.endpoint);
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
+		endpointWhy(box, e, stamp);
 		if (e.gone && flap) box.appendChild(el('p', 'evd__clears', 'Open until you clear it. The live count started over when this board last restarted, so it shows again here only if it keeps happening.'));
 		else if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
 		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
@@ -1976,8 +2006,13 @@
 		   issue. Then the page that fixes it, when there is one. */
 		var more = el('p', 'evd__links'), link = solveLink(flap && flap.app ? Object.assign({}, e, { application: flap.app }) : e);
 		var node = flap ? flap.node : e.node;
-		var log = node ? L.to('log', { server: node, at: at, q: e.endpoint || e.gateway || null }) : null;
-		[log && { href: log.href, target: log.target, app: node + "'s server log at that time" }, link].forEach(function (l) {
+		/* A Down is in the balancer's own log (edge's pings and their
+		   answers); anything else, the server log, where a problem's raise
+		   is logged (options' overload monitor writes there, not to its
+		   application log). */
+		var logApp = e.type === 'org.vorpal.blade.endpoint.down' ? e.appName || null : null;
+		var log = node ? L.to('log', { server: node, app: logApp || undefined, at: at, q: e.endpoint || e.gateway || null }) : null;
+		[log && { href: log.href, target: log.target, app: (logApp ? logApp + "'s log on " + node : node + "'s server log") + ' at that time' }, link].forEach(function (l) {
 			if (!l) return;
 			var a = el('a', 'evd__link', 'Open ' + l.app + ' ↗');
 			a.href = l.href; a.target = l.target;
@@ -1992,6 +2027,22 @@
 			}
 		}
 		body.appendChild(box);
+	}
+
+	/* What the feed knows beside a Down (OpsFeed.explained): the endpoint's
+	   own overload protection refusing at that moment, and another node that
+	   has heard it answer since, which makes this node's Down likely stale. */
+	function endpointWhy(box, e, stamp) {
+		if (e.type !== 'org.vorpal.blade.endpoint.down') return;
+		var r = e.refusedBy, a = e.answeredSince;
+		if (r) box.appendChild(el('p', 'evd__clears', e.endpoint + ' refused it itself: ' + (r.application || 'options') + ' on '
+			+ e.endpoint + ' raised "' + (r.summary || 'overload') + '" at ' + stamp(new Date(r.time).getTime())
+			+ (r.clearedAt ? ', cleared at ' + stamp(new Date(r.clearedAt).getTime()) + '.' : ', still open.')
+			+ ' Its overload protection answers new requests 503 while that holds.'));
+		if (a) box.appendChild(el('p', 'evd__clears', (a.appName || 'The balancer') + ' on ' + a.node + ' heard ' + e.endpoint
+			+ ' answer at ' + stamp(new Date(a.time).getTime()) + (a.note ? ' (' + a.note + ')' : '') + ', after this Down. '
+			+ e.node + ' has not said so since, so this Down is likely stale: its balancer did not announce the answer.'
+			+ ' Its log below shows whether its pings to ' + e.endpoint + ' answer now; if they do, clear it.'));
 	}
 
 	/* Outcomes › Problem for a row of Operations › Trunks: the trunk as it
@@ -2125,7 +2176,20 @@
 		return selfIssue().concat(onServer(lastOps.endpointsDown.map(function (e) { e.type = 'org.vorpal.blade.endpoint.down'; return e; })
 			.concat(lastOps.trunksFailing.map(function (e) { e.type = 'org.vorpal.blade.trunk.failed'; return e; }))
 			.concat((lastOps.remotesDown || []).map(function (e) { e.type = 'org.vorpal.blade.remote.down'; return e; }))
-			.concat((lastOps.problems || []).map(function (e) { e.type = 'org.vorpal.blade.problem.raised'; return e; }))));
+			.concat((lastOps.problems || []).map(function (e) { e.type = 'org.vorpal.blade.problem.raised'; return parkedSince(e); }))));
+	}
+
+	/* The parked-events problem is raised again each time the board starts, so
+	   its own time says when the board last started, not when anything failed
+	   ("for 15 min" over events three days old). Told from the oldest parked
+	   event instead, the time it has really been open. */
+	function parkedSince(e) {
+		var sum = lastBus && lastBus.parkedSummary;
+		if (e.application === 'blade-dashboard' && e.key === 'bus:parked' && sum && sum.oldest) {
+			e.time = new Date(sum.oldest).toISOString();
+			e.windowFrom = sum.oldest;
+		}
+		return e;
 	}
 
 	/* An operations event from the database (ops.issues) in the

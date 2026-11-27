@@ -195,6 +195,9 @@
 	   was stored while the board said analytics was current). */
 	var STALL_MS = 2 * 60000;
 
+	/* Events parked this recently mean something is failing now. */
+	var PARKED_RECENT_MS = 60 * 60000;
+
 	/* Whether a copy of a subscription is stuck (see STALL_MS). */
 	function stalled(c, now) {
 		return !!c.active && c.waiting > 0 && !!c.lastReceived && (now || Date.now()) - c.lastReceived > STALL_MS;
@@ -240,7 +243,16 @@
 			}
 			return m;
 		});
-		if (bus.errorQueue > 0) out.push({ label: 'bus: error queue', bus: 'error queue', state: 'warn', note: bus.errorQueue + (bus.errorQueue === 1 ? ' event' : ' events') + ' failed processing' });
+		if (bus.errorQueue > 0) {
+			/* Parked events are trouble while they keep coming. Left from a moment
+			   that is over (nothing parked in the last hour), they are a cleanup:
+			   the bus works, and Operations keeps the issue until they are deleted. */
+			var n = bus.errorQueue + (bus.errorQueue === 1 ? ' event' : ' events');
+			var newest = bus.errorQueueNewest, recent = !newest || (now || Date.now()) - newest < PARKED_RECENT_MS;
+			out.push(recent ? { label: 'bus: error queue', bus: 'error queue', state: 'warn', note: n + ' failed processing' }
+				: { label: 'bus: error queue', bus: 'error queue', state: 'up',
+					note: n + ' parked, the newest ' + clock(newest) + ' ' + new Date(newest).toLocaleDateString([], { month: 'numeric', day: 'numeric' }) + '; nothing failing since' });
+		}
 		if (bus.topicConsumers === 0) out.push({ label: 'bus: topic', state: 'warn', note: 'nothing subscribed' });
 		return out;
 	}
@@ -418,5 +430,5 @@
 	function rank(state) { return { down: 3, warn: 2, up: 1 }[state] || 0; }
 
 	global.BladeNetwork = { model: model, rank: rank, hostOf: hostOf, ago: ago, endpointMembers: endpointMembers, queueFill: queueFill,
-		serverMember: serverMember, busMembers: busMembers, stalled: stalled };
+		serverMember: serverMember, busMembers: busMembers, stalled: stalled, PARKED_RECENT_MS: PARKED_RECENT_MS };
 })(typeof window !== 'undefined' ? window : globalThis);
