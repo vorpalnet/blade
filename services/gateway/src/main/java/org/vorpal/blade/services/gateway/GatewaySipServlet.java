@@ -73,6 +73,10 @@ public class GatewaySipServlet extends B2buaServlet implements CalleeAuthenticat
 
 	@Override
 	protected void servletDestroyed(SipServletContextEvent event) throws ServletException, IOException {
+		// On an undeploy this de-register never leaves the engine: the container has
+		// invalidated the sessions and drops a new one's REGISTER (rig, 2026-11-28). The
+		// binding lapses at its Expires; a digest trunk's is cleared at the next start
+		// (GatewaySettingsManager#toClear).
 		for (TrunkRegistrar registrar : registrars) {
 			try {
 				registrar.stop();

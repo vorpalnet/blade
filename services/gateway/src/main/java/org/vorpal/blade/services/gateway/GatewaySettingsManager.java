@@ -52,6 +52,15 @@ public class GatewaySettingsManager extends SettingsManager<GatewaySettings> {
 			gone.stop();
 		}
 
+		for (VirtualGateway vg : toClear(plan, !started)) {
+			sipLogger.info("gateway " + vg.getName() + ": digest, clearing any binding an earlier start left");
+			try {
+				RegisterCallflow.clear(vg, (DigestStyle) vg.getStyle(), GatewaySipServlet.resolveOutbound(vg));
+			} catch (Exception e) {
+				sipLogger.warning("gateway " + vg.getName() + ": clearing its binding failed: " + e.getMessage());
+			}
+		}
+
 		List<TrunkRegistrar> live = new ArrayList<>(plan.keep);
 		for (VirtualGateway vg : plan.register) {
 			TrunkRegistrar registrar = (vg.getStyle() == null) ? null : vg.getStyle().newRegistrar(vg);
@@ -81,6 +90,7 @@ public class GatewaySettingsManager extends SettingsManager<GatewaySettings> {
 
 		GatewaySipServlet.registrars.clear();
 		GatewaySipServlet.registrars.addAll(live);
+		started = true;
 	}
 
 	/// The reconcile decision, keyed by trunk name (the trunk's identity: its log name
@@ -125,6 +135,41 @@ public class GatewaySettingsManager extends SettingsManager<GatewaySettings> {
 		} catch (Exception e) {
 			return false;
 		}
+	}
+
+	/// Whether this start's first configuration has been taken on.
+	private boolean started;
+
+	/// The `digest` trunks to de-register at a start (`firstLoad`): each one, except a
+	/// trunk whose own live registration this reload just de-registered. A later reload
+	/// clears nothing; a trunk switched to digest then is de-registered by the change.
+	///
+	/// A digest trunk must leave no binding at the carrier (each binding gets its own copy
+	/// of every inbound call), yet an undeploy cannot remove one: by the time the
+	/// application is told, the container has invalidated its sessions and drops a
+	/// REGISTER sent on a new one. Proven on the rig 2026-11-28 with a test registrar:
+	/// the undeploy's Expires:0 was "sent" and never left the engine. On 2026-11-26
+	/// flowroute-east-va registered at 14:03:24 UTC, the gateway was redeployed 24 s later
+	/// with east-va set to `digest`, and its binding stayed until it lapsed, with nothing
+	/// saying so. The next start is the first moment the gateway can clear it, and with
+	/// the account's credentials it can answer the challenge. A registrar holding no
+	/// binding answers 200 all the same, so clearing on every start costs one REGISTER.
+	static List<VirtualGateway> toClear(Plan plan, boolean firstLoad) {
+		List<VirtualGateway> out = new ArrayList<>();
+		if (!firstLoad) {
+			return out;
+		}
+		java.util.Set<String> justDeregistered = new java.util.HashSet<>();
+		for (TrunkRegistrar gone : plan.deregister) {
+			justDeregistered.add(gone.getGateway().getName());
+		}
+		for (VirtualGateway vg : plan.register) {
+			if (vg.getStyle() != null && vg.getStyle().getClass() == DigestStyle.class
+					&& !justDeregistered.contains(vg.getName())) {
+				out.add(vg);
+			}
+		}
+		return out;
 	}
 
 	/// The outcome of [#reconcile]: which live registrars to keep, which to de-register,

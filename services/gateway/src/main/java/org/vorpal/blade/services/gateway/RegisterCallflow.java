@@ -57,6 +57,23 @@ public class RegisterCallflow extends TrunkRegistrar {
 		sendRegister(sas, style.getExpires());
 	}
 
+	/// De-register a `digest` trunk's binding once, with its credentials: REGISTER
+	/// Expires:0 on a new session, the challenge answered as any REGISTER's is, and
+	/// `trunk.unregistered` published on the 200. No refresh timer: nothing is kept.
+	/// See [GatewaySettingsManager#toClear] for why.
+	static void clear(VirtualGateway gateway, DigestStyle digest, InetSocketAddress outbound)
+			throws ServletException, IOException {
+		RegisterDigestStyle once = new RegisterDigestStyle();
+		once.setUserId(digest.getUserId());
+		once.setAuthName(digest.getAuthName());
+		once.setPassword(digest.getPassword());
+		RegisterCallflow flow = new RegisterCallflow(gateway, once);
+		flow.outboundInterface = outbound;
+		SipApplicationSession sas = flow.getSipFactory().createApplicationSession();
+		flow.sasId = sas.getId();
+		flow.sendRegister(sas, 0);
+	}
+
 	@Override
 	public void stop() {
 		try {

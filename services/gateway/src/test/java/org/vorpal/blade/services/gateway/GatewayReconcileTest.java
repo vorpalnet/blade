@@ -140,4 +140,45 @@ public class GatewayReconcileTest {
 		assertFalse("a changed password is detected",
 				GatewaySettingsManager.sameSettings(M, a, digestTrunk("A", "rotated")));
 	}
+
+	private static VirtualGateway quietTrunk(String name) {
+		VirtualGateway vg = new VirtualGateway();
+		vg.setName(name);
+		vg.setRegistrarDomain("sip.example.com");
+		DigestStyle style = new DigestStyle();
+		style.setAuthName(name);
+		style.setPassword("secret");
+		vg.setStyle(style);
+		return vg;
+	}
+
+	/// The rig, 2026-11-26: east-va registered, then the gateway was redeployed with it
+	/// `digest`. The undeploy could not remove the binding, so the start must: every
+	/// digest trunk taken on is cleared, and a registering trunk is not.
+	@Test
+	public void aStartClearsEveryDigestTrunkAndNoRegisteringOne() {
+		Plan plan = GatewaySettingsManager.reconcile(new ArrayList<>(),
+				Arrays.asList(quietTrunk("east-va"), digestTrunk("west-or", "secret")), M);
+		assertEquals(Arrays.asList("east-va"), names(GatewaySettingsManager.toClear(plan, true)));
+	}
+
+	/// A trunk switched to digest by a config publish is de-registered on its live
+	/// session by the change itself; clearing it again would send a second REGISTER.
+	@Test
+	public void aTrunkJustDeregisteredIsNotClearedAgain() {
+		FakeRegistrar live = new FakeRegistrar(digestTrunk("east-va", "secret"));
+		Plan plan = GatewaySettingsManager.reconcile(Arrays.asList((TrunkRegistrar) live),
+				Arrays.asList(quietTrunk("east-va"), quietTrunk("new-one")), M);
+		assertEquals(Arrays.asList((TrunkRegistrar) live), plan.deregister);
+		assertEquals(Arrays.asList("new-one"), names(GatewaySettingsManager.toClear(plan, true)));
+	}
+
+	/// Only a start clears: digest trunks keep no registrar, so every reload sees them as
+	/// new, and clearing on each publish would send a REGISTER per trunk per engine.
+	@Test
+	public void onlyTheFirstLoadClears() {
+		Plan plan = GatewaySettingsManager.reconcile(new ArrayList<>(), Arrays.asList(quietTrunk("east-va")), M);
+		assertEquals(1, GatewaySettingsManager.toClear(plan, true).size());
+		assertTrue(GatewaySettingsManager.toClear(plan, false).isEmpty());
+	}
 }
