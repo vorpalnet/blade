@@ -127,6 +127,16 @@ public class DialogAPI extends Callflow implements Serializable {
 		return null;
 	}
 
+	/// The user part of `sip:user@host` or `"Name" <sip:user@host>`; the
+	/// string itself when it has none.
+	static String userPart(String party) {
+		if (party == null) {
+			return null;
+		}
+		java.util.regex.Matcher m = java.util.regex.Pattern.compile("sips?:([^@;>]+)@").matcher(party);
+		return m.find() ? m.group(1) : party;
+	}
+
 	/// A unique 8-hex application-session key. This IS the sessionId the caller
 	/// uses on every later request.
 	private String newSessionId() {
@@ -205,6 +215,15 @@ public class DialogAPI extends Callflow implements Serializable {
 					}
 				});
 			});
+
+			// The call begins here, at an API request, not at an inbound INVITE, so the
+			// framework never publishes its start: every click-to-call showed under
+			// Applications > Gaps as "never sends started" (ashburn, 2026-11-28).
+			// Published after the INVITE is sent: sending mints the call's Vorpal id,
+			// and published before it the event belongs to no call.
+			String caller = userPart(callData.from.remoteParty), destination = userPart(toRemote);
+			Events.publish(appSession, BladeEventTypes.CALL_STARTED,
+					data -> data.put("caller", caller).put("destination", destination));
 
 		} catch (Exception e) {
 			sipLogger.severe(e);
