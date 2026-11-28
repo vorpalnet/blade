@@ -47,4 +47,14 @@ class SiteAddressesTest {
 		assertEquals(null, SiteAddresses.jdbcHost("jdbc:oracle:thin:@bladeadb_tp?TNS_ADMIN=/u01/wallet"), "a TNS alias names no host");
 		assertEquals(null, SiteAddresses.jdbcHost(null));
 	}
+
+	/// The ashburn rig, 2026-11-27: the site lists its servers' private
+	/// addresses, edge's endpoints name engine1.ashburn.vorpal.net, which the
+	/// rig resolves to 10.1.1.112. localhost stands in for that name here.
+	@Test
+	void anAddressGivenByNameMatchesTheEntryItResolvesTo() {
+		assertTrue(SiteAddresses.matches(Arrays.asList("127.0.0.1"), "sip:bal-say-east1@localhost:5060"));
+		assertTrue(SiteAddresses.matches(Arrays.asList("127.0.0.0/8"), "sip:bal-say-east1@localhost:5060"));
+		assertFalse(SiteAddresses.matches(Arrays.asList("192.0.2.7"), "sip:bal-say-east1@localhost:5060"));
+	}
 }

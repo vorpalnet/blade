@@ -16,7 +16,10 @@ import java.util.regex.Pattern;
 /// An entry is a host name, an IPv4 address, or an IPv4 CIDR block. A host
 /// name matches itself, ignoring case, and also any address it resolves to:
 /// a carrier's INVITEs arrive from IP addresses while its configuration names
-/// a host. Lookups are cached for [#RESOLVE_TTL_MS], so a slow resolver costs
+/// a host. It works the other way too: an address given by name matches the
+/// entry its name resolves to, so a site listed by its servers' private
+/// addresses claims a balancer endpoint named by its public host name, which
+/// the site's own resolver answers with the private one. Lookups are cached for [#RESOLVE_TTL_MS], so a slow resolver costs
 /// one wait per host per few minutes, not one per poll.
 public final class SiteAddresses {
 
@@ -90,6 +93,15 @@ public final class SiteAddresses {
 			String entry = raw.trim().toLowerCase(Locale.ROOT);
 			if (entry.equals(host)) {
 				return true;
+			}
+			boolean byAddress = entry.contains("/") || IPV4.matcher(entry).matches();
+			if (byAddress && !IPV4.matcher(host).matches()) {
+				for (String ip : resolve(host)) {
+					if (entry.contains("/") ? inCidr(ip, entry) : entry.equals(ip)) {
+						return true;
+					}
+				}
+				continue;
 			}
 			if (entry.contains("/")) {
 				if (inCidr(host, entry)) {
