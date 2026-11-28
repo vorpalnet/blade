@@ -21,7 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /// { "pingInterval": 60, "pingEnabled": true, "clusterSite": "dc-east",
 ///   "sites": { "dc-east": { "label": "Eastern DC", "lat": 39.0, "lon": -77.5 } },
 ///   "plans": { "test1": [ { "tier": 0, "name": "primary", "strategy": "weighted", "timeout": 15,
-///       "endpoints": [ { "name": "blade1", "uri": "sip:...", "weight": 3, "enabled": true,
+///       "endpoints": [ { "name": "blade1", "uri": "sip:...", "weight": 3, "enabled": true, "ping": true,
 ///                        "site": "dc-east", "status": "up", "routable": true, "downUntil": null,
 ///                        "lastChecked": 0, "note": "unchecked", "refused": null, "lastRttMs": 4,
 ///                        "attempts": 120, "successes": 118, "failovers": 2 } ] } ] },
@@ -83,6 +83,7 @@ public class EndpointHealthMBean implements EndpointHealthMXBean {
 						endpointMap.put("uri", endpoint.getUri());
 						endpointMap.put("weight", endpoint.getWeight());
 						endpointMap.put("enabled", endpoint.getEnabled());
+						endpointMap.put("ping", endpoint.getPing()); // the dashboard says why it is never checked
 						endpointMap.put("site", endpoint.getSite());
 
 						EndpointHealth health = config.endpointHealth.get(name);

@@ -8,7 +8,7 @@
 /// - [InviteCallflow] - Plan selection, strategy ordering, health filter, fan-out, failover, relay
 /// - [org.vorpal.blade.services.proxy.balancer.config.BalancerConfig] - The v3 config: endpoint registry, plans, health knobs
 /// - [EndpointHealth] - One endpoint's health as THIS node sees it (up / down / backoff)
-/// - [OptionsPingCallflow] - Self-rescheduling OPTIONS ping cycle, started per node at deploy
+/// - [OptionsPingCallflow] - OPTIONS ping cycle, started per node at deploy, run by [PingSchedule] on the node's own thread
 /// - [EndpointHealthMBean] - Publishes this node's health view for the Balancer admin app
 /// - [ProxyBalancerSettingsManager] - Seeds health from the registry, validates tier references
 ///

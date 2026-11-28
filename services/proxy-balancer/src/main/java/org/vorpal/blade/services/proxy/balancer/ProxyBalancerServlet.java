@@ -48,6 +48,7 @@ public class ProxyBalancerServlet extends B2buaServlet {
 
 	@Override
 	protected void servletDestroyed(SipServletContextEvent event) throws ServletException, IOException {
+		OptionsPingCallflow.stop();
 		unregisterHealthMBean();
 		settingsManager.unregister();
 	}
