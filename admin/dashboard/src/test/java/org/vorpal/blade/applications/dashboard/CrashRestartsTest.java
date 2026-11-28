@@ -56,4 +56,32 @@ class CrashRestartsTest {
 		CrashRestarts.stoppedByAdmin(s, "engine0", 5_000);
 		assertTrue(s.path("servers").path("engine0").path("stopped").isMissingNode(), "a shutdown before its start is over");
 	}
+
+	/// The rig, 2026-11-27: an admin's WLST restart of engine2 at 17:19, then
+	/// `systemctl restart weblogic` at 17:20. Neither failed.
+	@Test
+	void restartsAroundTheAdminServersOwnRestartAreChoices() {
+		ObjectNode s = new ObjectMapper().createObjectNode();
+		CrashRestarts.observe(s, "AdminServer", 1_000, 1_000, false);
+		CrashRestarts.observe(s, "engine2", 1_000, 1_000, false);
+		CrashRestarts.stoppedByAdmin(s, "engine2", 5_000); // the minute's reading saw engine2's shutdown task
+		s.with("servers").with("AdminServer").put("leftInOrder", 8_000); // the dashboard's undeploy hook
+
+		// the new AdminServer has lost every task: engine2's start, and its own restart never had one
+		CrashRestarts.observe(s, "engine2", 7_000, 70_000, false);
+		CrashRestarts.observe(s, "AdminServer", 60_000, 70_000, false);
+		assertEquals(0, crashes(s, "engine2"), "an admin shut it down before it came back");
+		assertEquals(0, crashes(s, "AdminServer"), "it left in order: a crash never runs the undeploy hook");
+		assertTrue(s.path("servers").path("AdminServer").path("leftInOrder").isMissingNode());
+	}
+
+	@Test
+	void aRedeployOfTheDashboardExcusesNoLaterCrash() {
+		ObjectNode s = new ObjectMapper().createObjectNode();
+		CrashRestarts.observe(s, "AdminServer", 1_000, 1_000, false);
+		s.with("servers").with("AdminServer").put("leftInOrder", 5_000); // undeployed, server ran on
+		CrashRestarts.observe(s, "AdminServer", 1_000, 6_000, false);
+		CrashRestarts.observe(s, "AdminServer", 50_000, 60_000, false); // later killed, Node Manager restarts it
+		assertEquals(1, crashes(s, "AdminServer"));
+	}
 }

@@ -124,10 +124,6 @@ final class AppSampling implements Runnable {
 		}
 	}
 
-	/// Whether this dashboard raised the parked-events problem and has not
-	/// cleared it.
-	private boolean parkedRaised;
-
 	/// Events parked on the bus's error queue reached no report: raised as a
 	/// problem while any are there, so Issues shows it and [Notifier] sends it,
 	/// and cleared when the queue is empty (Servers › Bus deletes them). It
@@ -143,14 +139,13 @@ final class AppSampling implements Runnable {
 		} catch (Exception e) {
 			return;
 		}
-		if (n > 0 && !parkedRaised) {
-			parkedRaised = true;
-			org.vorpal.blade.framework.v3.events.Problems.raise("bus:parked", n + (n == 1 ? " event" : " events")
+		// on record (RaisedProblems), so a restart of the dashboard sends nothing new
+		if (n > 0) {
+			RaisedProblems.raise("bus:parked", n + (n == 1 ? " event" : " events")
 					+ " parked on the bus's error queue: a subscriber failed them, and they reached no report",
 					null);
-		} else if (n == 0 && parkedRaised) {
-			parkedRaised = false;
-			org.vorpal.blade.framework.v3.events.Problems.clear("bus:parked");
+		} else {
+			RaisedProblems.clear("bus:parked");
 		}
 	}
 

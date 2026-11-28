@@ -58,6 +58,29 @@ final class ConfigDrift {
 			}
 			return null;
 		}
+		if (file.isArray() && running.isObject() && keyOf(file) != null) {
+			// A list the file keys by `id` that the application holds as a
+			// map by that id (crud's pipeline): the same items, the key
+			// moved out of each.
+			String key = keyOf(file);
+			if (running.size() != file.size()) {
+				return differs(path);
+			}
+			for (JsonNode item : file) {
+				String id = item.get(key).asText();
+				com.fasterxml.jackson.databind.node.ObjectNode bare = ((com.fasterxml.jackson.databind.node.ObjectNode) item).deepCopy();
+				bare.remove(key);
+				JsonNode match = running.get(id);
+				if (match == null) {
+					return differs(path);
+				}
+				String found = difference(path + '[' + id + ']', bare, match);
+				if (found != null) {
+					return found.startsWith("does not know") ? found : differs(path);
+				}
+			}
+			return null;
+		}
 		if (file.isArray()) {
 			if (!running.isArray() || running.size() != file.size()) {
 				return differs(path);

@@ -1,7 +1,6 @@
 package org.vorpal.blade.applications.dashboard;
 
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -9,7 +8,6 @@ import javax.management.MBeanServer;
 import javax.management.ObjectName;
 import javax.management.openmbean.CompositeData;
 
-import org.vorpal.blade.framework.v3.events.Problems;
 
 /// A server near its `-XX:MaxMetaspaceSize`, raised under Issues until a
 /// restart brings it back under.
@@ -28,9 +26,6 @@ import org.vorpal.blade.framework.v3.events.Problems;
 final class MetaspaceCeiling {
 
 	private static final Logger logger = Logger.getLogger(MetaspaceCeiling.class.getName());
-
-	/// Server → the percent last raised for it.
-	private static final Map<String, Long> RAISED = new ConcurrentHashMap<>();
 
 	private MetaspaceCeiling() {
 	}
@@ -63,13 +58,10 @@ final class MetaspaceCeiling {
 				String key = "metaspace:" + server;
 				String said = summary(server, used, max, ceilingPercent);
 				if (said != null) {
-					long pct = used * 100 / max;
-					Long was = RAISED.put(server, pct);
-					if (was == null || was != pct) {
-						Problems.raise(key, said, null);
-					}
-				} else if (RAISED.remove(server) != null) {
-					Problems.clear(key);
+					// restated when the whole percent changes
+					RaisedProblems.raise(key, said, null, String.valueOf(used * 100 / max), System.currentTimeMillis());
+				} else {
+					RaisedProblems.clear(key);
 				}
 			}
 		} catch (Exception e) {

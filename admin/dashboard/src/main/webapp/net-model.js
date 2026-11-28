@@ -78,9 +78,29 @@
 		var byName = {};
 		(site.endpoints || []).forEach(function (e) { (byName[e.name] = byName[e.name] || []).push(e); });
 		var out = Object.keys(byName).map(function (name) {
-			var views = byName[name].filter(function (v) { return v.enabled; });
-			if (!views.length) return { label: name, state: 'none', note: 'disabled' };
-			var calls = traffic(views);
+			var enabled = byName[name].filter(function (v) { return v.enabled; });
+			if (!enabled.length) return { label: name, state: 'none', note: 'disabled' };
+			var calls = traffic(enabled);
+			/* An engine whose balancer has checked nothing for three ping
+			   intervals stopped measuring: its verdict is as old as its last
+			   check, and it still routes on it. Judged from the others. */
+			var stale = enabled.filter(function (v) { return v.measuredAt && v.staleAfter && now - v.measuredAt > v.staleAfter; });
+			var views = enabled.filter(function (v) { return stale.indexOf(v) < 0; });
+			if (stale.length) {
+				var held = stale[0].status === 'down' ? 'down' + (stale[0].note ? ' (' + stale[0].note + ')' : '') : stale[0].status;
+				var said = nodeNames(stale) + "'s balancer stopped pinging " + ago(stale[0].measuredAt, now)
+					+ ' and still routes on its last verdict, ' + held + '. Restarting ' + (stale[0].config || 'the balancer') + ' on ' + nodeNames(stale) + ' starts its pings again';
+				if (!views.length) return { label: name, state: 'warn', note: said + calls };
+				var rest = verdict(name, views, '');
+				return { label: name, state: rest.state === 'down' ? 'down' : 'warn', note: rest.note + '; ' + said + calls };
+			}
+			return verdict(name, views, calls);
+		});
+		// the address calls go to, which the board narrows Applications and Calls by
+		out.forEach(function (m) { var v = byName[m.label] && byName[m.label][0]; m.peer = hostOf((v && v.uri) || m.label); });
+		return out;
+
+		function verdict(name, views, calls) {
 			var refusing = views.filter(function (v) { return v.status === 'down' && v.refused; });
 			var failing = views.filter(function (v) { return (v.status === 'down' || !v.routable) && !v.refused; });
 			if (failing.length) {
@@ -96,14 +116,16 @@
 			   keeps it so until a ping or a call reaches it: with pinging off and
 			   no call sent there, that "up" was never seen. */
 			if (views.every(function (v) { return v.status === 'unknown' || v.note === 'unchecked'; })) {
-				return { label: name, state: 'none', note: 'never checked: not pinged, no call sent to it' + calls };
+				/* Name the setting that stops the pings, so the reader knows
+				   it is by choice and where to turn them on. */
+				var off = views[0].pingOff, cfg = views[0].config || 'the balancer';
+				var why = off === 'health.pingEnabled' ? cfg + ' pings nothing (its health.pingEnabled is off)'
+					: off ? 'its pings are off (' + cfg + ' ' + off + ')' : 'not pinged';
+				return { label: name, state: 'none', note: 'never checked: ' + why + ', no call sent to it' + calls };
 			}
 			var rtt = views.map(function (v) { return v.rttMs; }).filter(function (r) { return r != null && r >= 0; });
 			return { label: name, state: 'up', note: (rtt.length ? 'pings ' + Math.max.apply(null, rtt) + ' ms' : 'answering') + calls };
-		});
-		// the address calls go to, which the board narrows Applications and Calls by
-		out.forEach(function (m) { var v = byName[m.label] && byName[m.label][0]; m.peer = hostOf((v && v.uri) || m.label); });
-		return out;
+		}
 	}
 
 	/* How long a refusal keeps calls away: the Retry-After it asked for, or,

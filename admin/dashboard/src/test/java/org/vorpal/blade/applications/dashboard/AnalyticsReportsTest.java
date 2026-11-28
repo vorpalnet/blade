@@ -464,8 +464,8 @@ class AnalyticsReportsTest {
 	void publishingSetsDroppedEventsBesideWhatArrived() {
 		AnalyticsReports.Table t = run("health.publishing");
 		assertEquals(Arrays.asList("application", "invites received", "calls recorded", "events published",
-				"publishes failed", "sip errors", "restarts", "sessions held", "last sample", "mean send ms"), t.columns);
-		assertEquals(Arrays.asList("meetings", 6L, 1L, 52L, 3L, 1L, 1L, 2L, "2026-10-03 10:01:00", 0.5), t.rows.get(0),
+				"publishes failed", "sip errors", "restarts", "sessions held", "last sample", "mean send ms", "usual send ms"), t.columns);
+		assertEquals(Arrays.asList("meetings", 6L, 1L, 52L, 3L, 1L, 1L, 2L, "2026-10-03 10:01:00", 0.5), t.rows.get(0).subList(0, 10),
 				"most failures first; sessions held as of the latest sample; 20 ms over 40 sends");
 		assertEquals(null, t.rows.get(1).get(9), "a framework that does not time its sends");
 		assertEquals(Arrays.asList("agent", 2L, 2L, 8L, 0L, 0L, 0L, null), t.rows.get(1).subList(0, 8),
@@ -883,5 +883,17 @@ class AnalyticsReportsTest {
 		Object[] a = { "c1", "downstream", "timeout", "BYE", 408, "203.0.113.7:59641", "honeypot", "engine2", null, false };
 		Object[] b = { "c2", "downstream", "timeout", "BYE", 408, "203.0.113.7:63272", "honeypot", "engine2", null, false };
 		assertEquals(AnalyticsReports.causeKey(a), AnalyticsReports.causeKey(b), "one cause for one caller");
+	}
+
+	/// The rig's test call, 2026-11-28 11:48:02 UTC: WATCH at 0.603, acoustic 0.979
+	/// adding 3.828 log-odds, the others 0.24 or less.
+	@Test
+	void aRiskAssessmentSaysItsBandWhatRaisedItAndWhatTheBandMeans() {
+		String d = AnalyticsReports.riskDetail(new Object[] { "e1", "WATCH", 0.603, 0.979, 3.828, 0.574, 0.24, 0.55, 0.24,
+				0.5, 0.0 });
+		assertEquals("WATCH, score 0.60, raised most by acoustic 0.98 (the synthetic-voice detector)."
+				+ " WATCH is worth a look, one band below SUSPECT; only SUSPECT flags and holds a call", d);
+		assertEquals("CLEAR, score 0.01, raised most by provenance 0.55", AnalyticsReports.riskDetail(
+				new Object[] { "e2", "CLEAR", 0.013, 0.289, -0.902, 0.574, 0.24, 0.55, 0.25, 0.5, 0.0 }));
 	}
 }

@@ -42,11 +42,15 @@ public class OpsServlet extends HttpServlet {
 		// the bus only once a day: the feed's copy of a raise is left out.
 		com.fasterxml.jackson.databind.node.ArrayNode problems = MAPPER.createArrayNode();
 		out.path("problems").forEach(p -> {
-			if (!p.path("key").asText("").startsWith("cert:")) {
+			String key = p.path("key").asText("");
+			boolean ours = "blade-dashboard".equals(p.path("application").asText()) && RaisedProblems.owns(key);
+			if (!key.startsWith("cert:") && !ours) {
 				problems.add(p);
 			}
 		});
 		problems.addAll(Certificates.open());
+		// the platform problems this dashboard keeps on record, live across its restarts
+		problems.addAll(RaisedProblems.open());
 		out.set("problems", problems);
 		out.set("queuedNow", queuedNow());
 		out.set("remotesDown", remotesDown());

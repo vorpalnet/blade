@@ -15,9 +15,10 @@ import java.util.Map;
 /// minute is a fact that stays true, so it can be stored and summed over any
 /// window afterwards.
 ///
-/// **The first look publishes nothing.** It sets the baseline. Publishing the
+/// **The first look publishes no counts.** It sets the baseline. Publishing the
 /// totals instead would count again everything a previous dashboard instance
-/// already recorded, every time this one starts.
+/// already recorded, every time this one starts. A source that started within
+/// [#FRESH_MS] of it is said to have restarted, with zero counts.
 ///
 /// **A restart is seen, not guessed at.** When the source's start (now less
 /// its uptime) moves later, its uptime goes down, or any counter does, the
@@ -36,6 +37,13 @@ final class AppSampler {
 	/// How much later a source's start may read, look to look, without a
 	/// restart: its uptime and this look's clock are not read at one instant.
 	static final long START_SLACK_MS = 5_000L;
+
+	/// How young a source may be at this sampler's first look and still count as
+	/// restarted. The rig, 2026-11-28: the Configurator was redeployed at 11:51 and the
+	/// dashboard 30 s later; the new dashboard's first look only set a baseline, so
+	/// Changes never showed either restart. Two looks' worth covers the minute the
+	/// old instance last looked and the minute this one took to start.
+	static final long FRESH_MS = 120_000L;
 
 	/// The suffix of a total that may dip without a restart.
 	static final String SUM = "#sum";
@@ -106,6 +114,14 @@ final class AppSampler {
 		String key = app + '\u0000' + node;
 		Seen previous = last.put(key, new Seen(now, uptime, new HashMap<>(totals)));
 		if (previous == null) {
+			// Started within [#FRESH_MS] of this first look: it restarted while no
+			// dashboard was looking. Said, with no counts, so nothing a previous
+			// instance recorded is counted again.
+			if (uptime >= 0 && uptime <= FRESH_MS) {
+				Map<String, Long> none = new LinkedHashMap<>();
+				totals.keySet().forEach(k -> none.put(k, 0L));
+				return new Delta(app, node, cluster, Math.round(uptime / 1000.0), none, true);
+			}
 			return null;
 		}
 		// The start moved later: compared as start times, not uptimes, because a

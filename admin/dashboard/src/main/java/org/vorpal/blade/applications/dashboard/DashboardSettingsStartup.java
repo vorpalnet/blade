@@ -74,6 +74,12 @@ public class DashboardSettingsStartup implements ServletContextListener {
 			sampling.cancel(false);
 			sampling = null;
 		}
+		try {
+			CrashRestarts.leaving((javax.management.MBeanServer) new javax.naming.InitialContext()
+					.lookup("java:comp/env/jmx/domainRuntime"), System.currentTimeMillis());
+		} catch (Throwable t) {
+			CrashRestarts.leaving(null, System.currentTimeMillis());
+		}
 		Notifier.shutdown();
 		Analytics.applicationStop();
 		if (ops != null) {

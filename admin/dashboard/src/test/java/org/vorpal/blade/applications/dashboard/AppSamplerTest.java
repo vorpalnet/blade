@@ -192,4 +192,18 @@ class AppSamplerTest {
 		assertFalse(data.has("timings"));
 		assertFalse(data.has("activeAppSessions"), "no reading for a non-SIP application, not a zero");
 	}
+
+	/// The rig, 2026-11-28 11:51: the Configurator redeployed, then the dashboard 30 s
+	/// later. The new dashboard's first look saw the Configurator 90 s old and itself
+	/// 60 s old: both restarted unseen. Said, with no counts; an old source is not.
+	@Test
+	void aSourceYoungerThanTwoLooksAtTheFirstLookRestartedUnseen() {
+		AppSampler s = new AppSampler();
+		AppSampler.Delta d = s.observe("blade-configurator", "AdminServer", null, 1_000_000, 90_000, totals(7, 0, 3, 0));
+		assertTrue(d.restarted);
+		assertTrue(d.counts.values().stream().allMatch(v -> v == 0L), "nothing counted twice: " + d.counts);
+		assertEquals(90, d.seconds);
+		assertNull(s.observe("blade-catalog", "AdminServer", null, 1_000_000, 600_000, totals(7, 0, 3, 0)),
+				"running before: the first look only sets its baseline");
+	}
 }

@@ -1887,16 +1887,13 @@ public class AnalyticsReports {
 		// How long a send held the publishing thread, from the framework's
 		// `events.publish.time`: near 0 while the broker keeps up. An older
 		// framework does not time its sends, so the column is empty for it.
-		Map<String, Double> sendMs = new HashMap<>();
-		for (Object[] r : this.<Object[]>samples(em, "SELECT t.application, SUM(t.recordings), SUM(t.sumMillis) "
-				+ "FROM TimingRow t WHERE " + sampled("t", f) + " AND t.timing = 'events.publish.time' "
-				+ "GROUP BY t.application", f)) {
-			if (num(r[1]) > 0) {
-				sendMs.put(label(r[0]), round((double) num(r[2]) / num(r[1])));
-			}
-		}
+		Map<String, Double> sendMs = meanSendMs(em, f);
+		// The same over the week before: a send waits for the JMS store to write
+		// the event, so each host has its own steady time (about 2 ms on the rig,
+		// 2026-11-28), and slow is slower than that, not slower than a fixed line.
+		Map<String, Double> usualMs = meanSendMs(em, f.window(new Date(f.since().getTime() - 7L * 86_400_000L), f.since()));
 		Table t = new Table("application", "invites received", "calls recorded", "events published", "publishes failed",
-				"sip errors", "restarts", "sessions held", "last sample", "mean send ms");
+				"sip errors", "restarts", "sessions held", "last sample", "mean send ms", "usual send ms");
 		for (Object[] r : rows) {
 			String app = label(r[0]);
 			Long held = null;
@@ -1906,9 +1903,22 @@ public class AnalyticsReports {
 				}
 			}
 			t.row(app, num(r[1]), recorded.getOrDefault(app, 0L), num(r[2]), num(r[3]), num(r[4]),
-					restarts.getOrDefault(app, 0L), held, stamp(r[6], f), sendMs.get(app));
+					restarts.getOrDefault(app, 0L), held, stamp(r[6], f), sendMs.get(app), usualMs.get(app));
 		}
 		return t;
+	}
+
+	/// Each application's mean `events.publish.time` in the window, in ms.
+	private Map<String, Double> meanSendMs(EntityManager em, Filter f) {
+		Map<String, Double> out = new HashMap<>();
+		for (Object[] r : this.<Object[]>samples(em, "SELECT t.application, SUM(t.recordings), SUM(t.sumMillis) "
+				+ "FROM TimingRow t WHERE " + sampled("t", f) + " AND t.timing = 'events.publish.time' "
+				+ "GROUP BY t.application", f)) {
+			if (num(r[1]) > 0) {
+				out.put(label(r[0]), round((double) num(r[2]) / num(r[1])));
+			}
+		}
+		return out;
 	}
 
 	/// When analytics last stored an event, and how many it stored in the
@@ -2281,14 +2291,25 @@ public class AnalyticsReports {
 			return t;
 		}
 		// the board's lists name a call by its X-Vorpal-ID; the events also carry the container's call id
-		TypedQuery<Object[]> q = em.createQuery("SELECT e.occurredAt, e.eventType, e.application, e.callId FROM EventRow e"
+		TypedQuery<Object[]> q = em.createQuery("SELECT e.occurredAt, e.eventType, e.application, e.callId, e.eventId FROM EventRow e"
 				+ where("e", "e.occurredAt", f) + " AND (e.callId = :call OR e.vorpalId = :call) ORDER BY e.occurredAt", Object[].class);
 		bind(q, f, true);
 		q.setParameter("call", f.call);
+		// each risk assessment in words: its band, its score and the signal that raised it
+		Map<String, String> risk = new HashMap<>();
+		TypedQuery<Object[]> rq = em.createQuery("SELECT r.eventId, r.riskBand, r.riskScore, r.signalAcoustic,"
+				+ " r.contributionAcoustic, r.signalSignaling, r.contributionSignaling, r.signalProvenance,"
+				+ " r.contributionProvenance, r.signalBehavior, r.contributionBehavior FROM RiskRow r"
+				+ where("r", "r.assessedAt", f) + " AND (r.callId = :call OR r.vorpalId = :call)", Object[].class);
+		bind(rq, f, true);
+		rq.setParameter("call", f.call);
+		for (Object[] r : rq.getResultList()) {
+			risk.put((String) r[0], riskDetail(r));
+		}
 		List<Object[]> rows = new ArrayList<>();
 		Set<String> ids = new HashSet<>(Collections.singleton(f.call));
 		for (Object[] r : q.getResultList()) {
-			rows.add(new Object[] { r[0], r[1], r[2], null });
+			rows.add(new Object[] { r[0], r[1], r[2], risk.get((String) r[4]) });
 			if (r[3] != null) {
 				ids.add((String) r[3]);
 			}
@@ -2304,6 +2325,52 @@ public class AnalyticsReports {
 			t.row(instant(r[0]).getTime(), r[1], r[2], r[3]);
 		}
 		return t;
+	}
+
+	/// One risk assessment in words: its band and score, the signal that added the
+	/// most and its reading, and what the band means. `r` is `eventId, band, score`,
+	/// then each signal's reading and contribution: acoustic, signaling, provenance,
+	/// behavior.
+	///
+	/// The rig, 2026-11-28: a test call's worst band read WATCH with nothing to say
+	/// why; its third assessment scored 0.60, acoustic 0.98 adding 3.8 of it.
+	static String riskDetail(Object[] r) {
+		String[] names = { "acoustic", "signaling", "provenance", "behavior" };
+		int top = -1;
+		double most = 0;
+		for (int i = 0; i < 4; i++) {
+			Object c = r[4 + 2 * i];
+			if (c instanceof Number && ((Number) c).doubleValue() > most) {
+				most = ((Number) c).doubleValue();
+				top = i;
+			}
+		}
+		String band = label(r[1]);
+		StringBuilder b = new StringBuilder(band);
+		if (r[2] instanceof Number) {
+			b.append(String.format(java.util.Locale.ROOT, ", score %.2f", ((Number) r[2]).doubleValue()));
+		}
+		if (top >= 0) {
+			Object reading = r[3 + 2 * top];
+			b.append(", raised most by ").append(names[top]);
+			if (reading instanceof Number) {
+				b.append(String.format(java.util.Locale.ROOT, " %.2f", ((Number) reading).doubleValue()));
+			}
+			if (top == 0) {
+				b.append(" (the synthetic-voice detector)");
+			}
+		}
+		switch (band) {
+		case "WATCH":
+			b.append(". WATCH is worth a look, one band below SUSPECT; only SUSPECT flags and holds a call");
+			break;
+		case "SUSPECT":
+			b.append(". SUSPECT flags the call and holds it");
+			break;
+		default:
+			break;
+		}
+		return b.toString();
 	}
 
 	/// The cause a [#traced] row names: whose fault, what was found, about

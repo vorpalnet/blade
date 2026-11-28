@@ -30,7 +30,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// admin's choice; no such task makes it a crash, whose time is kept. A
 /// restart with no crash beside it was somebody's choice, and the board
 /// counts it as working. A start through Node Manager directly, with no
-/// AdminServer involved, leaves no task and reads as a crash.
+/// AdminServer involved, leaves no task and reads as a crash, unless an
+/// admin's shutdown of that server is on record. The AdminServer's own restart
+/// leaves no task on any server: [#leaving] notes that it left in order, which
+/// a crash never does.
 ///
 /// Kept in `servers/<this server>/data/blade-dashboard/restarts.json` beside
 /// the domain's other server data, so a redeploy of the dashboard keeps it.
@@ -44,8 +47,9 @@ final class CrashRestarts {
 	/// How many crash times are kept per server, newest last.
 	static final int KEEP = 50;
 
-	/// `{ "since": ms, "checkedAt": ms, "servers": { name: { "activated": ms, "crashes": [ms, ...], "stopped": ms } } }`,
-	/// `stopped` while a server an admin shut down has not started again.
+	/// `{ "since": ms, "checkedAt": ms, "servers": { name: { "activated": ms, "crashes": [ms, ...], "stopped": ms, "leftInOrder": ms } } }`,
+	/// `stopped` while a server an admin shut down has not started again,
+	/// `leftInOrder` on this server from [#leaving] until its next reading.
 	private static volatile ObjectNode state;
 
 	private CrashRestarts() {
@@ -80,6 +84,26 @@ final class CrashRestarts {
 		}
 		// the reading time is kept with the record, so an admin's start is matched after a redeploy too
 		s.put("checkedAt", now);
+		save(s);
+	}
+
+	/// The dashboard is being undeployed, or its server is shutting down in
+	/// order: one last reading, while this server still holds the lifecycle
+	/// tasks that explain a restart, and a note that this server left in
+	/// order. A crash never runs this, so a restart of this server with the
+	/// note beside it was somebody's choice ([#observe]).
+	///
+	/// The rig, 2026-11-27: `systemctl restart weblogic` restarted the
+	/// AdminServer half a minute after an admin's WLST restart of engine2. The
+	/// AdminServer leaves no lifecycle task for its own restart, and engine2's
+	/// start task went with the old AdminServer, so the board said both had
+	/// failed and Node Manager restarted them.
+	static synchronized void leaving(MBeanServer dr, long now) {
+		if (dr != null) {
+			check(dr, now);
+		}
+		ObjectNode s = load();
+		s.with("servers").with(System.getProperty("weblogic.Name", "AdminServer")).put("leftInOrder", now);
 		save(s);
 	}
 
@@ -149,11 +173,16 @@ final class CrashRestarts {
 			return true;
 		}
 		if (activated == one.path("activated").asLong()) {
+			// still the same run: an orderly exit noted was the dashboard's own redeploy
+			one.remove("leftInOrder");
 			return false;
 		}
+		// an admin's shutdown on record, or this server leaving in order ([#leaving]), was a choice
+		boolean chosen = byAdmin || one.has("stopped") || one.has("leftInOrder");
 		one.put("activated", activated);
 		one.remove("stopped"); // it runs again: whatever stopped it is over
-		if (!byAdmin) {
+		one.remove("leftInOrder");
+		if (!chosen) {
 			ArrayNode crashes = one.withArray("crashes");
 			crashes.add(activated);
 			while (crashes.size() > KEEP) {

@@ -1,10 +1,8 @@
 package org.vorpal.blade.applications.dashboard;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -14,7 +12,6 @@ import java.util.regex.Pattern;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
-import org.vorpal.blade.framework.v3.events.Problems;
 
 /// What a stuck thread is doing, not only that one is. WebLogic marks a thread
 /// stuck when one request has held it past `StuckThreadMaxTime` and names it
@@ -32,8 +29,6 @@ final class StuckThreads {
 	private static final Pattern PLUMBING = Pattern.compile("^(java\\.|javax\\.|jdk\\.|sun\\.|com\\.sun\\.|weblogic\\.work\\.)");
 	private static final Pattern ELAPSED = Pattern.compile("elapsed=([0-9.]+)s");
 
-	/// Per server, the stuck threads raised and not yet cleared.
-	private static final Map<String, Set<String>> RAISED = new HashMap<>();
 
 	private StuckThreads() {
 	}
@@ -103,16 +98,16 @@ final class StuckThreads {
 					for (Stuck s : dump == null ? new ArrayList<Stuck>() : parse(String.valueOf(dump))) {
 						String key = "stuck:" + server + ":" + s.name;
 						now.add(key);
-						if (RAISED.computeIfAbsent(server, k -> new HashSet<>()).add(key)) {
-							Problems.raise(key, s.summary(server), "/blade/logs/logs.html?server=" + server + "&q=BEA-000337");
+						if (!RaisedProblems.owns(key)) {
+							RaisedProblems.raise(key, s.summary(server), "/blade/logs/logs.html?server=" + server + "&q=BEA-000337");
 						}
 					}
 				}
-				Set<String> was = RAISED.getOrDefault(server, new HashSet<>());
-				for (String key : new ArrayList<>(was)) {
+				// every stuck thread on record for this server that is free now,
+				// freed while the dashboard was down too
+				for (String key : RaisedProblems.keys("stuck:" + server + ":")) {
 					if (!now.contains(key)) {
-						was.remove(key);
-						Problems.clear(key);
+						RaisedProblems.clear(key);
 					}
 				}
 			}

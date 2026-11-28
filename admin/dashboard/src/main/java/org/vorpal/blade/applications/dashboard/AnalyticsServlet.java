@@ -173,6 +173,10 @@ public class AnalyticsServlet extends HttpServlet {
 			result.put("columns", hit.table.columns);
 			result.put("rows", hit.table.rows);
 			result.put("asOf", hit.asOf);
+			if ("ops.trunks".equals(name)) {
+				// whether each trunk registers at all, which its last event cannot say
+				result.put("styles", GatewayStyles.read(java.nio.file.Paths.get("config/custom/vorpal/gateway.json")));
+			}
 			out.put(name, result);
 		}
 		prune(ttl);

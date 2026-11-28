@@ -163,6 +163,41 @@ class NetworkMapTest {
 		assertTrue(site(m, "lab").path("roles").toString().contains("downstream"));
 	}
 
+	/// The rig, 2026-11-28: proxy-balancer's `busy` names site `dc-east` and
+	/// its URI names engine1, an address the cluster site claims. It was
+	/// listed at both; it belongs only to the site its balancer names.
+	@Test
+	void anEndpointIsAtTheSiteItsBalancerNamesNotAlsoWhereItsAddressIs() throws Exception {
+		JsonNode view = MAPPER.readTree("{\"server\":\"engine1\",\"health\":{\"pingEnabled\":false,\"sites\":{"
+				+ "\"dc-east\":{\"label\":\"Eastern DC\",\"lat\":39.0,\"lon\":-77.5},"
+				+ "\"lab\":{\"label\":\"Lab\"}},"
+				+ "\"plans\":{\"busy.balancer\":[{\"endpoints\":["
+				+ "{\"name\":\"busy\",\"uri\":\"sip:10.1.1.124:5060\",\"site\":\"dc-east\",\"status\":\"up\",\"enabled\":true,\"note\":\"unchecked\"},"
+				+ "{\"name\":\"silent\",\"uri\":\"sip:10.1.1.124:5070\",\"site\":\"lab\",\"status\":\"up\",\"enabled\":true,\"note\":\"unchecked\"}"
+				+ "]}]}}}");
+		ObjectNode m = map(Arrays.asList(view), null, null, null);
+
+		assertEquals("busy", site(m, "dc-east").path("endpoints").get(0).path("name").asText());
+		List<String> atCluster = new ArrayList<>();
+		site(m, "dc").path("endpoints").forEach(e -> atCluster.add(e.path("name").asText()));
+		assertEquals(Arrays.asList("silent"), atCluster,
+				"busy only where its balancer puts it; silent's lab is not on the map, so its address places it");
+		assertEquals("health.pingEnabled", site(m, "dc-east").path("endpoints").get(0).path("pingOff").asText(),
+				"the balancer's switch is what keeps its pings away");
+	}
+
+	@Test
+	void anEndpointWhosePingIsOffSaysWhichSetting() throws Exception {
+		JsonNode view = MAPPER.readTree("{\"server\":\"engine1\",\"health\":{\"pingEnabled\":true,"
+				+ "\"plans\":{\"*\":[{\"endpoints\":["
+				+ "{\"name\":\"pbx1\",\"uri\":\"sip:pbx.example.com\",\"ping\":false,\"status\":\"up\",\"enabled\":true},"
+				+ "{\"name\":\"pbx2\",\"uri\":\"sip:pbx.example.com:5070\",\"status\":\"up\",\"enabled\":true}"
+				+ "]}]}}}");
+		JsonNode eps = site(map(Arrays.asList(view), null, null, null), "pbx").path("endpoints");
+		assertEquals("endpoints.pbx1.ping", eps.get(0).path("pingOff").asText());
+		assertFalse(eps.get(1).has("pingOff"), "pinged, or a balancer too old to say");
+	}
+
 	@Test
 	void anEndpointCarriesItsRefusalBackOffAndCallsAndOneNoSiteClaimsIsListedUnplaced() throws Exception {
 		JsonNode view = MAPPER.readTree("{\"server\":\"engine0\",\"health\":{\"sites\":{"
@@ -221,5 +256,16 @@ class NetworkMapTest {
 		JsonNode lost = m.path("unplaced").path("remotes");
 		assertEquals(1, lost.size(), "an unclaimed remote is listed only when it has failed");
 		assertEquals("login.example.org", lost.get(0).path("remote").asText());
+	}
+
+	/// The rig, 2026-11-27: engine2's ping cycle stopped at 18:11:49; its
+	/// newest check of any endpoint is the measure of how old its verdicts are.
+	@Test
+	void anEnginesNewestCheckIsWhenItLastMeasured() throws Exception {
+		JsonNode view = MAPPER.readTree("{\"server\":\"engine2\",\"health\":{\"pingInterval\":10,\"plans\":{\"p\":[{\"endpoints\":["
+				+ "{\"name\":\"engine1\",\"status\":\"down\",\"lastChecked\":1000},"
+				+ "{\"name\":\"engine2\",\"status\":\"up\",\"lastChecked\":1500},"
+				+ "{\"name\":\"blade5\",\"status\":\"up\"}]}]}}}");
+		assertEquals(1500, NetworkMap.measuredAt(view));
 	}
 }

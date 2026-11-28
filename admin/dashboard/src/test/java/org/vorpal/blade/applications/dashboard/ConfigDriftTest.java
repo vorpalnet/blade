@@ -53,4 +53,17 @@ class ConfigDriftTest {
 		assertEquals("differs at s", diff(l, "{\"s\":[{\"id\":\"ani\",\"attribute\":\"From\"},{\"id\":\"ani\",\"attribute\":\"P-Asserted-Identity\"}]}"),
 				"the order of a repeated id is the order they are tried");
 	}
+
+	/// crud on the rig, 2026-11-27: the file lists the pipeline with ids, the
+	/// running application holds it as a map by id. Same values, no drift.
+	@Test
+	void aListKeyedByIdThatRunsAsAMapIsTheSame() throws Exception {
+		String file = "{\"pipeline\":[{\"type\":\"sip\",\"id\":\"sip\",\"selectors\":[{\"id\":\"demoHost\",\"pattern\":\"p\"}]},"
+				+ "{\"type\":\"table\",\"id\":\"rule-selection\",\"tables\":[{\"match\":\"hash\"}]}]}";
+		String running = "{\"pipeline\":{\"sip\":{\"type\":\"sip\",\"selectors\":[{\"id\":\"demoHost\",\"pattern\":\"p\"}]},"
+				+ "\"rule-selection\":{\"type\":\"table\",\"tables\":[{\"match\":\"hash\"}]}}}";
+		assertNull(diff(file, running));
+		assertEquals("differs at pipeline", diff(file, running.replace("\"hash\"", "\"prefix\"")));
+		assertEquals("differs at pipeline", diff(file, "{\"pipeline\":{\"sip\":{\"type\":\"sip\"}}}"));
+	}
 }

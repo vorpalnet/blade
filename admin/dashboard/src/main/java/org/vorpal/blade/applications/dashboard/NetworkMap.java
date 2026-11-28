@@ -33,7 +33,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 ///   durable subscription's consumer and backlog, and the error queue.
 /// - `endpoints`: the proxy balancer's endpoints at the site, each as every
 ///   engine sees it (its OPTIONS pings and 503s). An endpoint is at the site
-///   its balancer `site` names, or whose URI matches the site's addresses.
+///   its balancer `site` names when that site is on the map, else at the
+///   site whose addresses match its URI.
 /// - `trunks`: gateways whose registration with a registrar at the site is
 ///   failing now.
 /// - `inbound` (an inbound site only): calls whose first INVITE came from the
@@ -116,7 +117,7 @@ final class NetworkMap {
 					rs.add(remotes.get(i));
 				}
 			}
-			endpoints(site, balancer, s.putArray("endpoints"), endpointClaimed);
+			endpoints(site, sites, balancer, s.putArray("endpoints"), endpointClaimed);
 			trunks(site, trunksFailing, s.putArray("trunks"));
 			if (site.has("inbound") && origins != null) {
 				inbound(site, origins, s.putObject("inbound"), originClaimed);
@@ -205,12 +206,18 @@ final class NetworkMap {
 		}
 	}
 
-	private static void endpoints(NetworkSite site, List<JsonNode> balancer, ArrayNode out, java.util.Set<String> claimed) {
+	/// An endpoint whose balancer names a site on the map is at that site
+	/// only; the address match places the rest. Both at once listed each of
+	/// the rig's test endpoints twice, 2026-11-28: `busy` at `dc-east`, which
+	/// its balancer names, and again at Ashburn, whose engine its URI names.
+	private static void endpoints(NetworkSite site, List<NetworkSite> sites, List<JsonNode> balancer, ArrayNode out,
+			java.util.Set<String> claimed) {
 		for (JsonNode view : balancer) {
 			Map<String, JsonNode> seen = new LinkedHashMap<>();
 			eachEndpoint(view, ep -> {
-				boolean here = site.getName() != null && site.getName().equalsIgnoreCase(ep.path("site").asText(null))
-						|| claims(site, ep.path("uri").asText(null));
+				String named = ep.path("site").asText(null);
+				boolean onMap = named != null && sites.stream().anyMatch(o -> named.equalsIgnoreCase(o.getName()));
+				boolean here = onMap ? named.equalsIgnoreCase(site.getName()) : claims(site, ep.path("uri").asText(null));
 				if (here) {
 					seen.putIfAbsent(ep.path("name").asText(), ep);
 				}
@@ -245,7 +252,8 @@ final class NetworkMap {
 	/// the calls it was offered on that engine. `config` and `fix` say where
 	/// in the balancer's settings its place is set: its site, when the
 	/// balancer names that site (it then needs `lat` and `lon`), else the
-	/// endpoint itself (it needs a `site`).
+	/// endpoint itself (it needs a `site`). `pingOff` names the setting that
+	/// stops its pings, when one does.
 	private static void endpoint(JsonNode ep, JsonNode view, ObjectNode e) {
 		e.put("name", ep.path("name").asText());
 		e.put("uri", ep.path("uri").asText(null));
@@ -258,6 +266,14 @@ final class NetworkMap {
 		e.put("status", ep.path("status").asText("unknown"));
 		e.put("routable", ep.path("routable").asBoolean(true));
 		e.put("enabled", ep.path("enabled").asBoolean(true));
+		// Which setting keeps pings away, so "never checked" can say why: the
+		// balancer's own switch, or the endpoint's. A balancer built before
+		// 2026-11-28 does not publish the endpoint's.
+		if (!view.path("health").path("pingEnabled").asBoolean(true)) {
+			e.put("pingOff", "health.pingEnabled");
+		} else if (!ep.path("ping").asBoolean(true)) {
+			e.put("pingOff", "endpoints." + ep.path("name").asText() + ".ping");
+		}
 		if (ep.hasNonNull("note")) {
 			e.put("note", ep.path("note").asText());
 		}
@@ -275,6 +291,25 @@ final class NetworkMap {
 				e.put(counter, ep.path(counter).asLong());
 			}
 		}
+		long measured = measuredAt(view);
+		int interval = view.path("health").path("pingInterval").asInt(0);
+		if (measured > 0 && interval > 0 && view.path("health").path("pingEnabled").asBoolean(true)) {
+			e.put("measuredAt", measured);
+			e.put("staleAfter", 3L * interval * 1000L);
+		}
+	}
+
+	/// When this engine's balancer last checked any endpoint: its ping cycle,
+	/// while it runs, checks one every interval. Older than three intervals,
+	/// the cycle has stopped and every verdict the engine holds is that old.
+	///
+	/// The rig, 2026-11-27: engine2's ping timer moved to engine1 when engine1
+	/// rejoined the cluster and died there; engine2 kept "engine1 down (OPTIONS
+	/// 408)" from the outage, which the board went on showing as live.
+	static long measuredAt(JsonNode view) {
+		long[] newest = { 0L };
+		eachEndpoint(view, ep -> newest[0] = Math.max(newest[0], ep.path("lastChecked").asLong(0)));
+		return newest[0];
 	}
 
 	private static void trunks(NetworkSite site, JsonNode trunksFailing, ArrayNode out) {

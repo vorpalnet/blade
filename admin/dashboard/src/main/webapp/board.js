@@ -1223,6 +1223,14 @@
 		return s < 90 ? s + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
 	}
 
+	/* The send time the applications that sent this hour usually take, as
+	   ", about 2 ms a send as usual", from the busiest one. */
+	function usualSaid(rows) {
+		var col = lastBus.publishing.columns, pi = col.indexOf('events published'), mi = col.indexOf('mean send ms');
+		var top = rows.slice().sort(function (a, b) { return (b[pi] || 0) - (a[pi] || 0); })[0];
+		return top ? ' (' + top[0] + ' ' + top[mi] + ' ms a send, the JMS store writing each event)' : '';
+	}
+
 	function busDelete(which) {
 		return fetch('bus?delete=' + encodeURIComponent(which), { method: 'POST', credentials: 'same-origin',
 			headers: { 'X-Blade-Board': '1' } }).then(function (r) { return r.json(); }).then(function (j) {
@@ -1296,7 +1304,7 @@
 		var pub = lastBus.publishing;
 		if (pub && pub.rows) {
 			var pc = function (n) { return pub.columns.indexOf(n); };
-			var total = 0, refused = 0, slow = [];
+			var total = 0, refused = 0, slow = [], steady = [];
 			pub.rows.forEach(function (r) {
 				total += r[pc('events published')] || 0;
 				refused += r[pc('publishes failed')] || 0;
@@ -1304,18 +1312,28 @@
 				   first sends after a start open its connection to the bus, so a
 				   mean over a handful of them read 1–2 ms for 28 applications at
 				   once after a redeploy. A refusal always counts. */
-				if ((r[pc('publishes failed')] || 0) > 0 || ((r[pc('events published')] || 0) >= 20 && (r[pc('mean send ms')] || 0) >= 1)) slow.push(r);
+				/* Slow against the application's own week, not a fixed line: a
+				   send waits for the JMS store to write the event, about 2 ms on
+				   the rig (2026-11-28), and a fixed 1 ms called every call slow.
+				   With no week on record, 1 ms is still the line. */
+				var ms = r[pc('mean send ms')] || 0, usual = r[pc('usual send ms')];
+				if ((r[pc('publishes failed')] || 0) > 0 || ((r[pc('events published')] || 0) >= 20 && ms >= Math.max(1, usual ? 2 * usual : 0))) slow.push(r);
+				if ((r[pc('events published')] || 0) > 0 && r[pc('mean send ms')] != null) steady.push(r);
 			});
 			var pl = el('p', 'bus__line' + (slow.length ? ' bus__line--bad' : ''));
 			pl.appendChild(el('span', 'bus__word', refused ? 'REFUSED' : slow.length ? 'SLOW' : 'PUBLISHING'));
 			pl.appendChild(document.createTextNode(C.fmt(total) + ' events published in the last hour by ' + pub.rows.length
 				+ (pub.rows.length === 1 ? ' application' : ' applications') + (refused ? ', ' + C.fmt(refused) + ' refused by the bus (each one lost)' : '')
-				+ (slow.length ? '' : '; no application slow to send (under 1 ms on average over 20 sends or more).')));
-			pl.title = 'A send holds the publishing thread, for a call event the SIP container\'s. Under 1 ms means the broker keeps up; applications built before sends were timed show no time.';
+				+ (slow.length ? '. Those listed took twice their usual time per send or more (their last 7 days; 1 ms when there is no week'
+					+ ' on record), over 20 sends or more: a send holds the thread that publishes, for a call event the SIP container\'s.'
+					+ ' Just after an application starts, its first sends open the connection and read slow; slow sends that last are'
+					+ ' the broker falling behind.'
+					: '; no application slower to send than usual' + usualSaid(steady) + '.')));
+			pl.title = 'A send holds the publishing thread, for a call event the SIP container\'s, until the JMS store has written the event. Applications built before sends were timed show no time.';
 			if (refused || slow.length || statusShowAll) box.appendChild(pl); else said.push('publishing keeps up');
 			if (slow.length) {
 				var st2 = el('table', 'bus__table'), sh = el('tr');
-				['application', 'published', 'refused', 'mean send'].forEach(function (h, i) { sh.appendChild(el('th', i ? 'num' : '', h)); });
+				['application', 'published', 'refused', 'mean send', 'usual'].forEach(function (h, i) { sh.appendChild(el('th', i ? 'num' : '', h)); });
 				st2.appendChild(el('thead')).appendChild(sh);
 				var sb = st2.appendChild(el('tbody'));
 				slow.forEach(function (r) {
@@ -1325,6 +1343,8 @@
 					tr.appendChild(el('td', 'num', C.fmt(r[pc('publishes failed')])));
 					var ms = r[pc('mean send ms')];
 					tr.appendChild(el('td', 'num', ms == null ? 'n/a' : ms + ' ms'));
+					var us = r[pc('usual send ms')];
+					tr.appendChild(el('td', 'num', us == null ? 'n/a' : us + ' ms'));
 					var app = r[pc('application')], aon = state.app === app;
 					C.pickRow(tr, aon, aon ? 'every application again' : 'Calls for ' + app + ' only', function () { choose({ app: aon ? null : app }); });
 				});
@@ -1553,7 +1573,11 @@
 					+ (s.metaspaceMax ? ' of a ' + mb(s.metaspaceMax) + ' ceiling (' + Math.round(s.metaspace * 100 / s.metaspaceMax) + '%' + (s.nearCeiling ? ', past ' + lastApps.ceilingPercent + '%' : '') + ')' : '')
 					+ (grew > 0 ? ', up ' + grew + '% from ' + mb(s.metaspaceFirstSeen) + (s.baselineFrom === 'sample' ? ' in its first recorded sample since it started' : ' when the dashboard first saw it') : '') : '')
 				+ (s.classesLoaded != null ? ' · ' + C.fmt(s.classesLoaded) + ' classes loaded' : '')
-				+ (s.startedAt ? ' · up since ' + dayText(s.startedAt) + ' ' + clockText(s.startedAt) : '')));
+				+ (s.startedAt ? ' · up since ' + dayText(s.startedAt) + ' ' + clockText(s.startedAt) : '')
+				+ (s.restart ? '. Each redeploy loads its application\'s classes again and only a restart frees the old copies; '
+					+ (!s.metaspaceMax ? 'with no ceiling set, it grows until the machine runs out of memory.'
+						: s.nearCeiling ? 'at the ceiling the server fails the next class it loads.'
+						: 'restart it when it is quiet, before the ceiling makes it fail the next class it loads.') : '')));
 			line.title = 'Every redeploy loads an application\'s classes again; copies an old deployment still holds are freed only by a restart. Restart recommended past '
 				+ lastApps.growthPercent + '% growth (dashboard settings: metaspaceGrowthPercent)'
 				+ (s.metaspaceMax ? ', or past ' + lastApps.ceilingPercent + '% of the ceiling, where the server stops loading classes (metaspaceCeilingPercent).' : '.');
@@ -1587,7 +1611,7 @@
 			   intended, built differently, or running another configuration.
 			   One stopped on purpose is said on a line of its own; the rest are
 			   counted, and "show all" lists them. */
-			var meant = [], quiet = 0;
+			var meant = [], quiet = 0, why = [];
 			apps.forEach(function (a) {
 				// a build too old to report its framework cannot be judged, so it is not called different
 				var odd = !!a.framework && fwRelease(a.fw) !== usual, bad = a.state !== 'ACTIVE', drifted = /^differs/.test(a.config || '');
@@ -1596,12 +1620,14 @@
 				var tr = tb.appendChild(el('tr', bad || odd || drifted ? 'bus__row--bad' : ''));
 				tr.appendChild(el('td', '', a.app));
 				tr.appendChild(el('td', 'bus__nowrap', a.state));
-				tr.appendChild(el('td', '', a.fw + (odd ? '  ·  DIFFERS' : '')));
+				tr.appendChild(el('td', '', a.fw + (odd ? '  ·  DIFFERS from ' + usual : '')));
 				tr.appendChild(el('td', '', drifted ? a.config.toUpperCase().replace(/^DIFFERS AT /, 'DIFFERS at ') : (a.config || 'n/a')));
 				tr.title = bad ? 'WebLogic has this application ' + a.state + ' here, not ACTIVE: it takes no calls.'
-					: odd ? 'Built with another framework than most applications on ' + s.server + ' (' + usual + '): a rollout half done.'
-					: drifted ? 'The configuration it runs is not the AdminServer\'s file (' + a.config + '): a push that failed, a file edited by hand, or an application that never reloaded.'
+					: odd ? 'built with framework ' + fwRelease(a.fw) + ', while most applications on ' + s.server + ' run ' + usual
+						+ ': an application left out of the last rollout. Rebuild and redeploy it, or undeploy it if it is no longer used.'
+					: drifted ? 'the configuration it runs is not the AdminServer\'s file (' + a.config + '): a push that failed, a file edited by hand, or an application that never reloaded. Save the file again in the Configurator to push it.'
 					: 'Active.';
+				if (bad || odd || drifted) why.push(a.app + ': ' + tr.title);
 				var on = state.app === a.app && state.server === s.server;
 				C.pickRow(tr, on, on ? 'every application again' : a.app + ' on ' + s.server + ': its traffic, issues and calls',
 					function () { choose(on ? { app: null } : { app: a.app, server: s.server }); });
@@ -1609,6 +1635,8 @@
 			// with its own line hidden, the server's name heads what is listed for it
 			if (!lineShown && (tb.children.length || meant.length)) box.appendChild(el('p', 'busd__head', s.server));
 			if (tb.children.length) box.appendChild(t);
+			// what each listed row means, in words, not only on hover
+			why.forEach(function (w) { box.appendChild(el('p', 'bus__note', w)); });
 			if (meant.length) box.appendChild(el('p', 'bus__note', 'Stopped on purpose on ' + s.server + ': ' + meant.join(', ') + '.'));
 			if (quiet) box.appendChild(el('p', 'bus__note', C.fmt(quiet) + (quiet === 1 ? ' other application runs' : ' other applications run') + ' as intended on ' + s.server + '.'));
 		});
@@ -1998,6 +2026,7 @@
 		fact('trunk', e.trunk);
 		box.appendChild(facts);
 		endpointWhy(box, e, stamp);
+		lockWhy(box, e, flap);
 		if (e.gone && flap) box.appendChild(el('p', 'evd__clears', 'Open until you clear it. The live count started over when this board last restarted, so it shows again here only if it keeps happening.'));
 		else if (e.gone) box.appendChild(el('p', 'evd__clears', 'Never cleared: no clear was recorded, yet the live board does not show it now. Either what raised it went away without clearing it (an endpoint removed from the settings, say), or it has not been raised again since the board last started.'));
 		else if (!e.until) box.appendChild(el('p', 'evd__clears', clearsWhen(e)));
@@ -2027,6 +2056,28 @@
 			}
 		}
 		body.appendChild(box);
+	}
+
+	/* Call-state lock failures (options' overload.locks, or its flap): what
+	   the count is, whether any caller was there to feel it, and the one place
+	   that names the sessions. BLADE's applications log nothing when it
+	   happens (rig, 2026-11-27: increments 30 s apart on idle engines, each
+	   just after edge's timer-driven ping cycle; none in 11 minutes once
+	   edge pinged from PingSchedule's thread). */
+	function lockWhy(box, e, flap) {
+		var subject = flap ? flap.subject : e.key, server = flap ? flap.node : e.node;
+		if (subject !== 'overload.locks') return;
+		var calls = callsNow == null ? null : Number(callsNow), peak = callsPeak == null ? 0 : Number(callsPeak);
+		box.appendChild(el('p', 'evd__clears', 'WebLogic counts every attempt on ' + server + ' to lock a call\'s state while'
+			+ ' another thread holds it (SipPerformanceRuntime LockFailures): a message that arrived mid-transaction and was'
+			+ ' queued again, a timer that fired on a busy call, each retry of a timed wait. It is contention, not lost'
+			+ ' messages. options warns at its settings\' line per minute. '
+			+ (calls == null ? '' : 'Calls up now: ' + C.fmt(calls) + ', ' + (peak ? 'at most ' + C.fmt(peak) : 'none') + ' in the last hour. ')
+			+ (calls === 0 && !peak ? 'No call was up, so no caller felt it. A balancer built before 2026-11-27 contends on its own:'
+				+ ' its OPTIONS pings ran on a SIP timer and every count came just after a ping cycle. A current balancer pings'
+				+ ' from a thread of its own and an idle engine counts none, so redeploy edge and proxy-balancer if they are'
+				+ ' older; if the count keeps climbing after that, only WebLogic\'s SIP call-state debug log names the sessions. '
+				: 'If calls failed or dropped meanwhile, Outcomes shows them. ')));
 	}
 
 	/* What the feed knows beside a Down (OpsFeed.explained): the endpoint's
@@ -2168,7 +2219,10 @@
 		if (!p || p.outcome === 'PUBLISHING' || p.outcome === 'OFF') return [];
 		return [{ type: 'org.vorpal.blade.problem.raised', application: 'blade-dashboard', node: 'AdminServer', key: 'bus:self',
 			summary: 'this dashboard cannot publish to the event bus' + (p.via ? ' via ' + p.via : '')
-				+ ': its server and application samples and the issues it raises are stored nowhere. Its log says why.' }];
+				+ ': its server and application samples and the issues it raises are stored nowhere. '
+				+ (p.outcome === 'NOT_PROVISIONED'
+					? 'It found no bus: the engines that host it were not running, or none hosts it. It tries again every 10 seconds once the engines are up; if this stays, its log names the lookup that failed.'
+					: 'The bus is there and refused it; its log has the error.') }];
 	}
 
 	function liveIssues() {
@@ -2415,10 +2469,33 @@
 			   then the trunk and its server; under it, since when, how often it
 			   registered and failed, its last failure and the registrar. */
 			var box = el('div', 'ops-list');
+			/* The last state published is not always the state now: a gateway
+			   publishes on a change, so a trunk moved to a style that sends no
+			   REGISTER, or on a server shut down, keeps its last word. The
+			   rig, 2026-11-28: flowroute-east-va read "up" two days after its
+			   style became digest, and engine0's trunks read "up" while
+			   engine0 was shut down. With the range ending now, both are said. */
+			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {};
 			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
 				var tstate = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
 				var failure = r[col('last status')] != null || r[col('last reason')] ? trunkFailure(r[col('last status')], r[col('last reason')]) : null;
+				var style = endsNow ? styles[r[col('trunk')]] : null;
+				var live = endsNow && (lastNodes || []).filter(function (x) { return x.server === r[col('server')]; })[0];
+				var off = endsNow && lastNodes && lastNodes.length && (!live || live.state !== 'RUNNING')
+					? (live ? stateWord(live).toLowerCase().replace(/_/g, ' ').replace(/^shutdown/, 'shut down') : 'gone from the domain') : null;
+				var word = flapping ? 'failing often' : tstate === 'registered' ? 'up' : tstate, note = '';
+				if (off) {
+					word = 'server ' + off.replace(/ \(.*\)$/, '');
+					note = ' · ' + r[col('server')] + ' is ' + off + '; this is the last state it published, ' + (tstate === 'registered' ? 'up' : tstate);
+				} else if (endsNow && Object.keys(styles).length && !(r[col('trunk')] in styles)) {
+					word = 'removed';
+					note = " · no longer in the gateway's settings; this is the last state it published";
+				} else if (style && style !== 'register-digest') {
+					word = 'not registering';
+					note = ' · its style is ' + style + ', which sends no REGISTER'
+						+ (tstate === 'registered' ? '; the last state published was up, and nothing de-registered it' : '');
+				}
 				/* A trunk opens in Outcomes as its issue does: its facts, the
 				   server's log at its last change, and the gateway's settings. */
 				var ev = { type: 'org.vorpal.blade.trunk.failed', time: r[col('since')], node: r[col('server')], application: 'gateway',
@@ -2426,11 +2503,10 @@
 					trunkRow: { state: flapping ? 'failing often' : tstate === 'registered' ? 'up' : tstate, registered: r[col('registered')],
 						failed: failed, lastFailure: failure, registrar: r[col('registrar')] } };
 				var row = el('div', 'ops-row');
-				row.appendChild(el('span', 'ops-row__what' + (tstate !== 'registered' || flapping ? ' bad' : ''),
-					flapping ? 'failing often' : tstate === 'registered' ? 'up' : tstate));
+				row.appendChild(el('span', 'ops-row__what' + (!off && !note && (tstate !== 'registered' || flapping) ? ' bad' : ''), word));
 				row.appendChild(el('span', 'ops-row__main', r[col('trunk')] + ' · ' + r[col('server')]));
 				row.appendChild(el('span', 'ops-row__when', 'since ' + opsWhen(r[col('since')]) + ' · registered ' + C.fmt(r[col('registered')])
-					+ ', failed ' + C.fmt(failed) + (failure ? ' · last ' + failure : '') + (r[col('registrar')] ? ' · ' + r[col('registrar')] : '')));
+					+ ', failed ' + C.fmt(failed) + (failure ? ' · last ' + failure : '') + note + (r[col('registrar')] ? ' · ' + r[col('registrar')] : '')));
 				var on = !!state.event && eventKey(state.event) === eventKey(ev);
 				if (on) row.classList.add('ops-row--on');
 				row.title = r[col('trunk')] + ' on ' + r[col('server')] + (r[col('registrar')] ? ' via ' + r[col('registrar')] : '')
@@ -3272,11 +3348,13 @@
 
 	/* Calls up now: Vorpal-IDs some application still holds, from the call
 	   rows (calls.now), on the live cycle. The line is the last hour's peak. */
+	var callsNow = null, callsPeak = null;
 	function loadNow() {
 		return getJson('data?r=calls.now' + scopeQuery() + '&tz=' + encodeURIComponent(R.zone())).then(function (d) {
 			var n = d && d['calls.now'];
 			if (!n || n.error) { kpi('now', null, (n && n.error) ? 'analytics unavailable' : '', true); return; }
 			var peak = cell(n, 'peak last hour'), at = cell(n, 'peak at');
+			callsNow = cell(n, 'now'); callsPeak = peak;
 			kpi('now', cell(n, 'now'), peak ? 'peak ' + C.fmt(peak) + ' at ' + String(at).substring(11, 16) + ' · last hour'
 				: 'none in the last hour');
 		});
