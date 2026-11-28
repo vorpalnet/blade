@@ -446,30 +446,25 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 .panel__body svg { display: block; width: 100%; height: 100%; }
 .panel__more { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; color: var(--ink-3); font-family: var(--mono); text-align: right; background: var(--bg); padding-top: 2px; }
 
-/* panel tabs: the chosen one is filled AND bold, not only a different colour */
-.tabs { display: inline-flex; gap: 2px; flex: none; }
-/* A panel's tabs always take their own line under its title, so every panel
-   reads the same and the line above keeps room for what it follows. */
-.panel__head .tabs { flex-basis: 100%; flex-wrap: wrap; }
+/* Panel tabs are folder tabs (Flow's first tab strip, 0b71a4f0): each name sits
+   in a bordered tab on a line, and the chosen one opens into the panel below
+   it, bold, with no line under it. A row of words read as a heading; tabs
+   read as something to click. */
+.tabs { display: inline-flex; gap: 3px; flex: none; }
+.panel__head .tabs { flex-basis: 100%; flex-wrap: wrap; border-bottom: 1px solid var(--line-2); padding: 0 2px; margin-top: 4px; }
 .tabs button {
 	font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink-2);
-	background: transparent; border: 1px solid transparent; padding: 3px 9px; border-radius: 7px; cursor: pointer;
+	background: var(--panel-2); border: 1px solid var(--line-2); border-bottom: none;
+	padding: 4px 11px 3px; border-radius: 7px 7px 0 0; cursor: pointer; margin-bottom: -1px;
+	display: inline-flex; align-items: center; gap: 6px;
 }
-.tabs button:hover { color: var(--ink); border-color: var(--line-2); }
-.tabs button.on { background: var(--accent-3); color: #fff; font-weight: 800; }
-/* A tab's state (Panel.markTabs): the map's mark first, a count beside it.
-   Trouble and down also tint the tab and outline it, so a tab not showing
-   draws the eye; the shape and the count say which, the colour only backs
-   them up. */
-.tabs button { display: inline-flex; align-items: center; gap: 5px; }
-.tab__mark { display: inline-flex; align-items: center; gap: 2px; }
-.panel__head .tab__mark svg, .panel__head .panel__mark svg { display: block; width: 10px; height: 10px; }
-.tab__mark .net-mark { stroke-width: 1; }
-.tab__count { font-size: 10.5px; font-weight: 800; }
-.tabs button.tab--warn { border-color: color-mix(in srgb, var(--geo-fair) 70%, transparent); background: color-mix(in srgb, var(--geo-fair) 16%, transparent); color: var(--ink); }
-.tabs button.tab--down { border-color: var(--geo-bad); background: color-mix(in srgb, var(--geo-bad) 18%, transparent); color: var(--ink); font-weight: 800; }
-.tabs button.on.tab--warn, .tabs button.on.tab--down { background: var(--accent-3); color: #fff; }
-.tabs button.on .net-mark { stroke: #fff; }
+.tabs button:hover { color: var(--ink); background: var(--panel); }
+.tabs button.on { background: var(--panel); color: var(--ink); font-weight: 800; border-color: var(--ink-3); padding-bottom: 4px; }
+/* A tab with something to look at says so in words ("1 DOWN"); the outline
+   and tint only back the words up. */
+.tab__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+.tab__dot--warn { background: var(--geo-fair); }
+.tab__dot--down { background: var(--geo-bad); width: 10px; height: 10px; }
 .panel__mark { display: inline-flex; align-items: center; margin: 0 2px; }
 .panel__mark .net-mark { stroke-width: 1; }
 .panel__head .panel__mark svg { width: 12px; height: 12px; }
@@ -675,6 +670,10 @@ table.report .row__go:hover { text-decoration: underline; }
 .bus__del { font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; border-radius: 6px; padding: 1px 8px;
 	border: 1px solid var(--line-2); background: none; color: var(--ink-2); }
 .bus__note { margin: 0; color: var(--ink-3); }
+.bus__muted { color: var(--ink-3); }
+.bus__checks td:nth-child(-n+2) { white-space: nowrap; width: 1%; padding-right: 14px; }
+.bus__checks .bus__row--bad td:nth-child(2) { font-weight: 800; }
+.bus__checks + * { margin-top: 8px; }
 
 /* Applications › Downstream: an address, not a word, in the second column. */
 .causes--peers .causes__row { grid-template-columns: 4ch 21ch minmax(0, 1fr); }
@@ -741,3 +740,10 @@ tr.pick-row--on td { font-weight: 700; }
 /* A call opened in Calls, event by event: scrolls inside its box. */
 .panel__fill > .busd { position: absolute; inset: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 .causes__row--pick { cursor: pointer; }
+.ops-table tbody tr { cursor: pointer; }
+.ops-table tr.ops-row--on td { background: var(--panel-2); }
+.ops-table td { white-space: nowrap; padding-right: 10px; }
+.ops-table td:nth-child(2) { white-space: normal; overflow-wrap: normal; width: 100%; }
+.ops-table .bus__row--bad td:first-child { font-weight: 800; }
+.panel__mark { font-size: 10.5px; font-weight: 800; letter-spacing: .03em; color: var(--ink); border: 1px solid var(--geo-bad); border-radius: 4px; padding: 0 5px; }
+.panel__mark[hidden] { display: none; }

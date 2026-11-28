@@ -263,7 +263,14 @@ public class NetworkServlet extends HttpServlet {
 	}
 
 	/// Each engine's balancer health view: `{"server", "health"}`.
-	private static List<JsonNode> balancerViews() {
+	static List<JsonNode> balancerViews() {
+		List<JsonNode> views = balancerViewsOrNull();
+		return views == null ? new ArrayList<>() : views;
+	}
+
+	/// Every balancer view, or null when any read failed: [GoneIssues] must not
+	/// take a partial read for a server's whole configuration.
+	static List<JsonNode> balancerViewsOrNull() {
 		List<JsonNode> views = new ArrayList<>();
 		try (HealthServlet.CloseableContext ctx = new HealthServlet.CloseableContext()) {
 			MBeanServer dr = (MBeanServer) ctx.lookup("java:comp/env/jmx/domainRuntime");
@@ -282,6 +289,7 @@ public class NetworkServlet extends HttpServlet {
 			}
 		} catch (Exception e) {
 			logger.log(Level.FINE, "balancer health read failed", e);
+			return null;
 		}
 		return views;
 	}

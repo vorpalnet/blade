@@ -200,7 +200,7 @@ class OpsFeedTest {
 		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 600_000);
 		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 640_000);
 		String summary = raised.get("flapping:problem:options/overload:engine0");
-		assertTrue(summary != null && summary.contains("was raised and cleared 3 times")
+		assertTrue(summary != null && summary.contains(": raised and cleared 3 times")
 				&& summary.contains("last: Refusing new calls"), String.valueOf(summary));
 		at.accept(BladeEventTypes.PROBLEM_RAISED, t0 + 700_000);
 		at.accept(BladeEventTypes.PROBLEM_CLEARED, t0 + 740_000);

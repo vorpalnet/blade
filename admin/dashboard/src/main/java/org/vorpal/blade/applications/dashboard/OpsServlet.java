@@ -94,21 +94,7 @@ public class OpsServlet extends HttpServlet {
 		JsonNode in = MAPPER.readTree(req.getInputStream());
 		String type = in.path("type").asText(""), subject = in.path("subject").asText(""),
 				node = in.path("node").asText(""), application = in.path("application").asText(null);
-		String clear, field;
-		switch (type) {
-		case BladeEventTypes.PROBLEM_RAISED:
-			clear = BladeEventTypes.PROBLEM_CLEARED;
-			field = "key";
-			break;
-		case BladeEventTypes.ENDPOINT_DOWN:
-			clear = BladeEventTypes.ENDPOINT_UP;
-			field = "endpoint";
-			break;
-		case BladeEventTypes.TRUNK_FAILED:
-			clear = BladeEventTypes.TRUNK_UNREGISTERED;
-			field = "gateway";
-			break;
-		default:
+		if (clearOf(type) == null) {
 			resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 			resp.getWriter().write("{\"error\":\"only a problem, an endpoint down or a trunk failing clears by hand\"}");
 			return;
@@ -119,17 +105,43 @@ public class OpsServlet extends HttpServlet {
 			return;
 		}
 		String user = req.getRemoteUser();
-		boolean sent = Events.publish(clear, subject, data -> data.put(field, subject).put("node", node)
-				.put("application", application).put("clearedBy", user)
-				.put("note", "cleared by " + user + " on the dashboard"));
+		boolean sent = publishClear(type, subject, node, application, user, "cleared by " + user + " on the dashboard");
 		if (!sent) {
 			resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
 			resp.getWriter().write("{\"error\":\"the event bus did not take the clear\"}");
 			return;
 		}
-		clearedAt = System.currentTimeMillis();
 		logger.info("dashboard: " + user + " cleared " + type + " " + subject + " on " + node);
 		resp.getWriter().write("{\"cleared\":true}");
+	}
+
+	/// The event that clears a raise of `type` and the field naming its
+	/// subject, or null for a type that is not cleared this way.
+	static String[] clearOf(String type) {
+		switch (type) {
+		case BladeEventTypes.PROBLEM_RAISED:
+			return new String[] { BladeEventTypes.PROBLEM_CLEARED, "key" };
+		case BladeEventTypes.ENDPOINT_DOWN:
+			return new String[] { BladeEventTypes.ENDPOINT_UP, "endpoint" };
+		case BladeEventTypes.TRUNK_FAILED:
+			return new String[] { BladeEventTypes.TRUNK_UNREGISTERED, "gateway" };
+		default:
+			return null;
+		}
+	}
+
+	/// Publish the clear of one issue, carrying the raise's subject, server and
+	/// application so the live feed and the stored history both pair it with the
+	/// raise, plus who cleared it and why. By hand here; by [GoneIssues] when what
+	/// the issue is about is gone.
+	static boolean publishClear(String type, String subject, String node, String application, String by, String note) {
+		String[] c = clearOf(type);
+		boolean sent = c != null && Events.publish(c[0], subject, data -> data.put(c[1], subject).put("node", node)
+				.put("application", application).put("clearedBy", by).put("note", note));
+		if (sent) {
+			clearedAt = System.currentTimeMillis();
+		}
+		return sent;
 	}
 
 	/// The services an application has cut off right now: every breaker that

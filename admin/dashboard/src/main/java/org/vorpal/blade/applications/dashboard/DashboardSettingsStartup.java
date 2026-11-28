@@ -57,6 +57,8 @@ public class DashboardSettingsStartup implements ServletContextListener {
 		// any `events.providerUrl` override, and a separate listener could start
 		// first and look in the wrong place (the container does not order
 		// annotated listeners).
+		// What is open now, from the stored events, before the live events follow it.
+		replayIssues((AnalyticsStore) sce.getServletContext().getAttribute(AnalyticsStore.ATTR));
 		ops = SubscriptionRegistrar.named(OpsFeed.SUBSCRIPTION).types(OpsFeed.TYPES).live()
 				.start(sce.getServletContext(), OpsFeed.FEED);
 		// The dashboard publishes facts of its own now (AppSampling), so it
@@ -66,6 +68,26 @@ public class DashboardSettingsStartup implements ServletContextListener {
 		Analytics.applicationStart();
 		Notifier.settings = () -> settingsManager == null ? null : settingsManager.getCurrent();
 		sampling = AppSampling.start(Notifier.settings);
+	}
+
+	/// How far back the replay reads: as far as the history looks for an issue
+	/// still open ([AnalyticsReports#ISSUE_LOOKBACK_MS]).
+	private void replayIssues(AnalyticsStore store) {
+		try {
+			DashboardSettings settings = settingsManager == null ? null : settingsManager.getCurrent();
+			AnalyticsReports reports = store.reports(settings == null ? "jdbc/BladeAnalytics" : settings.getAnalyticsDataSource());
+			java.util.List<org.vorpal.blade.framework.v3.events.CloudEvent> history = new java.util.ArrayList<>();
+			for (Object[] r : reports.issueEvents(new java.util.Date(System.currentTimeMillis() - AnalyticsReports.ISSUE_LOOKBACK_MS))) {
+				org.vorpal.blade.framework.v3.events.CloudEvent e = OpsFeed.fromStored(r);
+				if (e != null) {
+					history.add(e);
+				}
+			}
+			OpsFeed.FEED.replay(history);
+			logger.info("dashboard: issues rebuilt from " + history.size() + " stored events");
+		} catch (Exception e) {
+			logger.log(Level.WARNING, "dashboard: issues not rebuilt from the stored events; Live shows them from their next event", e);
+		}
 	}
 
 	@Override

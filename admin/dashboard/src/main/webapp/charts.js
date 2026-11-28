@@ -39,11 +39,13 @@
 		return s;
 	}
 
-	function message(el, cls, text) {
+	/* A panel's one-line message; `why`, when given, is its hover text. */
+	function message(el, cls, text, why) {
 		el.textContent = '';
 		var d = document.createElement('div');
 		d.className = cls;
 		d.textContent = text;
+		if (why) d.title = why;
 		el.appendChild(d);
 	}
 

@@ -463,6 +463,25 @@ public class AnalyticsReports {
 		}
 	}
 
+	/// Every stored event that opens or closes an issue since `since`, oldest
+	/// first, as [OpsFeed#fromStored] reads them: time, type, node, application,
+	/// subject, detail, kind, registrar, status, open page. What the live feed
+	/// replays at start ([OpsFeed#replay]), so Live and the history agree.
+	public List<Object[]> issueEvents(Date since) {
+		EntityManager em = factory.createEntityManager();
+		try {
+			TypedQuery<Object[]> q = em.createQuery("SELECT o.occurredAt, o.eventType, o.node, o.application, o.subject,"
+					+ " o.detail, o.remoteKind, o.registrar, o.statusCode, o.openPage FROM OpsEventRow o"
+					+ " WHERE o.occurredAt >= :since AND o.eventType IN :types ORDER BY o.occurredAt", Object[].class);
+			q.setParameter("since", since);
+			q.setParameter("types", Arrays.asList("endpointDown", "endpointUp", "trunkFailed", "trunkRegistered",
+					"trunkUnregistered", "problemRaised", "problemCleared"));
+			return q.getResultList();
+		} finally {
+			em.close();
+		}
+	}
+
 	public Table run(String name, Filter f) {
 		if (f.access != null && !f.access.seesContent()
 				&& (f.account != null || f.number != null || CONTENT.contains(name))) {

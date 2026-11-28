@@ -432,17 +432,25 @@
 			if (site.roles.indexOf('cluster') >= 0) cluster.push(site);
 			return site;
 		});
+		/* One line per site and cluster, whichever way calls go: a carrier
+		   both sends and takes calls, and two lines on one route read as two
+		   routes. Its hover names each direction on a line of its own. */
 		var links = [];
 		cluster.forEach(function (c) {
 			sites.forEach(function (s) {
 				if (s === c) return;
-				if (s.roles.indexOf('downstream') >= 0) {
-					links.push({ from: c.name, to: s.name, state: s.routeState === 'none' ? 'none' : s.routeState,
-						note: c.name + ' → ' + s.name + ': ' + (s.routeNote || (s.routeState === 'up' ? 'working' : 'no data')) });
-				}
+				var says = [], state = 'none';
 				if (s.inbound) {
-					links.push({ from: s.name, to: c.name, state: s.inbound.state,
-						note: s.name + ' → ' + c.name + ': calls arriving, ' + s.inbound.note });
+					says.push('calls arriving: ' + s.inbound.note);
+					if (rank(s.inbound.state) > rank(state)) state = s.inbound.state;
+				}
+				if (s.roles.indexOf('downstream') >= 0) {
+					says.push('calls leaving: ' + (s.routeNote || (s.routeState === 'up' ? 'working' : 'no failures seen')));
+					if (rank(s.routeState) > rank(state)) state = s.routeState;
+				}
+				if (says.length) {
+					links.push({ from: s.inbound ? s.name : c.name, to: s.inbound ? c.name : s.name, state: state,
+						note: s.name + ' and ' + c.name + '\n' + says.join('\n') });
 				}
 			});
 		});

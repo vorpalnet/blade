@@ -66,4 +66,14 @@ class ConfigDriftTest {
 		assertEquals("differs at pipeline", diff(file, running.replace("\"hash\"", "\"prefix\"")));
 		assertEquals("differs at pipeline", diff(file, "{\"pipeline\":{\"sip\":{\"type\":\"sip\"}}}"));
 	}
+
+	/// The rig's crud.json: a rule set's `id` repeats its map key, and crud takes
+	/// the id from the key. An id that does not repeat it still counts.
+	@Test
+	void anIdThatRepeatsItsMapKeyIsNotADifference() throws Exception {
+		assertNull(diff("{\"ruleSets\":{\"speaks-spanish\":{\"id\":\"speaks-spanish\",\"rules\":[]}}}",
+				"{\"ruleSets\":{\"speaks-spanish\":{\"rules\":[]}}}"));
+		assertEquals("does not know ruleSets.speaks-spanish.id",
+				diff("{\"ruleSets\":{\"speaks-spanish\":{\"id\":\"other\"}}}", "{\"ruleSets\":{\"speaks-spanish\":{}}}"));
+	}
 }

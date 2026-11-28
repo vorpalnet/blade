@@ -34,6 +34,15 @@ final class ConfigDrift {
 
 	static final String MASKED = "********";
 
+	/// An entry's `id` that repeats the map key it sits under, which the
+	/// application takes from the key and does not keep. The rig, 2026-11-28:
+	/// crud.json's `ruleSets.speaks-spanish.id` is "speaks-spanish", and crud's
+	/// rule set ignores the field; the board said crud "does not know" it.
+	private static boolean namesItsKey(String path, Map.Entry<String, JsonNode> e, JsonNode running) {
+		return "id".equals(e.getKey()) && !running.has("id") && e.getValue().isTextual()
+				&& e.getValue().asText().equals(path.substring(path.lastIndexOf('.') + 1));
+	}
+
 	private static String difference(String path, JsonNode file, JsonNode running) {
 		if (file == null || file.isNull()) {
 			return null;
@@ -50,6 +59,9 @@ final class ConfigDrift {
 			}
 			for (Iterator<Map.Entry<String, JsonNode>> it = file.fields(); it.hasNext();) {
 				Map.Entry<String, JsonNode> e = it.next();
+				if (namesItsKey(path, e, running)) {
+					continue;
+				}
 				String found = difference(path.isEmpty() ? e.getKey() : path + '.' + e.getKey(), e.getValue(),
 						running.get(e.getKey()));
 				if (found != null) {

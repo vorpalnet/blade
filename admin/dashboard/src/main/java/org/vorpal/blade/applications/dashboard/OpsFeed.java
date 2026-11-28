@@ -104,8 +104,8 @@ final class OpsFeed implements EventSubscriber.Handler {
 		String node = data.path("node").asText("");
 		switch (event.getType()) {
 		case BladeEventTypes.ENDPOINT_DOWN:
-			if (endpointsDown.put(data.path("endpoint").asText() + "|" + node, stamped(event, data)) == null) {
-				Notifier.notify("endpoint", true, data.path("endpoint").asText(), node, data.path("note").asText(null));
+			if (endpointsDown.put(data.path("endpoint").asText() + "|" + node, since(endpointsDown, data.path("endpoint").asText() + "|" + node, stamped(event, data))) == null) {
+				notify("endpoint", true, data.path("endpoint").asText(), node, data.path("note").asText(null));
 				flapped(event, "endpoint", data.path("endpoint").asText(), node, "/blade/configurator/configurator.html?schema=proxy-balancer", null);
 			}
 			break;
@@ -113,12 +113,12 @@ final class OpsFeed implements EventSubscriber.Handler {
 			lastUp.merge(data.path("endpoint").asText(), stamped(event, data),
 					(was, now) -> millis(now) >= millis(was) ? now : was);
 			if (endpointsDown.remove(data.path("endpoint").asText() + "|" + node) != null) {
-				Notifier.notify("endpoint", false, data.path("endpoint").asText(), node, data.path("note").asText(null));
+				notify("endpoint", false, data.path("endpoint").asText(), node, data.path("note").asText(null));
 			}
 			break;
 		case BladeEventTypes.TRUNK_FAILED:
 			if (trunksFailing.put(data.path("gateway").asText() + "|" + node, stamped(event, data)) == null) {
-				Notifier.notify("trunk", true, data.path("gateway").asText(), node,
+				notify("trunk", true, data.path("gateway").asText(), node,
 						(data.hasNonNull("status") ? data.path("status").asText() + " " : "") + data.path("reason").asText(""));
 				flapped(event, "trunk", data.path("gateway").asText(), node, "/blade/configurator/configurator.html?schema=gateway", null);
 			}
@@ -126,25 +126,25 @@ final class OpsFeed implements EventSubscriber.Handler {
 		case BladeEventTypes.TRUNK_REGISTERED:
 		case BladeEventTypes.TRUNK_UNREGISTERED:
 			if (trunksFailing.remove(data.path("gateway").asText() + "|" + node) != null) {
-				Notifier.notify("trunk", false, data.path("gateway").asText(), node, "registered again");
+				notify("trunk", false, data.path("gateway").asText(), node, "registered again");
 			}
 			break;
 		case BladeEventTypes.REMOTE_DOWN:
 			if (remotesCut.add(data.path("remote").asText() + "|" + data.path("application").asText() + "|" + node)) {
-				Notifier.notify("remote", true, data.path("remote").asText(), node, data.path("note").asText(null));
+				notify("remote", true, data.path("remote").asText(), node, data.path("note").asText(null));
 			}
 			break;
 		case BladeEventTypes.REMOTE_UP:
 			if (remotesCut.remove(data.path("remote").asText() + "|" + data.path("application").asText() + "|" + node)) {
-				Notifier.notify("remote", false, data.path("remote").asText(), node, null);
+				notify("remote", false, data.path("remote").asText(), node, null);
 			}
 			break;
 		case BladeEventTypes.PROBLEM_RAISED:
 			if (OVERLOAD.equals(data.path("key").asText()) && !node.isEmpty()) {
 				overloads.put(node, stamped(event, data));
 			}
-			if (problems.put(problemKey(data, node), stamped(event, data)) == null) {
-				Notifier.notify(notifyKind(data), true, data.path("key").asText(), node, data.path("summary").asText(null));
+			if (problems.put(problemKey(data, node), since(problems, problemKey(data, node), stamped(event, data))) == null) {
+				notify(notifyKind(data), true, data.path("key").asText(), node, data.path("summary").asText(null));
 			}
 			break;
 		case BladeEventTypes.PROBLEM_CLEARED: {
@@ -157,7 +157,7 @@ final class OpsFeed implements EventSubscriber.Handler {
 				flapping.reset(data.path("key").asText());
 			}
 			if (was != null) {
-				Notifier.notify(notifyKind(was), false, data.path("key").asText(), node, null);
+				notify(notifyKind(was), false, data.path("key").asText(), node, null);
 				// A problem its application raises and clears by itself
 				// (overload) is gone from Issues between times; raised and
 				// cleared often, it is flapping. Counted on the clear, so a
@@ -185,7 +185,83 @@ final class OpsFeed implements EventSubscriber.Handler {
 	/// threshold's within the window, and restate it on each one after that.
 	/// `last` is what the problem said this time, so the flap says what keeps
 	/// happening.
+	/// True while [#replay] rebuilds the state: nothing is sent and no flap is
+	/// raised for events that already happened.
+	private volatile boolean replaying;
+
+	private void notify(String kind, boolean down, String subject, String node, String detail) {
+		if (!replaying) {
+			Notifier.notify(kind, down, subject, node, detail);
+		}
+	}
+
+	/// Rebuild what is open from the stored events, oldest first, before the
+	/// live subscription starts.
+	///
+	/// **Why.** This state lived only in memory, so every restart of the
+	/// dashboard forgot every open issue until its next event, while the stored
+	/// history kept it open: on 2026-11-28 Issues on Live showed none and the last
+	/// day showed five open since 11/26. Replayed through [#apply], so Live and the
+	/// history pair raises and clears the same way.
+	void replay(List<CloudEvent> history) {
+		replaying = true;
+		try {
+			history.forEach(this::apply);
+		} finally {
+			replaying = false;
+		}
+	}
+
+	/// One stored issue event (a [model.OpsEventRow]: time, analytics type, node,
+	/// application, subject, detail, kind, registrar, status, open page) as the
+	/// event that was published, with the fields [#apply] reads. Null for a type
+	/// it does not fold.
+	static CloudEvent fromStored(Object[] r) {
+		String type = BladeEventTypes.forEventName(String.valueOf(r[1]));
+		String subject = r[4] == null ? null : r[4].toString(), detail = r[5] == null ? null : r[5].toString();
+		ObjectNode data = MAPPER.createObjectNode();
+		data.put("node", r[2] == null ? "" : r[2].toString());
+		if (r[3] != null) {
+			data.put("application", r[3].toString());
+		}
+		switch (type) {
+		case BladeEventTypes.ENDPOINT_DOWN:
+		case BladeEventTypes.ENDPOINT_UP:
+			data.put("endpoint", subject).put("note", detail);
+			break;
+		case BladeEventTypes.TRUNK_FAILED:
+		case BladeEventTypes.TRUNK_REGISTERED:
+		case BladeEventTypes.TRUNK_UNREGISTERED:
+			data.put("gateway", subject).put("reason", detail);
+			if (r[7] != null) {
+				data.put("registrar", r[7].toString());
+			}
+			if (r[8] instanceof Number) {
+				data.put("status", ((Number) r[8]).intValue());
+			}
+			break;
+		case BladeEventTypes.PROBLEM_RAISED:
+		case BladeEventTypes.PROBLEM_CLEARED:
+			data.put("key", subject).put("summary", detail);
+			if (r[6] != null) {
+				data.put("kind", r[6].toString());
+			}
+			if (r[9] != null) {
+				data.put("open", r[9].toString());
+			}
+			break;
+		default:
+			return null; // a breaker is read live; queue depth is no issue
+		}
+		CloudEvent e = CloudEvent.create(type, "/blade/dashboard", subject, data);
+		e.setTime(((java.util.Date) r[0]).toInstant().toString());
+		return e;
+	}
+
 	private void flapped(CloudEvent event, String kind, String subject, String node, String open, String last) {
+		if (replaying) {
+			return;
+		}
 		DashboardSettings s = settings.get();
 		int downs = s == null ? 3 : s.getFlapDowns();
 		int minutes = s == null ? 60 : s.getFlapWindowMinutes();
@@ -201,7 +277,8 @@ final class OpsFeed implements EventSubscriber.Handler {
 			boolean problem = "problem".equals(kind);
 			int slash = problem ? subject.indexOf('/') : -1;
 			String named = slash > 0 ? subject.substring(slash + 1) + " from " + subject.substring(0, slash) : subject;
-			raise.raise(key, named + " on " + node + (problem ? " was raised and cleared " : " went down ") + times + " times in "
+			// headline first, then a colon: a list shows the headline, the rest is on hover
+			raise.raise(key, named + " on " + node + (problem ? ": raised and cleared " : ": down ") + times + " times in "
 					+ minutes + " minutes" + (last == null ? "" : ", last: " + last) + ". It stays here until you clear it,"
 					+ " and comes back if it" + (problem ? " keeps happening." : " keeps going down."), open);
 		}
@@ -262,6 +339,16 @@ final class OpsFeed implements EventSubscriber.Handler {
 
 	private static String problemKey(ObjectNode data, String node) {
 		return data.path("application").asText("") + "|" + data.path("key").asText() + "|" + node;
+	}
+
+	/// A repeated raise keeps the first one's time, so an issue reads open since
+	/// it opened, as the history counts it, not since its latest restatement.
+	private static ObjectNode since(Map<String, ObjectNode> state, String key, ObjectNode now) {
+		ObjectNode was = state.get(key);
+		if (was != null && was.hasNonNull("time")) {
+			now.put("time", was.path("time").asText());
+		}
+		return now;
 	}
 
 	private static ObjectNode stamped(CloudEvent event, ObjectNode data) {
