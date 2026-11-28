@@ -260,6 +260,20 @@ CREATE TABLE spam_numbers (
 );
 CREATE INDEX spam_numbers_expires ON spam_numbers (expires_at);
 
+-- ─────────────────────────────────────────────────────────────────────────
+-- Source addresses Fraud Detection found probing or flooding. proxy-block's
+-- blocked-sources connector refuses them until expires_at passes.
+CREATE TABLE blocked_sources (
+   address    VARCHAR(45) NOT NULL PRIMARY KEY,
+   treatment  VARCHAR(16) DEFAULT 'decline' NOT NULL,
+   reason     VARCHAR2(64 CHAR),
+   detail     VARCHAR2(256 CHAR),
+   marked_by  VARCHAR2(64 CHAR),
+   marked_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+   expires_at TIMESTAMP NOT NULL
+);
+CREATE INDEX blocked_sources_expires ON blocked_sources (expires_at);
+
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- Network addresses (admin/dashboard, admin/callflow)

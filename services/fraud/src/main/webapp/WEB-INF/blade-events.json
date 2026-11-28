@@ -1,0 +1,67 @@
+{
+  "types": [
+    {
+      "type": "org.vorpal.blade.services.fraud.sourceFlagged",
+      "title": "Source Flagged",
+      "description": "Fraud Detection found a source address probing across calls and listed it in blocked_sources (or, with block off, reported it). One per source per listing, from whichever engine listed it. The subject is the source address.",
+      "owner": "fraud",
+      "version": 1,
+      "fields": [
+        {
+          "name": "source",
+          "type": "STRING",
+          "required": true,
+          "description": "The address the calls came from."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "required": true,
+          "description": "The rule that found it, e.g. fraud:dial-plan-probe."
+        },
+        {
+          "name": "target",
+          "type": "STRING",
+          "description": "The trailing digits of the number the source was after."
+        },
+        {
+          "name": "prefixes",
+          "type": "ARRAY",
+          "itemType": "STRING",
+          "description": "The distinct prefixes the source tried in front of the target, in the order first seen; an empty string is no prefix."
+        },
+        {
+          "name": "calls",
+          "type": "INTEGER",
+          "description": "The unconnected calls behind the finding, within the window read."
+        },
+        {
+          "name": "firstCall",
+          "type": "INSTANT",
+          "description": "When the first of those calls started."
+        },
+        {
+          "name": "lastCall",
+          "type": "INSTANT",
+          "description": "When the last of those calls started."
+        },
+        {
+          "name": "blocked",
+          "type": "BOOLEAN",
+          "required": true,
+          "description": "True when the source was written to blocked_sources for Call Blocking to refuse."
+        },
+        {
+          "name": "treatment",
+          "type": "STRING",
+          "description": "The block entry's treatment: decline, tarpit or review. Absent when not blocked."
+        },
+        {
+          "name": "expiresAt",
+          "type": "INSTANT",
+          "description": "When the block entry lapses. Absent when not blocked."
+        }
+      ]
+    }
+  ]
+}

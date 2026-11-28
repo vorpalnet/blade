@@ -71,6 +71,10 @@ Add a `jdbc` connector to the pipeline **before** `lists`, so the allow list sti
 
 Oracle reports the columns as `LISTED` and `TREATMENT`; on MySQL or PostgreSQL use lower case. The circuit breaker skips the lookup for 30 seconds after a database failure, so an outage passes calls instead of holding each one for a connection timeout. The caller's number is bound as a query parameter, never pasted into the SQL.
 
+## Sources Fraud Detection found
+
+[Fraud Detection](../fraud/README.md) lists source addresses that probed the dial plan in `blocked_sources`, part of the same analytics schema. `_templates/blocked-sources.sql` is the lookup, keyed on `${source}`: add a selector to the `sip` connector that reads the `originIP` attribute into `source`, and a `jdbc` connector like the spam one above with `"queryTemplate": "blocked-sources.sql"`. A number can be rotated on every call; the address the INVITE comes from cannot.
+
 ## Reporting
 
 Every decision is an analytics event: `callRouted` when the call passes or is forwarded to the challenge, the review mailbox or the tarpit, `callDeclined` when it is declined. The sample defines both with the caller, the dialed number and the `X-Call-Screen` verdict. With the event bus on (`events.enabled`, which is on wherever the domain's JMS bus is provisioned unless set to `false`) each call puts one event on the BLADE event bus, where the analytics service stores it and any other subscriber can count blocks by reason.

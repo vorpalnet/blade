@@ -848,6 +848,11 @@ fi
 			<modules><module>services/proxy-block</module></modules>
 		</profile>
 		<profile>
+			<id>fraud</id>
+			<activation><property><name>!skip.fraud</name></property></activation>
+			<modules><module>services/fraud</module></modules>
+		</profile>
+		<profile>
 			<id>proxy-registrar</id>
 			<activation><property><name>!skip.proxy-registrar</name></property></activation>
 			<modules><module>services/proxy-registrar</module></modules>
