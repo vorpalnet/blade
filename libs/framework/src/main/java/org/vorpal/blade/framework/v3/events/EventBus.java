@@ -253,6 +253,8 @@ public final class EventBus {
 		}
 		SUBSCRIBERS.clear();
 		defaultDestinationJndi = TOPIC_JNDI;
+		lastSettings = null;
+		keepRetrying(false); // its thread would keep the undeployed application loaded
 	}
 
 	/// Where this node's publisher stands after [#reconcile].
@@ -303,7 +305,83 @@ public final class EventBus {
 	/// @param analyticsAsked  whether `analytics.enabled` is true
 	/// @return where the publisher now stands
 	public static Outcome reconcile(EventBusSettings settings, boolean analyticsAsked) {
+		return reconcile(settings, analyticsAsked, false);
+	}
+
+	/// The settings of the last [#reconcile], for [#retryPublisher]; null before the first.
+	private static volatile EventBusSettings lastSettings;
+	private static volatile boolean lastAnalyticsAsked;
+
+	/// Try again for a publisher the last [#reconcile] could not install, with
+	/// the settings it was given. Nothing when it is publishing, off, or not
+	/// yet reconciled.
+	///
+	/// **Why.** [#reconcile] runs when the settings load and reload, so a node
+	/// that found no bus then stayed without a publisher until its
+	/// configuration next changed. On the AdminServer the bus lives on the
+	/// engines: the rig, 2026-11-27, restarted the AdminServer while both
+	/// engines were down; the dashboard's subscriber found the bus a minute
+	/// later and the publisher never did, so its samples went nowhere for an
+	/// hour. A [SubscriptionRegistrar] calls this on each tick once its own
+	/// subscription is up, which is when the bus is known to be reachable, and
+	/// [#keepRetrying]'s thread calls it every [#RETRY_SECONDS] for an application
+	/// that subscribes to nothing.
+	/// A repeated failure is not logged again; a change of outcome is.
+	public static Outcome retryPublisher() {
+		Outcome now = outcome;
+		EventBusSettings s = lastSettings;
+		if (s == null || (now != Outcome.NOT_PROVISIONED && now != Outcome.FAILED)) {
+			return now;
+		}
+		return reconcile(s, lastAnalyticsAsked, true);
+	}
+
+	/// How often [#keepRetrying] tries again for a publisher.
+	static final long RETRY_SECONDS = 60;
+
+	/// The thread that retries for a publisher while the bus is missing or failing; null
+	/// while publishing, off, or not reconciled.
+	private static java.util.concurrent.ScheduledExecutorService retrying;
+
+	/// Start or stop the background retry for a publisher.
+	///
+	/// **Why.** [#retryPublisher] was called only by a [SubscriptionRegistrar]'s
+	/// tick, so an application that publishes and subscribes to nothing never tried
+	/// again. The rig, 2026-11-27: the AdminServer restarted at 17:20 with both
+	/// engines down, and the Configurator, which only publishes, logged "event bus:
+	/// not provisioned" and published no `config.published` from then on, so the
+	/// dashboard's Changes showed no configuration change for a day. The retry runs
+	/// on its own daemon thread, never a call's: a lookup of a bus on a server that
+	/// is down can wait for a connect timeout.
+	private static synchronized void keepRetrying(boolean on) {
+		if (on && retrying == null) {
+			retrying = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+				Thread t = new Thread(r, "blade-event-bus-retry");
+				t.setDaemon(true);
+				return t;
+			});
+			retrying.scheduleWithFixedDelay(() -> {
+				try {
+					retryPublisher();
+				} catch (RuntimeException e) {
+					log(java.util.logging.Level.WARNING, "event bus: retry failed: " + e);
+				}
+			}, RETRY_SECONDS, RETRY_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+		} else if (!on && retrying != null) {
+			retrying.shutdownNow();
+			retrying = null;
+		}
+	}
+
+	/// Whether the background retry is running, for tests.
+	static synchronized boolean isRetrying() {
+		return retrying != null;
+	}
+
+	private static Outcome reconcile(EventBusSettings settings, boolean analyticsAsked, boolean retry) {
 		EventBusSettings s = (settings == null) ? new EventBusSettings() : settings;
+		lastSettings = s;
+		lastAnalyticsAsked = analyticsAsked;
 		Boolean enabled = s.isEnabled();
 		boolean asked = Boolean.TRUE.equals(enabled) || (enabled == null && analyticsAsked);
 		Outcome next;
@@ -331,7 +409,8 @@ public final class EventBus {
 		}
 		Outcome previous = outcome;
 		outcome = next;
-		if (next != previous || next == Outcome.FAILED) {
+		keepRetrying(next == Outcome.NOT_PROVISIONED || next == Outcome.FAILED);
+		if (next != previous || (next == Outcome.FAILED && !retry)) {
 			String where = s.getDestinationJndi() + (providerUrl == null ? "" : " via " + providerUrl);
 			switch (next) {
 			case PUBLISHING:

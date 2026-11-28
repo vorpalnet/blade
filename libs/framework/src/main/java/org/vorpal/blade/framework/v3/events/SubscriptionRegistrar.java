@@ -349,6 +349,9 @@ public final class SubscriptionRegistrar {
 			// left a single-node cluster silently not indexing.
 			if (live != null) {
 				live.retryUnattached();
+				// The bus answers this subscriber, so a publisher that found
+				// no bus when the settings loaded can find it now.
+				EventBus.retryPublisher();
 			}
 
 			if (rebuilt || announce) {
