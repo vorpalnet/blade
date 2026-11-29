@@ -143,6 +143,9 @@ public class AnalyticsReports {
 		/// last ten of what the operator typed); null for all. Content: it
 		/// finds a person's calls.
 		String number;
+		/// Calls whose worst risk band was this one, `CLEAR`, `WATCH` or
+		/// `SUSPECT`; null for all. Narrows the call list only.
+		String band;
 		/// A recurring slice of the window, from the board's weekday-by-hour
 		/// grid: Monday is 1. Null for none.
 		Integer weekday;
@@ -184,6 +187,7 @@ public class AnalyticsReports {
 			c.peer = peer;
 			c.number = number;
 			c.length = length;
+			c.band = band;
 			c.call = call;
 			c.weekday = weekday;
 			c.hourOfDay = hourOfDay;
@@ -269,6 +273,15 @@ public class AnalyticsReports {
 		public Filter forLength(String band) {
 			Filter c = copy();
 			c.length = band != null && Arrays.asList(LENGTHS).contains(band) ? band : null;
+			return c;
+		}
+
+		/// This scope's call list narrowed to the calls whose worst band was
+		/// `band`; anything but a band is no narrowing.
+		public Filter forBand(String band) {
+			Filter c = copy();
+			String b = band == null ? null : band.trim().toUpperCase(Locale.ROOT);
+			c.band = BANDS.contains(b) ? b : null;
 			return c;
 		}
 
@@ -384,7 +397,7 @@ public class AnalyticsReports {
 			"platform.summary", "platform.daily", "platform.by-application", "platform.versions",
 			"events.summary", "events.daily", "events.by-type", "events.by-type-application",
 			"risk.summary", "risk.daily", "risk.by-band", "risk.by-trigger", "risk.signals",
-			"highrisk.by-band", "highrisk.calls",
+			"highrisk.by-band", "highrisk.calls", "highrisk.rate", "highrisk.by-application",
 			"conversation.summary", "conversation.daily", "conversation.by-intent", "conversation.by-addressed",
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
@@ -531,6 +544,8 @@ public class AnalyticsReports {
 			case "risk.signals": return riskSignals(em, f);
 			case "highrisk.by-band": return highriskByBand(em, f);
 			case "highrisk.calls": return highriskCalls(em, f);
+			case "highrisk.rate": return highriskRate(em, f);
+			case "highrisk.by-application": return highriskByApplication(em, f);
 			case "conversation.summary": return conversationSummary(em, f);
 			case "conversation.daily": return conversationDaily(em, f);
 			case "conversation.by-intent": return conversationBy(em, f, "v.intent", "intent");
@@ -797,15 +812,7 @@ public class AnalyticsReports {
 	/// Bucketed by when the call started. A call still up, or one no
 	/// application reported an end for, is in no part.
 	private Table callsByOutcome(EntityManager em, Filter f) {
-		Map<String, Object[]> ends = endings(em, f);
-		Map<String, long[]> byBucket = new HashMap<>();
-		for (Object[] r : list(em, "SELECT c.callId, c.startedAt FROM CallRow c" + where("c", "c.startedAt", f), f,
-				true)) {
-			Object[] end = ends.get((String) r[0]);
-			if (end != null) {
-				byBucket.computeIfAbsent(bucket(instant(r[1]).toInstant(), f), k -> new long[ENDINGS.length])[(Integer) end[0]]++;
-			}
-		}
+		Map<String, long[]> byBucket = outcomeBuckets(em, f, "o.startedAt");
 		Table t = new Table(endingColumns(f.grain().column));
 		for (String b : buckets(f)) {
 			t.row(endingRow(b, byBucket.getOrDefault(b, new long[ENDINGS.length])));
@@ -826,25 +833,46 @@ public class AnalyticsReports {
 	/// with neither key, or a caller no map can place, is in the row with no
 	/// area. As [#callsByOutcome], calls that started in the window and ended.
 	private Table callsByArea(EntityManager em, Filter f) {
-		Map<String, Object[]> ends = endings(em, f);
-		Map<String, String> areas = new HashMap<>();
-		for (Object[] r : list(em, "SELECT k.callId, k.keyName, k.keyValue FROM KeyRow k, CallRow c"
-				+ where("c", "c.startedAt", f) + " AND k.callId = c.callId AND k.keyName IN ('area', 'caller')", f,
-				true)) {
-			String area = "area".equals(r[1]) ? (String) r[2] : area((String) r[2]);
-			if (area != null && ("area".equals(r[1]) || !areas.containsKey((String) r[0]))) {
-				areas.put((String) r[0], area);
+		String ended = outcomesWhere(f);
+		Map<String, long[]> byArea = new HashMap<>();
+		long[] placed = new long[ENDINGS.length];
+		// Calls with an area key, counted in the database.
+		for (Object[] r : list(em, "SELECT k.keyValue, o.outcome, COUNT(DISTINCT o.callId) FROM KeyRow k, OutcomeRow o"
+				+ ended + " AND k.callId = o.callId AND k.keyName = 'area' GROUP BY k.keyValue, o.outcome", f, true)) {
+			int at = Arrays.asList(ENDINGS).indexOf(r[1]);
+			if (at >= 0) {
+				byArea.computeIfAbsent((String) r[0], k -> new long[ENDINGS.length])[at] += num(r[2]);
+				placed[at] += num(r[2]);
 			}
 		}
-		Map<String, long[]> byArea = new HashMap<>();
-		TypedQuery<String> calls = em.createQuery("SELECT c.callId FROM CallRow c" + where("c", "c.startedAt", f),
-				String.class);
-		bind(calls, f, true);
-		for (String call : calls.getResultList()) {
-			Object[] end = ends.get(call);
-			if (end != null) {
-				byArea.computeIfAbsent(areas.getOrDefault(call, ""), k -> new long[ENDINGS.length])[(Integer) end[0]]++;
+		// Calls from before the area key, placed from their caller here: the
+		// number has to be read, which SQL cannot do the same way on every database.
+		Map<String, Object[]> byCaller = new HashMap<>();
+		for (Object[] r : list(em, "SELECT DISTINCT o.callId, k.keyValue, o.outcome FROM KeyRow k, OutcomeRow o"
+				+ ended + " AND k.callId = o.callId AND k.keyName = 'caller' AND NOT EXISTS (SELECT a FROM KeyRow a"
+				+ " WHERE a.callId = o.callId AND a.keyName = 'area')", f, true)) {
+			String area = area((String) r[1]);
+			if (area != null) {
+				byCaller.putIfAbsent((String) r[0], new Object[] { area, r[2] });
 			}
+		}
+		for (Object[] v : byCaller.values()) {
+			int at = Arrays.asList(ENDINGS).indexOf(v[1]);
+			if (at >= 0) {
+				byArea.computeIfAbsent((String) v[0], k -> new long[ENDINGS.length])[at]++;
+				placed[at]++;
+			}
+		}
+		// Every other call that ended: the row with no area.
+		long[] all = outcomeTotals(em, f);
+		long[] none = new long[ENDINGS.length];
+		boolean any = false;
+		for (int i = 0; i < ENDINGS.length; i++) {
+			none[i] = Math.max(0, all[i] - placed[i]);
+			any |= none[i] > 0;
+		}
+		if (any) {
+			byArea.put("", none);
 		}
 		List<Map.Entry<String, long[]>> rows = new ArrayList<>(byArea.entrySet());
 		rows.sort(Comparator.comparing((Map.Entry<String, long[]> e) -> -Arrays.stream(e.getValue()).sum())
@@ -1110,10 +1138,7 @@ public class AnalyticsReports {
 	/// How calls ended, in [#ENDINGS]' order. Every application counts; each
 	/// call once.
 	private Table outcomesEnded(EntityManager em, Filter f) {
-		long[] n = new long[ENDINGS.length];
-		for (Object[] end : endings(em, f).values()) {
-			n[(Integer) end[0]]++;
-		}
+		long[] n = outcomeTotals(em, f);
 		Table t = new Table("outcome", "calls");
 		for (int i = 0; i < ENDINGS.length; i++) {
 			t.row(ENDINGS[i], n[i]);
@@ -1127,7 +1152,7 @@ public class AnalyticsReports {
 	/// "usually 2%". Only for a window of a week or less: four weeks of a
 	/// month's window would read four months of rows. Null shares when those
 	/// weeks had no calls. Raw rows today; the hourly rollups of TODO 14 will
-	/// make it cheap at Optum's volume.
+	/// make it cheap at a large call center's volume.
 	private Table outcomesUsual(EntityManager em, Filter f) {
 		Table t = new Table("outcome", "usual %", "calls");
 		long from = f.since().getTime(), until = f.now.getTime();
@@ -1138,9 +1163,10 @@ public class AnalyticsReports {
 		long total = 0;
 		for (int week = 1; week <= 4; week++) {
 			long back = week * 7 * 86_400_000L;
-			for (Object[] end : endings(em, f.window(new Date(from - back), new Date(until - back))).values()) {
-				n[(Integer) end[0]]++;
-				total++;
+			long[] w = outcomeTotals(em, f.window(new Date(from - back), new Date(until - back)));
+			for (int i = 0; i < ENDINGS.length; i++) {
+				n[i] += w[i];
+				total += w[i];
 			}
 		}
 		for (int i = 0; i < ENDINGS.length; i++) {
@@ -1152,10 +1178,7 @@ public class AnalyticsReports {
 	/// Calls per bucket of the window's [Grain] by how each ended, each call
 	/// once, in the bucket it ended in.
 	private Table outcomesDaily(EntityManager em, Filter f) {
-		Map<String, long[]> byBucket = new TreeMap<>();
-		for (Object[] end : endings(em, f).values()) {
-			byBucket.computeIfAbsent(bucket(((Date) end[1]).toInstant(), f), k -> new long[ENDINGS.length])[(Integer) end[0]]++;
-		}
+		Map<String, long[]> byBucket = outcomeBuckets(em, f, "o.endedAt");
 		Table t = new Table(endingColumns(f.grain().column));
 		for (String b : buckets(f)) {
 			t.row(endingRow(b, byBucket.getOrDefault(b, new long[ENDINGS.length])));
@@ -1195,186 +1218,70 @@ public class AnalyticsReports {
 		return r;
 	}
 
-	/// Each call that ended in the window, by call id: the index of its
-	/// outcome in [#ENDINGS] and when it ended.
+	/// [#where] over the calls that ended ([OutcomeRow], alias `o`), by when
+	/// each started, with a chosen server narrowing through the calls it
+	/// handled. The rules that make a call completed, abandoned, declined,
+	/// failed or dropped are the `v_call_ends` and `v_call_outcome` views', in
+	/// `<Dialect>-analytics-views.sql`: the database judges every call, so a
+	/// report reads counts, never calls.
 	///
 	/// **One outcome per call.** A call through two applications reports its
 	/// end from each, and not always the same end: the caller hangs up on a
 	/// call one leg had answered. Dropped wins, since any application that lost
 	/// a call's signaling broke it for the caller; then completed, so a call
-	/// answered somewhere reads as completed; then abandoned, then a refusal.
+	/// answered somewhere reads as completed; then abandoned, then failed, then
+	/// declined.
 	///
-	/// **A refusal is declined or failed by its status.** The framework records
-	/// every leg a server refused (`branchFailed`, with the status and the
-	/// address that answered). A call's refusal is judged by the last such leg:
-	/// see [#failure]. A call from before those records reads as declined.
-	///
-	/// **An abandon can be a drop.** The caller cancels a call that is still
-	/// ringing. One application cannot both see the callee answer or refuse and
-	/// then see the caller give up waiting, unless that answer never reached the
-	/// caller. So an abandon after the same application's `callAnswered`, or
-	/// after a leg it sent was refused with anything but the 487 a cancel
-	/// itself causes, is dropped. An application that tries a second
-	/// destination after a refusal would read as dropped too; no BLADE B2BUA
-	/// does.
-	///
-	/// **A proxy's call ends by the flight recorder's verdict.** A proxy (iRouter)
-	/// reports where it sent a call and never how the call ended. When an
-	/// application recorded a bad call (`callTraced`) and reported no end for
-	/// it, the call failed there, or dropped if the recorder says so.
-	private Map<String, Object[]> endings(EntityManager em, Filter f) {
-		Map<String, Object[]> byCall = new HashMap<>();
-		for (Object[] end : applicationEndings(em, f)) {
-			Object[] seen = byCall.get((String) end[0]);
-			if (seen == null || rank((Integer) end[2]) > rank((Integer) seen[0])) {
-				byCall.put((String) end[0], new Object[] { end[2], end[3] });
-			}
-		}
-		return byCall;
+	/// **By start, not by end.** The view groups each call's ends by the
+	/// call's start, so the range filters inside it and the database reads
+	/// only the range's calls. A call that started before the range and ended
+	/// in it is not counted; one still up has no outcome yet.
+	private static String outcomesWhere(Filter f) {
+		return where("o", "o.startedAt", f)
+				+ (f.server == null ? "" : " AND o.callId IN (SELECT sv.callId FROM CallRow sv WHERE sv.server IN :server)");
 	}
 
-	/// Every end an application reported in the window, judged as
-	/// [#endings] describes: {call, application, outcome index, when}.
-	private List<Object[]> applicationEndings(EntityManager em, Filter f) {
-		List<String> types = new ArrayList<>(COMPLETED);
-		types.addAll(DECLINED);
-		types.addAll(ABANDONED);
-		types.addAll(DROPPED);
-		types.addAll(ANSWERED);
-		TypedQuery<Object[]> q = em.createQuery("SELECT e.callId, e.eventType, e.application, MIN(e.occurredAt)"
-				+ " FROM EventRow e" + where("e", "e.occurredAt", f)
-				+ " AND e.callId IS NOT NULL AND LOWER(e.eventType) IN :types"
-				// An event names no server: a chosen server narrows through the calls it handled.
-				+ (f.server == null ? "" : " AND e.callId IN (SELECT s.callId FROM CallRow s WHERE s.server IN :server)")
-				+ " GROUP BY e.callId, e.eventType, e.application", Object[].class);
-		bind(q, f, true);
-		q.setParameter("types", types);
-
-		// Per call: [end type index or -1, when], plus what an abandon is judged by.
-		Map<String, Map<String, Date>> answeredBy = new HashMap<>();
-		Map<String, List<Object[]>> ends = new HashMap<>();
-		for (Object[] r : q.getResultList()) {
-			String type = String.valueOf(r[1]).toLowerCase(Locale.ROOT);
-			String call = (String) r[0];
-			Date at = instant(r[3]);
-			if (ANSWERED.contains(type)) {
-				answeredBy.computeIfAbsent(call, k -> new HashMap<>()).merge(label(r[2]), at,
-						(a, b) -> a.before(b) ? a : b);
-			} else {
-				ends.computeIfAbsent(call, k -> new ArrayList<>()).add(new Object[] { type, label(r[2]), at });
+	/// Calls by how each ended, in [#ENDINGS]' order, counted in the database.
+	private long[] outcomeTotals(EntityManager em, Filter f) {
+		long[] n = new long[ENDINGS.length];
+		for (Object[] r : list(em, "SELECT o.outcome, COUNT(o) FROM OutcomeRow o" + outcomesWhere(f)
+				+ " GROUP BY o.outcome", f, true)) {
+			int at = Arrays.asList(ENDINGS).indexOf(r[0]);
+			if (at >= 0) {
+				n[at] += num(r[1]);
 			}
 		}
-		Map<String, List<Object[]>> refusals = refusals(em, f);
+		return n;
+	}
 
-		List<Object[]> out = new ArrayList<>();
-		for (Map.Entry<String, List<Object[]>> e : ends.entrySet()) {
-			String call = e.getKey();
-			for (Object[] end : e.getValue()) {
-				String type = (String) end[0];
-				String app = (String) end[1];
-				Date at = (Date) end[2];
-				int outcome;
-				if (DROPPED.contains(type)) {
-					outcome = DROPPED_AT;
-				} else if (COMPLETED.contains(type)) {
-					outcome = COMPLETED_AT;
-				} else if (ABANDONED.contains(type)) {
-					outcome = droppedBeforeAbandon(answeredBy.get(call), refusals.get(call), app, at) ? DROPPED_AT
-							: ABANDONED_AT;
-				} else {
-					outcome = failure(refusals.get(call), at) ? FAILED_AT : DECLINED_AT;
+	/// Calls by how each ended, per bucket of the window's [Grain], each in the
+	/// bucket `timePath` (on `o`) falls in. Grouped by UTC quarter-hour in the
+	/// database ([#quarters] says why quarters); a window of two hours or less
+	/// is in minutes, so its few calls are read and bucketed here.
+	private Map<String, long[]> outcomeBuckets(EntityManager em, Filter f, String timePath) {
+		Map<String, long[]> out = new HashMap<>();
+		if (f.grain() == Grain.MINUTE) {
+			for (Object[] r : list(em, "SELECT " + timePath + ", o.outcome FROM OutcomeRow o" + outcomesWhere(f), f, true)) {
+				int at = Arrays.asList(ENDINGS).indexOf(r[1]);
+				if (at >= 0) {
+					out.computeIfAbsent(bucket(instant(r[0]).toInstant(), f), k -> new long[ENDINGS.length])[at]++;
 				}
-				out.add(new Object[] { call, app, outcome, at });
 			}
+			return out;
 		}
-		// A proxy reports where it sent a call, never how the call ended, so a call
-		// refused on a proxy-only path has no end above. The flight recorder's
-		// verdict is one: failed, or dropped when the recorder says so.
-		for (Object[] t : traced(em, f)) {
-			String call = (String) t[0], app = label(t[6]);
-			boolean reported = false;
-			for (Object[] end : ends.getOrDefault(call, Collections.emptyList())) {
-				reported |= app.equals(end[1]);
-			}
-			if (!reported) {
-				out.add(new Object[] { call, app, "true".equals(t[9]) ? DROPPED_AT : FAILED_AT, instant(t[8]) });
+		String parts = "EXTRACT(YEAR FROM " + timePath + "), EXTRACT(MONTH FROM " + timePath + "), EXTRACT(DAY FROM "
+				+ timePath + "), EXTRACT(HOUR FROM " + timePath + "), FUNCTION('FLOOR', EXTRACT(MINUTE FROM "
+				+ timePath + ") / 15)";
+		for (Object[] r : list(em, "SELECT " + parts + ", o.outcome, COUNT(o) FROM OutcomeRow o" + outcomesWhere(f)
+				+ " GROUP BY " + parts + ", o.outcome", f, true)) {
+			int at = Arrays.asList(ENDINGS).indexOf(r[5]);
+			if (at >= 0) {
+				Instant start = LocalDateTime.of((int) num(r[0]), (int) num(r[1]), (int) num(r[2]), (int) num(r[3]),
+						(int) num(r[4]) * 15).toInstant(ZoneOffset.UTC);
+				out.computeIfAbsent(bucket(start, f), k -> new long[ENDINGS.length])[at] += num(r[6]);
 			}
 		}
 		return out;
-	}
-
-	/// Each call's refused legs in the window, oldest first: {application,
-	/// when, status, responder}.
-	private Map<String, List<Object[]>> refusals(EntityManager em, Filter f) {
-		Map<String, List<Object[]>> byCall = new HashMap<>();
-		for (Object[] r : list(em, "SELECT r.callId, r.application, r.occurredAt, r.status, r.responder FROM RoutingRow r"
-				+ where("r", "r.occurredAt", f) + " AND r.callId IS NOT NULL AND r.eventType = '" + BRANCH_FAILED
-				+ "' ORDER BY r.occurredAt", f, true)) {
-			byCall.computeIfAbsent((String) r[0], k -> new ArrayList<>())
-					.add(new Object[] { label(r[1]), instant(r[2]), r[3] == null ? 0 : ((Number) r[3]).intValue(), r[4] });
-		}
-		return byCall;
-	}
-
-	/// Whether a refused call failed rather than being declined, by the last
-	/// leg refused at or before the refusal reached the caller.
-	///
-	/// Failed: nothing answered the INVITE (no `responder`: the container's own
-	/// 408 or 503, or an INVITE never sent), a server error (5xx), or a refusal
-	/// on credentials (401, 403, 407), which is configuration, not the callee
-	/// saying no. Everything else of 400 and up is the callee declining:
-	/// busy, unavailable, not found, a 408 the callee's side sent for no answer.
-	static boolean failure(List<Object[]> refused, Date at) {
-		Object[] last = null;
-		if (refused != null) {
-			for (Object[] r : refused) {
-				if (at == null || !((Date) r[1]).after(at)) {
-					last = r;
-				}
-			}
-		}
-		if (last == null) {
-			return false;
-		}
-		int status = (Integer) last[2];
-		return last[3] == null || (status >= 500 && status < 600) || status == 401 || status == 403
-				|| status == 407;
-	}
-
-	/// Whether the application that saw the caller abandon had already seen
-	/// the callee answer, or seen a leg it sent refused (other than the 487 the
-	/// cancel itself causes): an answer the caller never got.
-	private static boolean droppedBeforeAbandon(Map<String, Date> answered, List<Object[]> refused, String app,
-			Date at) {
-		Date answeredAt = answered == null ? null : answered.get(app);
-		if (answeredAt != null && at != null && answeredAt.before(at)) {
-			return true;
-		}
-		if (refused != null && at != null) {
-			for (Object[] r : refused) {
-				if (app.equals(r[0]) && ((Date) r[1]).before(at) && (Integer) r[2] != 487) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	/// Precedence among a call's outcomes: dropped, completed, abandoned, then
-	/// a refusal (failed before declined).
-	private static int rank(int outcome) {
-		switch (outcome) {
-		case DROPPED_AT:
-			return 5;
-		case COMPLETED_AT:
-			return 4;
-		case ABANDONED_AT:
-			return 3;
-		case FAILED_AT:
-			return 2;
-		default:
-			return 1;
-		}
 	}
 
 	/// Calls per application by how each ended, in [#ENDINGS]' order, most
@@ -1382,17 +1289,18 @@ public class AnalyticsReports {
 	/// end, each by its own end: one application's refusal of a call another
 	/// completed still counts as that application's refusal.
 	private Table outcomesByApplication(EntityManager em, Filter f) {
-		Map<String, Map<String, Integer>> perApp = new HashMap<>();
-		for (Object[] end : applicationEndings(em, f)) {
-			perApp.computeIfAbsent((String) end[1], k -> new HashMap<>()).merge((String) end[0], (Integer) end[2],
-					(a, b) -> rank(a) >= rank(b) ? a : b);
-		}
+		// Each application's own ends: one that refused a call another
+		// completed counts here as that application's refusal.
 		Map<String, long[]> counts = new HashMap<>();
-		perApp.forEach((app, calls) -> {
-			long[] n = new long[ENDINGS.length];
-			calls.values().forEach(o -> n[o]++);
-			counts.put(app, n);
-		});
+		for (Object[] r : list(em, "SELECT e.application, e.outcome, COUNT(DISTINCT e.callId) FROM EndRow e"
+				+ where("e", "e.startedAt", f)
+				+ (f.server == null ? "" : " AND e.callId IN (SELECT sv.callId FROM CallRow sv WHERE sv.server IN :server)")
+				+ " GROUP BY e.application, e.outcome", f, true)) {
+			int at = Arrays.asList(ENDINGS).indexOf(r[1]);
+			if (at >= 0) {
+				counts.computeIfAbsent(label(r[0]), k -> new long[ENDINGS.length])[at] += num(r[2]);
+			}
+		}
 		List<String> apps = new ArrayList<>(counts.keySet());
 		apps.sort(Comparator.comparing((String a) -> -Arrays.stream(counts.get(a)).sum()).thenComparing(a -> a));
 		Table t = new Table(endingColumns("application"));
@@ -1724,6 +1632,145 @@ public class AnalyticsReports {
 					r[3] == null ? null : round(((Number) r[3]).doubleValue()), r[4] == null ? null : num(r[4]));
 		}
 		return t;
+	}
+
+	/// A bucket needs this many assessed calls before its share counts toward
+	/// the usual share or can be a jump: three calls in a quiet hour say nothing.
+	static final int RATE_MIN_CALLS = 20;
+
+	/// A jump also needs this many watched calls, so one call is never a jump.
+	static final int RATE_MIN_WATCHED = 3;
+
+	/// The share of assessed calls that reached WATCH or SUSPECT, per bucket
+	/// of the window's [Grain]. At 200,000 calls a day a list of watched calls
+	/// runs to thousands of rows; a detector that misreads a voice shows here
+	/// as one share rising. A call counts in the bucket of its first
+	/// assessment, by the worst band it reached. `usual` is the median share
+	/// of the window's buckets with at least [#RATE_MIN_CALLS] calls; `jump`
+	/// is `yes` on such a bucket at twice the usual or more, with at least
+	/// [#RATE_MIN_WATCHED] calls watched.
+	private Table highriskRate(EntityManager em, Filter f) {
+		Set<String> only = narrowed(em, f);
+		Map<String, String> worst = worstBands(em, f);
+		Map<String, long[]> by = new HashMap<>();
+		for (Object[] r : list(em, "SELECT r.callId, MIN(r.assessedAt) FROM RiskRow r" + where("r", "r.assessedAt", f)
+				+ " AND r.callId IS NOT NULL GROUP BY r.callId", f, true)) {
+			String call = (String) r[0];
+			if (only != null && !only.contains(call)) {
+				continue;
+			}
+			long[] n = by.computeIfAbsent(bucket(instant(r[1]).toInstant(), f), k -> new long[3]);
+			n[0]++;
+			String band = worst.get(call);
+			if ("WATCH".equals(band)) {
+				n[1]++;
+			} else if ("SUSPECT".equals(band)) {
+				n[2]++;
+			}
+		}
+		List<Double> counted = new ArrayList<>();
+		for (long[] n : by.values()) {
+			if (n[0] >= RATE_MIN_CALLS) {
+				counted.add(share(n));
+			}
+		}
+		Collections.sort(counted);
+		Double usual = median(counted);
+		Table t = new Table(f.grain().column, "calls assessed", "watch", "suspect", "share %", "usual %", "jump");
+		for (String b : buckets(f)) {
+			long[] n = by.getOrDefault(b, new long[3]);
+			boolean jump = usual != null && n[0] >= RATE_MIN_CALLS && n[1] + n[2] >= RATE_MIN_WATCHED
+					&& share(n) >= 2 * usual;
+			t.row(b, n[0], n[1], n[2], n[0] == 0 ? null : share(n), usual, jump ? "yes" : null);
+		}
+		return t;
+	}
+
+	/// Per application: the calls assessed, how many reached WATCH or SUSPECT,
+	/// their share, and the signal that raised most of them, from each watched
+	/// call's highest-scored assessment: the signal that added the most to it.
+	/// Most watched first.
+	private Table highriskByApplication(EntityManager em, Filter f) {
+		Set<String> only = narrowed(em, f);
+		Map<String, String> worst = worstBands(em, f);
+		Map<String, long[]> by = new TreeMap<>();
+		Map<String, Map<String, Long>> raisers = new HashMap<>();
+		for (Object[] r : list(em, "SELECT r.application, r.callId FROM RiskRow r" + where("r", "r.assessedAt", f)
+				+ " AND r.callId IS NOT NULL GROUP BY r.application, r.callId", f, true)) {
+			String call = (String) r[1];
+			if (only != null && !only.contains(call)) {
+				continue;
+			}
+			long[] n = by.computeIfAbsent(label(r[0]), k -> new long[3]);
+			n[0]++;
+			String band = worst.get(call);
+			if ("WATCH".equals(band)) {
+				n[1]++;
+			} else if ("SUSPECT".equals(band)) {
+				n[2]++;
+			}
+		}
+		// Each watched call's highest-scored assessment, per application.
+		Map<String, Object[]> peak = new HashMap<>();
+		for (Object[] r : list(em, "SELECT r.application, r.callId, r.riskScore, r.contributionAcoustic,"
+				+ " r.contributionSignaling, r.contributionProvenance, r.contributionBehavior FROM RiskRow r"
+				+ where("r", "r.assessedAt", f) + " AND r.riskBand IN ('WATCH', 'SUSPECT')", f, true)) {
+			if (only != null && !only.contains((String) r[1])) {
+				continue;
+			}
+			String key = label(r[0]) + "\n" + r[1];
+			Object[] was = peak.get(key);
+			if (was == null || num2(r[2]) > num2(was[2])) {
+				peak.put(key, r);
+			}
+		}
+		String[] signals = { "acoustic", "signaling", "provenance", "behavior" };
+		for (Object[] r : peak.values()) {
+			int top = -1;
+			for (int i = 0; i < 4; i++) {
+				if (r[3 + i] != null && (top < 0 || num2(r[3 + i]) > num2(r[3 + top]))) {
+					top = i;
+				}
+			}
+			if (top >= 0) {
+				raisers.computeIfAbsent(label(r[0]), k -> new HashMap<>()).merge(signals[top], 1L, Long::sum);
+			}
+		}
+		List<Map.Entry<String, long[]>> rows = new ArrayList<>(by.entrySet());
+		rows.sort((a, b) -> Long.compare(b.getValue()[1] + b.getValue()[2], a.getValue()[1] + a.getValue()[2]));
+		Table t = new Table("application", "calls assessed", "watch or suspect", "share %", "raised most by");
+		for (Map.Entry<String, long[]> e : rows) {
+			long[] n = e.getValue();
+			String most = null;
+			Map<String, Long> r = raisers.get(e.getKey());
+			if (r != null) {
+				Map.Entry<String, Long> m = Collections.max(r.entrySet(), Map.Entry.comparingByValue());
+				long of = r.values().stream().mapToLong(Long::longValue).sum();
+				most = m.getKey() + " " + m.getValue() + " of " + of;
+			}
+			t.row(e.getKey(), n[0], n[1] + n[2], n[0] == 0 ? null : share(n), most);
+		}
+		return t;
+	}
+
+	/// Each call's worst band in the window, by its analytics call id.
+	private Map<String, String> worstBands(EntityManager em, Filter f) {
+		Map<String, String> worst = new HashMap<>();
+		for (Object[] r : list(em, "SELECT s.callId, s.peakRiskBand FROM RiskCallRow s"
+				+ where("s", "s.lastAssessedAt", f), f, true)) {
+			worst.put((String) r[0], r[1] == null ? null : r[1].toString());
+		}
+		return worst;
+	}
+
+	/// WATCH and SUSPECT calls as a percent of those assessed, `n` being
+	/// assessed, watch, suspect.
+	private static Double share(long[] n) {
+		return n[0] == 0 ? 0.0 : Math.round(1000.0 * (n[1] + n[2]) / n[0]) / 10.0;
+	}
+
+	private static double num2(Object o) {
+		return o == null ? Double.NEGATIVE_INFINITY : ((Number) o).doubleValue();
 	}
 
 	/// The X-Vorpal-ID each call is known by, keyed by the analytics call id.
@@ -2222,13 +2269,11 @@ public class AnalyticsReports {
 			}
 		}
 		if (f.outcome != null) {
-			int want = Arrays.asList(ENDINGS).indexOf(f.outcome);
-			Set<String> ended = new HashSet<>();
-			for (Map.Entry<String, Object[]> e : endings(em, f).entrySet()) {
-				if ((Integer) e.getValue()[0] == want) {
-					ended.add(e.getKey());
-				}
-			}
+			TypedQuery<String> q = em.createQuery("SELECT o.callId FROM OutcomeRow o" + outcomesWhere(f)
+					+ " AND o.outcome = :outcome", String.class);
+			bind(q, f, true);
+			q.setParameter("outcome", f.outcome);
+			Set<String> ended = new HashSet<>(q.getResultList());
 			if (calls == null) {
 				calls = ended;
 			} else {
@@ -2236,12 +2281,18 @@ public class AnalyticsReports {
 			}
 		}
 		if (f.application != null) {
+			// Handled as [#callsPerHandler] defines it: the call row names the
+			// application, or the application published about the call.
 			Set<String> took = new HashSet<>();
-			participation(em, f).forEach((call, apps) -> {
-				if (apps.contains(f.application)) {
-					took.add(call);
-				}
-			});
+			for (String jpql : new String[] {
+					"SELECT c.callId FROM CallRow c" + where("c", "c.startedAt", f) + " AND c.application = :app",
+					"SELECT DISTINCT e.callId FROM EventRow e, CallRow c" + where("c", "c.startedAt", f, "e")
+							+ " AND c.callId = e.callId AND e.application = :app" }) {
+				TypedQuery<String> q = em.createQuery(jpql, String.class);
+				bind(q, f, true);
+				q.setParameter("app", f.application);
+				took.addAll(q.getResultList());
+			}
 			if (calls == null) {
 				calls = took;
 			} else {
@@ -2257,38 +2308,109 @@ public class AnalyticsReports {
 	/// by [#narrowed]; each row opens the call in Trace. At most 500.
 	private Table callsList(EntityManager em, Filter f) {
 		Set<String> only = narrowed(em, f);
-		Map<String, Object[]> ends = endings(em, f);
-		Map<String, TreeSet<String>> apps = participation(em, f);
-		Map<String, String> bands = new HashMap<>();
-		for (Object[] r : list(em, "SELECT s.callId, s.peakRiskBand FROM RiskCallRow s"
-				+ where("s", "s.lastAssessedAt", f), f, true)) {
-			bands.put((String) r[0], label(r[1]));
+		// A band picked on the board: the calls that reached it, so the 500
+		// shown are all of that band.
+		if (f.band != null) {
+			TypedQuery<String> q = em.createQuery("SELECT s.callId FROM RiskCallRow s" + where("s", "s.lastAssessedAt", f)
+					+ " AND s.peakRiskBand = :band", String.class);
+			bind(q, f, true);
+			q.setParameter("band", f.band);
+			Set<String> reached = new HashSet<>(q.getResultList());
+			if (only == null) {
+				only = reached;
+			} else {
+				only.retainAll(reached);
+			}
 		}
+		// The page: the newest 500 calls, or the newest 500 of the narrowed
+		// ones, read newest first a block at a time until 500 are found. Never
+		// `call_id IN` a long list: the views give the id as text, a cast no
+		// index serves, so each list scanned the window (Oracle, 2026-11-29:
+		// 618 s for one application's calls at 200,000 a day).
 		TypedQuery<Object[]> q = em.createQuery("SELECT c.callId, c.vorpalId, c.startedAt, c.durationSeconds, c.endedAt"
 				+ " FROM CallRow c" + where("c", "c.startedAt", f) + " ORDER BY c.startedAt DESC", Object[].class);
 		bind(q, f, true);
-		if (only == null) {
-			q.setMaxResults(500);
-		}
-		Table t = new Table("call", "started", "length", "outcome", "applications", "worst band");
-		for (Object[] r : q.getResultList()) {
-			String call = (String) r[0];
-			if (only != null && !only.contains(call)) {
-				continue;
+		List<Object[]> page = new ArrayList<>();
+		int block = only == null ? 500 : 5000;
+		for (int first = 0; page.size() < 500; first += block) {
+			List<Object[]> rows = q.setFirstResult(first).setMaxResults(block).getResultList();
+			for (Object[] r : rows) {
+				if ((only == null || only.contains((String) r[0])) && page.size() < 500) {
+					page.add(r);
+				}
 			}
-			Object[] end = ends.get(call);
-			// Ended with no ending event: its application published none (on
-			// 2026-11-23 meetings refused a join and published nothing). Said, not
-			// left blank, so the row does not read as missing data.
-			String outcome = end != null ? ENDINGS[(Integer) end[0]] : (r[4] == null ? "still up" : "no outcome");
-			TreeSet<String> reached = apps.get(call);
-			t.row(r[1], stamp(r[2], f), r[3] == null ? null : Math.round(((Number) r[3]).doubleValue()), outcome,
-					reached == null ? null : String.join(CHAIN_SEPARATOR, reached), bands.get(call));
-			if (t.rows.size() >= 500) {
+			if (rows.size() < block) {
 				break;
 			}
 		}
+		// What the list says of each call: read by the page's stretch of time,
+		// then kept for the page's calls here. No `call_id IN` a list of them:
+		// bound, Oracle planned 500 of them past 8 s a lookup against a cast text
+		// id, where the time range alone is an index range (2026-11-29).
+		Set<String> ids = page.stream().map(r -> (String) r[0]).collect(Collectors.toSet());
+		Map<String, String> ends = new HashMap<>();
+		Map<String, TreeSet<String>> apps = new HashMap<>();
+		Map<String, String> bands = new HashMap<>();
+		if (!page.isEmpty()) {
+			Date lo = page.stream().map(r -> instant(r[2])).min(Date::compareTo).get();
+			Date hi = page.stream().map(r -> instant(r[2])).max(Date::compareTo).get();
+			for (Object[] r : pageRows(em, f, "SELECT o.callId, o.outcome FROM OutcomeRow o" + where("o", null, f)
+					+ " AND o.startedAt >= :lo AND o.startedAt <= :hi", ids, lo, hi)) {
+				ends.put((String) r[0], (String) r[1]);
+			}
+			// The viewer's access still applies: a department sees the
+			// applications of its own part of each call, as Calls by application
+			// counts them.
+			for (String jpql : new String[] {
+					"SELECT c.callId, c.application FROM CallRow c" + where("c", null, f)
+							+ " AND c.startedAt >= :lo AND c.startedAt <= :hi",
+					"SELECT DISTINCT e.callId, e.application FROM EventRow e" + where("e", null, f)
+							+ " AND e.occurredAt >= :lo AND e.occurredAt <= :hi" }) {
+				// An application can publish about a call before the call row's
+				// start: the row is the first application the analytics service
+				// heard from, and servers' clocks differ (the fixture's c3: two
+				// seconds). Events are read from ten minutes before.
+				boolean events = jpql.contains("EventRow");
+				for (Object[] r : pageRows(em, f, jpql, ids, events ? new Date(lo.getTime() - 600_000L) : lo,
+						events ? f.now : hi)) {
+					apps.computeIfAbsent((String) r[0], k -> new TreeSet<>()).add(label(r[1]));
+				}
+			}
+			for (Object[] r : pageRows(em, f, "SELECT s.callId, s.peakRiskBand FROM RiskCallRow s" + where("s", null, f)
+					+ " AND s.lastAssessedAt >= :lo", ids, lo, null)) {
+				bands.put((String) r[0], label(r[1]));
+			}
+		}
+		Table t = new Table("call", "started", "length", "outcome", "applications", "worst band");
+		for (Object[] r : page) {
+			String call = (String) r[0];
+			// Ended with no ending event: its application published none (on
+			// 2026-11-23 meetings refused a join and published nothing). Said, not
+			// left blank, so the row does not read as missing data.
+			String outcome = ends.containsKey(call) ? ends.get(call) : (r[4] == null ? "still up" : "no outcome");
+			TreeSet<String> reached = apps.get(call);
+			t.row(r[1], stamp(r[2], f), r[3] == null ? null : Math.round(((Number) r[3]).doubleValue()), outcome,
+					reached == null ? null : String.join(CHAIN_SEPARATOR, reached), bands.get(call));
+		}
 		return t;
+	}
+
+	/// `jpql`'s rows between `lo` and `hi` (null for no upper bound) whose
+	/// first column is one of `ids`.
+	private static List<Object[]> pageRows(EntityManager em, Filter f, String jpql, Set<String> ids, Date lo, Date hi) {
+		TypedQuery<Object[]> q = em.createQuery(jpql, Object[].class);
+		bind(q, f, false);
+		q.setParameter("lo", lo);
+		if (hi != null) {
+			q.setParameter("hi", hi);
+		}
+		List<Object[]> out = new ArrayList<>();
+		for (Object[] r : q.getResultList()) {
+			if (ids.contains((String) r[0])) {
+				out.add(r);
+			}
+		}
+		return out;
 	}
 
 	/// What the flight recorder found on the window's bad calls, one row per
@@ -3030,9 +3152,9 @@ public class AnalyticsReports {
 	}
 
 	/// The aliases [#where] is given for a whole call ([CallRow] as `c`,
-	/// [RiskCallRow] as `s`): rows with no department of their own. Every
+	/// [RiskCallRow] as `s`, [OutcomeRow] as `o`): rows with no department of their own. Every
 	/// other alias is an event-based row that carries one.
-	private static final Set<String> WHOLE_CALLS = new HashSet<>(Arrays.asList("c", "s"));
+	private static final Set<String> WHOLE_CALLS = new HashSet<>(Arrays.asList("c", "s", "o"));
 
 	private static void bind(TypedQuery<?> q, Filter f, boolean windowed) {
 		if (windowed) {

@@ -149,8 +149,10 @@ class AnalyticsReportsTest {
 			}
 			completed += n(row.get(1));
 		}
-		assertEquals(3, ended, "c3 ended; c1 and c2 ended as the flight recorder judged them; a call with no end is in no part");
-		assertEquals(1, completed, "c3, completed (its decline by transfer gives way)");
+		// c9 has events and no call row, which the tables' foreign key forbids; counted
+		// by its end (v_call_outcome), as Outcomes counts it.
+		assertEquals(4, ended, "c3 and c9 ended; c1 and c2 ended as the flight recorder judged them; a call with no end is in no part");
+		assertEquals(2, completed, "c3, completed (its decline by transfer gives way), and c9");
 		assertEquals("day", month("calls.by-outcome").columns.get(0), "past a week, per day");
 	}
 
@@ -158,8 +160,9 @@ class AnalyticsReportsTest {
 	void callsByAreaPlaceTheCallerWithoutTheNumber() {
 		AnalyticsReports.Table t = run("calls.by-area");
 		assertEquals(Arrays.asList("area", "completed", "abandoned", "declined", "failed", "dropped"), t.columns);
-		assertEquals(Arrays.asList(Arrays.asList(null, 0L, 0L, 0L, 1L, 1L), Arrays.asList("312", 1L, 0L, 0L, 0L, 0L)), t.rows,
-				"c3, completed, placed by the area the framework recorded, not by parsing its caller key; c1 and c2 recorded no area");
+		assertEquals(Arrays.asList(Arrays.asList(null, 1L, 0L, 0L, 1L, 1L), Arrays.asList("312", 1L, 0L, 0L, 0L, 0L)), t.rows,
+				"c3, completed, placed by the area the framework recorded, not by parsing its caller key; c1, c2 and c9"
+						+ " (completed, events and no call row) recorded no area");
 	}
 
 	@Test
@@ -408,6 +411,33 @@ class AnalyticsReportsTest {
 		// A call reads as its X-Vorpal-ID, as Calls shows it, never the database's session number.
 		assertEquals(Arrays.asList("SUSPECT", "000000C1"), t.rows.get(0).subList(0, 2));
 		assertEquals(Arrays.asList("WATCH", "000000C2"), t.rows.get(1).subList(0, 2));
+	}
+
+	@Test
+	void watchedIsAShareNotAList() {
+		// c1 reached SUSPECT at 08:00 Oct 3, c3 stayed CLEAR; c5 is a sample.
+		AnalyticsReports.Table rate = run("highrisk.rate");
+		long assessed = 0, suspect = 0;
+		for (List<Object> r : rate.rows) {
+			assessed += n(r.get(1));
+			suspect += n(r.get(3));
+			assertNull(r.get(6), "two calls are too few to call a jump: " + r);
+		}
+		assertEquals(2, assessed, "c1 and c3, each once, in the bucket of its first assessment");
+		assertEquals(1, suspect, "c1 by its worst band");
+		AnalyticsReports.Table byApp = run("highrisk.by-application");
+		assertEquals(Arrays.asList("conference", 1L, 1L, 100.0, "provenance 1 of 1"), byApp.rows.get(0),
+				"c1's highest assessment (0.95) owes most to provenance (3.0)");
+		assertEquals(Arrays.asList("agent", 1L, 0L, 0.0, null), byApp.rows.get(1));
+	}
+
+	@Test
+	void aBandNarrowsTheCallList() {
+		AnalyticsReports.Filter suspect = filter(7, false, null).forBand("suspect");
+		AnalyticsReports.Table t = reports.run("calls.list", suspect);
+		assertEquals(1, t.rows.size(), "only c1 reached SUSPECT: " + t.rows);
+		assertEquals("000000C1", t.rows.get(0).get(0));
+		assertEquals(null, filter(7, false, null).forBand("purple").band, "not a band: no narrowing");
 	}
 
 	@Test

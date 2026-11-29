@@ -527,3 +527,95 @@ FROM events e
 JOIN applications a ON a.id = e.application_id
 LEFT JOIN sessions s ON s.id = e.session_id
 WHERE e.type = 'callTraced';
+
+-- How each call ended, judged once here rather than in every report.
+--
+-- v_call_ends: one row per application's end of a call (its completed,
+-- abandoned, declined or dropped event, or for a proxy that reports no end,
+-- the flight recorder's verdict), with the outcome it reads as and that
+-- outcome's rank. v_call_outcome: one row per call, its outcome the end with
+-- the highest rank: dropped 5 (any application that lost the call's signaling
+-- broke it for the caller), completed 4, abandoned 3, failed 2, declined 1.
+--
+-- Before these views the dashboard read every call's events into Java to
+-- decide; at 200,000 calls a day that was seconds and gigabytes per report.
+--
+-- Built on the tables, not on v_events: the views above give call_id as text,
+-- and a subquery matching text to a cast id can use no index, so it scanned
+-- every event once per row (10,000 calls, 9.8 s on Oracle 23; joined on the
+-- numeric session_id here, 0.02 s). v_call_outcome groups by started_at, the
+-- call's start, so a report's time range filters inside the view.
+CREATE OR REPLACE VIEW v_call_ends AS
+SELECT
+   CAST(x.event_id AS VARCHAR2(20)) AS event_id,
+   CAST(x.session_id AS VARCHAR2(20)) AS call_id,
+   x.started_at, x.ended_at, x.application, x.outcome,
+   CASE x.outcome WHEN 'dropped' THEN 5 WHEN 'completed' THEN 4 WHEN 'abandoned' THEN 3
+      WHEN 'failed' THEN 2 ELSE 1 END AS outcome_rank,
+   x.tenant, x.department, x.call_tenant, x.cluster_name, x.vorpal_id
+FROM (
+   SELECT
+      e.id AS event_id, e.session_id, s.created AS started_at, e.created AS ended_at, a.name AS application,
+      COALESCE(e.tenant, a.tenant) AS tenant, e.department, COALESCE(s.tenant, sa.tenant) AS call_tenant,
+      s.cluster_name, LPAD(TO_CHAR(s.vorpal_id, 'FMXXXXXXXXXXXXXXXX'), 8, '0') AS vorpal_id,
+      CASE
+      WHEN e.type IN ('callDropped', 'call.dropped', 'dropped') THEN 'dropped'
+      WHEN e.type IN ('callCompleted', 'call.completed', 'completed') THEN 'completed'
+      -- The caller gave up waiting. If this application had already seen the
+      -- callee answer, or a leg it sent refused with anything but the 487 the
+      -- cancel itself causes, that answer never reached the caller: dropped.
+      WHEN e.type IN ('callAbandoned', 'call.abandoned', 'abandoned') THEN
+         CASE WHEN EXISTS (SELECT 1 FROM events p JOIN applications pa ON pa.id = p.application_id
+                  WHERE p.session_id = e.session_id AND pa.name = a.name AND p.created < e.created
+                  AND p.type IN ('callAnswered', 'call.answered', 'answered', 'callConnected', 'call.connected', 'connected'))
+              OR EXISTS (SELECT 1 FROM events r JOIN applications ra ON ra.id = r.application_id
+                  WHERE r.session_id = e.session_id AND ra.name = a.name AND r.type = 'branchFailed'
+                  AND r.created < e.created AND COALESCE(JSON_VALUE(r.payload, '$."status"' RETURNING NUMBER), 0) <> 487)
+         THEN 'dropped' ELSE 'abandoned' END
+      -- Refused: failed or declined by the last leg refused at or before the
+      -- end. Failed when nothing answered the INVITE (no responder), on a
+      -- server error, or on credentials (401, 403, 407); else the callee said no.
+      ELSE
+         CASE WHEN EXISTS (SELECT 1 FROM events r WHERE r.session_id = e.session_id
+                  AND r.type = 'branchFailed' AND r.created <= e.created
+                  AND (JSON_VALUE(r.payload, '$."responder"') IS NULL OR JSON_VALUE(r.payload, '$."status"' RETURNING NUMBER) BETWEEN 500 AND 599 OR JSON_VALUE(r.payload, '$."status"' RETURNING NUMBER) IN (401, 403, 407))
+                  AND NOT EXISTS (SELECT 1 FROM events l WHERE l.session_id = e.session_id
+                     AND l.type = 'branchFailed' AND l.created <= e.created AND l.created > r.created))
+         THEN 'failed' ELSE 'declined' END
+      END AS outcome
+   FROM events e
+   JOIN applications a ON a.id = e.application_id
+   JOIN sessions s ON s.id = e.session_id
+   JOIN applications sa ON sa.id = s.application_id
+   WHERE e.type IN ('callCompleted', 'call.completed', 'completed', 'callDeclined', 'call.declined', 'declined',
+      'callAbandoned', 'call.abandoned', 'abandoned', 'callDropped', 'call.dropped', 'dropped')
+   UNION ALL
+   -- A proxy reports where it sent a call, never how it ended: when it
+   -- recorded a bad call and reported no end, the flight recorder's verdict is
+   -- the end.
+   SELECT
+      t.id, t.session_id, s.created, t.created, a.name,
+      COALESCE(t.tenant, a.tenant), t.department, COALESCE(s.tenant, sa.tenant),
+      s.cluster_name, LPAD(TO_CHAR(s.vorpal_id, 'FMXXXXXXXXXXXXXXXX'), 8, '0'),
+      CASE WHEN JSON_VALUE(t.payload, '$."dropped"') = 'true' THEN 'dropped' ELSE 'failed' END
+   FROM events t
+   JOIN applications a ON a.id = t.application_id
+   JOIN sessions s ON s.id = t.session_id
+   JOIN applications sa ON sa.id = s.application_id
+   WHERE t.type = 'callTraced'
+   AND NOT EXISTS (SELECT 1 FROM events n JOIN applications na ON na.id = n.application_id
+      WHERE n.session_id = t.session_id AND na.name = a.name
+      AND n.type IN ('callCompleted', 'call.completed', 'completed', 'callDeclined', 'call.declined', 'declined',
+         'callAbandoned', 'call.abandoned', 'abandoned', 'callDropped', 'call.dropped', 'dropped'))
+) x;
+
+-- One row per call that ended: see v_call_ends above.
+CREATE OR REPLACE VIEW v_call_outcome AS
+SELECT
+   c.call_id, c.started_at, c.cluster_name, c.vorpal_id, c.call_tenant AS tenant,
+   MAX(c.outcome_rank) AS outcome_rank,
+   CASE MAX(c.outcome_rank) WHEN 5 THEN 'dropped' WHEN 4 THEN 'completed' WHEN 3 THEN 'abandoned'
+      WHEN 2 THEN 'failed' ELSE 'declined' END AS outcome,
+   MAX(c.ended_at) AS ended_at
+FROM v_call_ends c
+GROUP BY c.call_id, c.started_at, c.cluster_name, c.vorpal_id, c.call_tenant;

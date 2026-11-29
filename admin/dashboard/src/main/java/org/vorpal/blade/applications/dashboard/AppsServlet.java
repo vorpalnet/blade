@@ -266,9 +266,9 @@ public class AppsServlet extends HttpServlet {
 
 	/// Each application's configuration on each server against the file the
 	/// AdminServer holds ([ConfigDrift]), by `name|server`: `matches`,
-	/// `differs at <path>`, `does not know <path>`, or `overrides, not compared` when a cluster or
-	/// server file is merged over the domain's. No entry: no file, or the
-	/// running configuration could not be read.
+	/// `differs at <path>`, `does not know <path>`, `overrides, not compared` when a cluster or
+	/// server file is merged over the domain's, or `built in, no file` when the AdminServer has no
+	/// file for it. No entry: the running configuration could not be read.
 	static Map<String, String> configs(MBeanServer dr) throws Exception {
 		Map<String, String> out = new java.util.HashMap<>();
 		java.nio.file.Path base = java.nio.file.Paths.get("config/custom/vorpal");
@@ -280,6 +280,9 @@ public class AppsServlet extends HttpServlet {
 			}
 			java.nio.file.Path file = base.resolve(name + ".json");
 			if (!java.nio.file.Files.isRegularFile(file)) {
+				// It runs the settings built into it: nothing to compare, yet a
+				// blank cell read as unknown (tpcc on the rig, 2026-11-28).
+				out.put(name + "|" + server, "built in, no file");
 				continue;
 			}
 			if (java.nio.file.Files.exists(base.resolve("_servers").resolve(server).resolve(name + ".json"))

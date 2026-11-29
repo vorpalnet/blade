@@ -254,3 +254,78 @@ INSERT INTO v_call_traced VALUES ('t1', 'c1', TIMESTAMP '2026-10-03 08:01:00', '
 INSERT INTO v_call_traced VALUES ('t2', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'transfer', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'downstream', 'error', 'INVITE', 503, '198.51.100.20:5060', 'false');
 INSERT INTO v_call_traced VALUES ('t3', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'listener', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'application', 'unrelayed', 'BYE', NULL, '203.0.113.5:5060', 'true');
 INSERT INTO v_call_traced VALUES ('t4', 'c3', TIMESTAMP '2026-10-02 09:00:30', 'agent', 'engine1', 'd', 'uhg', NULL, 'east-1', '000000C3', 'downstream', 'silent', 'INVITE', NULL, '10.0.0.9:5060', 'false');
+
+-- v_call_ends and v_call_outcome, the rules of services/analytics/sql's, over
+-- the tables above: real views here, so the tests prove the rules. (There they
+-- read the base tables, joined on the numeric session id, for the index.)
+-- Some fixture calls have events and no v_calls row, which the tables'
+-- foreign key forbids; their start is their first event.
+CREATE VIEW v_call_ends AS
+SELECT
+   x.event_id, x.call_id, x.started_at, x.ended_at, x.application, x.outcome,
+   CASE x.outcome WHEN 'dropped' THEN 5 WHEN 'completed' THEN 4 WHEN 'abandoned' THEN 3
+      WHEN 'failed' THEN 2 ELSE 1 END AS outcome_rank,
+   x.tenant, x.department, x.call_tenant, x.cluster_name, x.vorpal_id
+FROM (
+   SELECT
+      e.event_id, e.call_id,
+      COALESCE(c.started_at, (SELECT MIN(f.occurred_at) FROM v_events f WHERE f.call_id = e.call_id)) AS started_at,
+      e.occurred_at AS ended_at, e.application,
+      e.tenant, e.department, c.tenant AS call_tenant, e.cluster_name, e.vorpal_id,
+      CASE
+      WHEN LOWER(e.event_type) IN ('calldropped', 'call.dropped', 'dropped') THEN 'dropped'
+      WHEN LOWER(e.event_type) IN ('callcompleted', 'call.completed', 'completed') THEN 'completed'
+      -- The caller gave up waiting. If this application had already seen the
+      -- callee answer, or a leg it sent refused with anything but the 487 the
+      -- cancel itself causes, that answer never reached the caller: dropped.
+      WHEN LOWER(e.event_type) IN ('callabandoned', 'call.abandoned', 'abandoned') THEN
+         CASE WHEN EXISTS (SELECT 1 FROM v_events a WHERE a.call_id = e.call_id
+                  AND a.application = e.application AND a.occurred_at < e.occurred_at
+                  AND LOWER(a.event_type) IN ('callanswered', 'call.answered', 'answered',
+                     'callconnected', 'call.connected', 'connected'))
+              OR EXISTS (SELECT 1 FROM v_call_routing r WHERE r.call_id = e.call_id
+                  AND r.application = e.application AND r.event_type = 'branchFailed'
+                  AND r.occurred_at < e.occurred_at AND COALESCE(r.status, 0) <> 487)
+         THEN 'dropped' ELSE 'abandoned' END
+      -- Refused: failed or declined by the last leg refused at or before the
+      -- end. Failed when nothing answered the INVITE (no responder), on a
+      -- server error, or on credentials (401, 403, 407); else the callee said no.
+      ELSE
+         CASE WHEN EXISTS (SELECT 1 FROM v_call_routing r WHERE r.call_id = e.call_id
+                  AND r.event_type = 'branchFailed' AND r.occurred_at <= e.occurred_at
+                  AND (r.responder IS NULL OR r.status BETWEEN 500 AND 599 OR r.status IN (401, 403, 407))
+                  AND NOT EXISTS (SELECT 1 FROM v_call_routing l WHERE l.call_id = e.call_id
+                     AND l.event_type = 'branchFailed' AND l.occurred_at <= e.occurred_at
+                     AND l.occurred_at > r.occurred_at))
+         THEN 'failed' ELSE 'declined' END
+      END AS outcome
+   FROM v_events e LEFT JOIN v_calls c ON c.call_id = e.call_id
+   WHERE LOWER(e.event_type) IN ('callcompleted', 'call.completed', 'completed',
+      'calldeclined', 'call.declined', 'declined', 'callabandoned', 'call.abandoned', 'abandoned',
+      'calldropped', 'call.dropped', 'dropped')
+   UNION ALL
+   -- A proxy reports where it sent a call, never how it ended: when it
+   -- recorded a bad call and reported no end, the flight recorder's verdict is
+   -- the end.
+   SELECT
+      t.event_id, t.call_id,
+      COALESCE(c.started_at, (SELECT MIN(f.occurred_at) FROM v_events f WHERE f.call_id = t.call_id), t.traced_at),
+      t.traced_at, t.application,
+      t.tenant, t.department, c.tenant, t.cluster_name, t.vorpal_id,
+      CASE WHEN t.dropped = 'true' THEN 'dropped' ELSE 'failed' END
+   FROM v_call_traced t LEFT JOIN v_calls c ON c.call_id = t.call_id
+   WHERE NOT EXISTS (SELECT 1 FROM v_events n WHERE n.call_id = t.call_id
+      AND n.application = t.application
+      AND LOWER(n.event_type) IN ('callcompleted', 'call.completed', 'completed',
+         'calldeclined', 'call.declined', 'declined', 'callabandoned', 'call.abandoned', 'abandoned',
+         'calldropped', 'call.dropped', 'dropped'))
+) x;
+CREATE VIEW v_call_outcome AS
+SELECT
+   c.call_id, c.started_at, c.cluster_name, c.vorpal_id, c.call_tenant AS tenant,
+   MAX(c.outcome_rank) AS outcome_rank,
+   CASE MAX(c.outcome_rank) WHEN 5 THEN 'dropped' WHEN 4 THEN 'completed' WHEN 3 THEN 'abandoned'
+      WHEN 2 THEN 'failed' ELSE 'declined' END AS outcome,
+   MAX(c.ended_at) AS ended_at
+FROM v_call_ends c
+GROUP BY c.call_id, c.started_at, c.cluster_name, c.vorpal_id, c.call_tenant;

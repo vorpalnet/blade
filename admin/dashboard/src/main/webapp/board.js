@@ -844,6 +844,16 @@
 			.map(function (r) { return { state: 'warn', why: r[a] + ': ' + r[g] }; }), true);
 	}
 
+	/* Watched: an hour whose share of watched calls jumped to twice the usual
+	   (highrisk.rate decides, on hours with enough calls to say). */
+	function watchedStatus() {
+		var res = D.calls && D.calls['highrisk.rate'];
+		if (!res || !res.rows) return null;
+		return verdict(res.rows.filter(function (r) { return r[6] === 'yes'; }).map(function (r) {
+			return { state: 'warn', why: stampText(r[0]) + ': ' + r[4] + '% watched, usual ' + r[5] + '%' };
+		}), true);
+	}
+
 	/* Headroom: a server whose busiest minute in the range reached 80% of what
 	   it was measured to carry is trouble. */
 	function headroomStatus() {
@@ -2586,7 +2596,7 @@
 			   rig, 2026-11-28: flowroute-east-va read "up" two days after its
 			   style became digest, and engine0's trunks read "up" while
 			   engine0 was shut down. With the range ending now, both are said. */
-			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {};
+			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {}, past = [];
 			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
 				var tstate = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
@@ -2606,6 +2616,13 @@
 					word = 'not registering';
 					note = ' · its style is ' + style + ', which sends no REGISTER'
 						+ (tstate === 'registered' ? '; the last state published was up, and nothing de-registered it' : '');
+				}
+				/* Removed from the settings, or on a server an admin stopped (a crashed one stays): history,
+				   not trouble. Healthy says nothing, so it leaves the table for a
+				   line under it, with each one on hover. */
+				if (word === 'removed' || (off && live && byAdmin(live))) {
+					past.push(r[col('trunk')] + ' on ' + r[col('server')] + ': ' + note.replace(/^ · /, ''));
+					return;
 				}
 				/* A trunk opens in Outcomes as its issue does: its facts, the
 				   server's log at its last change, and the gateway's settings. */
@@ -2627,7 +2644,12 @@
 				(function (picked, wasOn) { row.addEventListener('click', function () { pickEvent(wasOn ? null : picked); }); })(ev, on);
 				tbody.appendChild(row);
 			});
-			body.appendChild(box);
+			if (tbody.children.length) body.appendChild(box);
+			else body.appendChild(el('p', 'busd__line', 'No trunk in use.'));
+			if (past.length) {
+				var more = body.appendChild(el('div', 'panel__more', past.length + ' more: removed, or on a stopped server'));
+				more.title = past.join('\n');
+			}
 		});
 	}
 
@@ -2867,14 +2889,16 @@
 				q: windowQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '') };
 		},
 		calls: function () {
-			var r = ['highrisk.by-band', 'risk.daily'];
-			if (P.risk && P.risk.current === 'flagged') r.push('highrisk.calls');
+			// the share is always read: the Watched tab's mark comes from it
+			var r = ['highrisk.by-band', 'risk.daily', 'highrisk.rate'];
+			if (P.risk && P.risk.current === 'flagged') r.push('highrisk.by-application');
 			if (P.risk && P.risk.current === 'list' && RIGHTS.content) r.push('calls.list');
 			return { r: r, q: windowQuery() + scopeQuery() + serverQuery() + (state.outcome ? '&outcome=' + state.outcome : '')
 				+ (state.app ? '&app=' + encodeURIComponent(state.app) : '')
 				+ (state.cause ? '&cause=' + encodeURIComponent(state.cause) : '')
 				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : '')
-				+ (state.length ? '&length=' + encodeURIComponent(state.length) : ''),
+				+ (state.length ? '&length=' + encodeURIComponent(state.length) : '')
+				+ (riskBand ? '&band=' + riskBand : ''),
 				headers: state.number ? { 'X-Blade-Number': state.number } : null };
 		}
 	};
@@ -3273,6 +3297,10 @@
 						choose({ number: digits.length >= 4 ? digits : null });
 					});
 					body.appendChild(find);
+					if (riskBand) {
+						var only = body.appendChild(el('p', 'busd__line', 'Only calls that reached ' + riskBand + '. '));
+						only.appendChild(chooser('every band', 'every band again', function () { riskBand = null; loadGroup('calls'); }));
+					}
 					// The table draws into a box of its own: it clears what it draws into.
 					var box = el('div', 'panel__fill');
 					body.appendChild(box);
@@ -3303,11 +3331,12 @@
 					});
 				} },
 			{ key: 'bands', label: 'Risk', sub: 'calls by worst band reached', draw: function (body) {
-				// a band opens Watched with only the calls that reached it
+				// a band opens Calls with only the calls that reached it
 				guard(D.calls && D.calls['highrisk.by-band'], body, function (res) {
 					R.bandList(body, res.rows, { picked: riskBand, pick: function (b) {
 						riskBand = riskBand === b ? null : b;
-						if (riskBand) P.risk.select('flagged'); else P.risk.draw();
+						callShown = null;
+						if (riskBand) P.risk.select('list'); else loadGroup('calls');
 					} });
 				});
 			} },
@@ -3318,21 +3347,28 @@
 					C.bar(body, res.rows);
 				});
 			} },
-			{ key: 'flagged', label: 'Watched', sub: 'reached watch or suspect, highest score first', fetch: function () { loadGroup('calls'); },
+			{ key: 'flagged', label: 'Watched', sub: 'share reaching watch or suspect', status: watchedStatus,
+				tip: 'What share of assessed calls the fraud score raised to WATCH or SUSPECT. A jump means something changed: a detector misreading a voice, or a fraud run. For the calls themselves, pick a band in Risk',
+				fetch: function () { loadGroup('calls'); },
 				draw: function (body) {
-					// Four columns fit a third of the screen; the full report has the rest.
-					guard(D.calls && D.calls['highrisk.calls'], body, function (res) {
-						var t = pick(res, ['worst band', 'peak score', 'call', 'first assessed']);
-						var rows = t.rows.filter(function (r) { return !riskBand || r[0] === riskBand; });
-						if (riskBand) {
-							var only = body.appendChild(el('p', 'busd__line', 'Only the calls that reached ' + riskBand + '. '));
-							only.appendChild(chooser('every band', 'every band again', function () { riskBand = null; P.risk.draw(); }));
-						}
-						var box = body.appendChild(el('div', 'panel__fill'));
-						fitTable(box, { columns: t.columns, rows: rows.map(function (r) {
-							// "(none)": no call on record carries the scored session's X-Vorpal-ID.
-							return [r[0], r[1], r[2] === '(none)' ? 'not recorded' : r[2], stampText(r[3])];
-						}) }, { rowOpen: function (row) { return row[2] === 'not recorded' ? null : L.to('call', { call: row[2] }); } });
+					/* A share, not a list: at 200,000 calls a day the watched
+					   calls run to thousands, and a detector misreading a voice
+					   shows as one share rising (highrisk.rate). */
+					guard(D.calls && D.calls['highrisk.rate'], body, function (rate) {
+						var shown = rate.rows.filter(function (r) { return +r[1]; });
+						if (!shown.length) return C.message(body, 'empty', 'No call was assessed in this range.');
+						guard(D.calls['highrisk.by-application'], body, function (apps) {
+							var usual = rate.rows[0][5];
+							body.appendChild(el('p', 'busd__line', usual == null ? 'Too few calls a ' + rate.columns[0] + ' for a usual share.' : 'Usual share: ' + usual + '%.'));
+							// a few applications, drawn whole; the hours below take the rest of the room
+							C.table(body.appendChild(el('div')), { columns: ['application', 'calls', 'watched', 'share %', 'raised most by'],
+								rows: apps.rows.map(function (r) { return [r[0], r[1], r[2], r[3], r[4] || '']; }) }, { rowPick: function (row) {
+									return { on: state.app === row[0], title: 'Calls narrowed to ' + row[0], pick: function () { choose({ app: state.app === row[0] ? null : row[0] }); } };
+								}, limit: 6 });
+							var col = rate.columns[0];
+							fitTable(body.appendChild(el('div', 'panel__fill')), { columns: [col, 'calls', 'share %', 'jump'],
+								rows: shown.slice().reverse().map(function (r) { return [stampText(r[0]), r[1], r[4], r[6] === 'yes' ? 'jump, usual ' + r[5] + '%' : '']; }) });
+						});
 					});
 				} }
 		]);
@@ -3434,10 +3470,11 @@
 			var w = stateWord(n);
 			if (w === 'RUNNING') running++;
 			else {
-				var word = w === 'SHUTDOWN' ? 'shut down' : w.toLowerCase().replace(/_/g, ' ');
+				var word = w.toLowerCase().replace(/_/g, ' ').replace(/^shutdown/, 'shut down');
 				(byState[word] = byState[word] || []).push(n.server);
-				/* Shut down is a choice; anything else that is not running is not. */
-				if (w !== 'SHUTDOWN') trouble = true;
+				/* Shut down is a choice, and so is anything an admin asked for
+				   (stateWord says "(ADMIN)"); anything else not running is not. */
+				if (w !== 'SHUTDOWN' && !byAdmin(n)) trouble = true;
 			}
 		});
 		if (!nodes.length) { kpi('nodes', null, remoteScope() ? 'no recent sample' : ''); return; }
