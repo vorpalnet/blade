@@ -139,9 +139,9 @@ public class AnalyticsReports {
 		/// Calls of one length, a band of [#LENGTHS] as the `duration.bands`
 		/// report names it; null for all.
 		String length;
-		/// Calls whose caller, callee, ANI or DNIS carries these digits (the
-		/// last ten of what the operator typed); null for all. Content: it
-		/// finds a person's calls.
+		/// A search, as the operator typed it: a call's id, or text any of the
+		/// call's keys holds, a number by its digits ([#searched]); null for
+		/// all. Content: it finds a person's calls.
 		String number;
 		/// Calls whose worst risk band was this one, `CLEAR`, `WATCH` or
 		/// `SUSPECT`; null for all. Narrows the call list only.
@@ -251,13 +251,18 @@ public class AnalyticsReports {
 			return c;
 		}
 
-		/// This scope narrowed to the calls of one phone number: `typed` as the
-		/// operator wrote it, `+1 (212) 555-0100` or `2125550100`, matched on its
-		/// last ten digits. Fewer than four digits is no search.
+		/// This scope narrowed to the calls a search finds: `typed` as the
+		/// operator wrote it, trimmed. What it finds is [#searched]'s to say;
+		/// fewer than three characters, or a number of fewer than four digits,
+		/// is no search.
 		public Filter forNumber(String typed) {
 			Filter c = copy();
-			String digits = typed == null ? "" : typed.replaceAll("[^0-9]", "");
-			c.number = digits.length() < 4 ? null : digits.substring(Math.max(0, digits.length() - 10));
+			String s = typed == null ? "" : typed.trim().replace("%", "");
+			if (s.length() > 64) {
+				s = s.substring(0, 64);
+			}
+			boolean numeric = s.matches("[-+().\\s0-9]*");
+			c.number = s.length() < 3 || (numeric && s.replaceAll("[^0-9]", "").length() < 4) ? null : s;
 			return c;
 		}
 
@@ -361,7 +366,7 @@ public class AnalyticsReports {
 					+ '|' + (server == null ? "" : server) + '|' + (outcome == null ? "" : outcome) + '|'
 					+ (application == null ? "" : application) + '|' + (weekday == null ? "" : weekday + "@" + hourOfDay) + '|'
 					+ (cause == null ? "" : cause) + '|' + (peer == null ? "" : peer) + '|' + (number == null ? "" : number)
-					+ '|' + (length == null ? "" : length) + '|' + (call == null ? "" : call);
+					+ '|' + (length == null ? "" : length) + '|' + (call == null ? "" : call) + '|' + (band == null ? "" : band);
 		}
 	}
 
@@ -383,7 +388,7 @@ public class AnalyticsReports {
 	/// Reports that show individual calls or what was said in them: only a
 	/// grant with `content` sees them (see [Access#seesContent]).
 	static final Set<String> CONTENT = Collections.unmodifiableSet(new HashSet<>(Arrays.asList("highrisk.calls",
-			"sessions.open", "conversation.intents", "health.split-calls", "risk.verdicts", "calls.list")));
+			"sessions.open", "conversation.intents", "health.split-calls", "risk.verdicts", "calls.list", "call.keys")));
 
 	/// The report names the servlet accepts, in the order a reader meets them.
 	public static final List<String> NAMES = Collections.unmodifiableList(Arrays.asList(
@@ -402,7 +407,7 @@ public class AnalyticsReports {
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
 			"health.publishing-daily", "health.stored", "health.database", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
-			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "call.events", "calls.causes", "calls.peers", "metrics.summary",
+			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "call.events", "call.keys", "calls.causes", "calls.peers", "metrics.summary",
 			"metrics.counters", "metrics.timings", "risk.verdicts", "risk.calibration"));
 
 	// Lifecycle names as the views carry them: the short names, plus the camelCase
@@ -571,6 +576,7 @@ public class AnalyticsReports {
 			case "queues.depth": return queuesDepth(em, f);
 			case "calls.list": return callsList(em, f);
 			case "call.events": return callEvents(em, f);
+			case "call.keys": return callKeys(em, f);
 			case "calls.causes": return callsCauses(em, f);
 			case "calls.peers": return callsPeers(em, f);
 			case "metrics.summary": return metricsSummary(em, f);
@@ -705,7 +711,7 @@ public class AnalyticsReports {
 	private Map<String, Long> callsPerHandler(EntityManager em, Filter f) {
 		Map<String, Long> byApp = new HashMap<>();
 		for (Object[] r : list(em, "SELECT e.application, COUNT(DISTINCT e.callId) FROM EventRow e, CallRow c"
-				+ where("c", "c.startedAt", f, "e") + " AND c.callId = e.callId GROUP BY e.application", f, true)) {
+				+ where("c", "c.startedAt", f, "e") + EVENTS_FROM + " AND c.callId = e.callId GROUP BY e.application", f, true)) {
 			byApp.merge(label(r[0]), num(r[1]), Long::sum);
 		}
 		for (Object[] r : list(em, "SELECT c.application, COUNT(c) FROM CallRow c" + where("c", "c.startedAt", f)
@@ -713,7 +719,7 @@ public class AnalyticsReports {
 			byApp.merge(label(r[0]), num(r[1]), Long::sum);
 		}
 		for (Object[] r : list(em, "SELECT c.application, COUNT(DISTINCT c.callId) FROM CallRow c, EventRow e"
-				+ where("c", "c.startedAt", f, "e") + " AND c.callId = e.callId AND e.application = c.application"
+				+ where("c", "c.startedAt", f, "e") + EVENTS_FROM + " AND c.callId = e.callId AND e.application = c.application"
 				+ " GROUP BY c.application", f, true)) {
 			byApp.merge(label(r[0]), -num(r[1]), Long::sum);
 		}
@@ -730,7 +736,7 @@ public class AnalyticsReports {
 			appsByCall.computeIfAbsent((String) r[0], k -> new TreeSet<>()).add(label(r[1]));
 		}
 		for (Object[] r : list(em, "SELECT DISTINCT e.callId, e.application FROM EventRow e, CallRow c"
-				+ where("c", "c.startedAt", f, "e") + " AND c.callId = e.callId", f, true)) {
+				+ where("c", "c.startedAt", f, "e") + EVENTS_FROM + " AND c.callId = e.callId", f, true)) {
 			appsByCall.computeIfAbsent((String) r[0], k -> new TreeSet<>()).add(label(r[1]));
 		}
 		return appsByCall;
@@ -741,7 +747,7 @@ public class AnalyticsReports {
 	/// A join, not a correlated subquery, for the reason [#callsPerHandler] gives.
 	private long multiApplicationCalls(EntityManager em, Filter f) {
 		return single(em, "SELECT COUNT(DISTINCT c.callId) FROM CallRow c, EventRow e" + where("c", "c.startedAt", f, "e")
-				+ " AND c.callId = e.callId AND e.application <> c.application", f, true);
+				+ EVENTS_FROM + " AND c.callId = e.callId AND e.application <> c.application", f, true);
 	}
 
 	private Table countBy(EntityManager em, Filter f, String path, String column) {
@@ -1874,10 +1880,10 @@ public class AnalyticsReports {
 	/// application completed calls, or sends no end at all. One whose calls in
 	/// the window were all declined or abandoned had nothing to answer.
 	///
-	/// One case is settled here: an application that sent `callRouted` and no
-	/// lifecycle at all is a proxy. It picks the next hop and drops out of the
-	/// call, so it has nothing to start, answer or end. It reads "none (routes
-	/// only)" and is not counted as a gap.
+	/// One case is settled here: an application that sent `callRouted` is a
+	/// router. It picks the next hop, so it has nothing to start or answer;
+	/// with no end either it reads "none (routes only)", and neither is
+	/// counted as a gap.
 	private Table healthCoverage(EntityManager em, Filter f) {
 		Map<String, Long> calls = callsPerHandler(em, f);
 		Map<String, Long> started = callsPerApplication(em, f, STARTED);
@@ -1899,21 +1905,24 @@ public class AnalyticsReports {
 			long s = started.getOrDefault(app, 0L);
 			long a = answered.getOrDefault(app, 0L);
 			long e = ended.getOrDefault(app, 0L);
+			// A router picks the next hop: it starts and answers nothing, though it
+			// may say how the call ended (the rig's irouter: callRouted, callCompleted).
+			boolean routes = routed.getOrDefault(app, 0L) > 0;
 			List<String> gaps = new ArrayList<>();
-			if (s == 0) {
+			if (s == 0 && !routes) {
 				gaps.add("never sends started");
 			}
 			// A missing answer shows only where one is owed: calls it completed,
 			// which were answered, or no end at all, so nothing can be known. An
 			// application whose calls were all refused or abandoned in the window
 			// had nothing to answer.
-			if (a == 0 && (completed.getOrDefault(app, 0L) > 0 || e == 0)) {
+			if (a == 0 && !routes && (completed.getOrDefault(app, 0L) > 0 || e == 0)) {
 				gaps.add("never sends answered");
 			}
 			if (e == 0) {
 				gaps.add("never sends an end");
 			}
-			boolean routesOnly = s == 0 && a == 0 && e == 0 && routed.getOrDefault(app, 0L) > 0;
+			boolean routesOnly = s == 0 && a == 0 && e == 0 && routes;
 			t.row(app, calls.get(app), s, a, e, stamp(last.get(app), f),
 					routesOnly ? "none (routes only)" : gaps.isEmpty() ? "none" : String.join("; ", gaps));
 		}
@@ -2146,17 +2155,31 @@ public class AnalyticsReports {
 				+ "WHERE " + sampled("s", f) + " AND s.restarted = 'true' GROUP BY s.domain, s.node", f)) {
 			restarts.put(label(r[0]) + '/' + label(r[1]), num(r[2]));
 		}
+		// When each kind of refusal last happened: a count over a week read as
+		// happening now (rig 2026-11-30: 7,116 routed past the honeypot, all of
+		// them by 11-25 08:00, under the honeypot's state tonight).
+		Map<String, Object[]> lastRefusal = new HashMap<>();
+		for (Object[] r : this.<Object[]>samples(em, "SELECT s.domain, s.node, "
+				+ "MAX(CASE WHEN s.rejected > 0 THEN s.sampledAt ELSE NULL END), "
+				+ "MAX(CASE WHEN s.routingFallbacks > 0 THEN s.sampledAt ELSE NULL END), "
+				+ "MAX(CASE WHEN s.undeployedBypasses > 0 THEN s.sampledAt ELSE NULL END), "
+				+ "MAX(CASE WHEN s.routingCycles > 0 THEN s.sampledAt ELSE NULL END) FROM ServerSampleRow s WHERE "
+				+ sampled("s", f) + " GROUP BY s.domain, s.node", f)) {
+			lastRefusal.put(label(r[0]) + '/' + label(r[1]), r);
+		}
 		rows.sort(Comparator.comparing((Object[] r) -> label(r[0])).thenComparing(r -> label(r[1])));
 		Table t = new Table("domain", "server", "state", "messages received", "refused", "app sessions created",
 				"app sessions now", "sip sessions now", "most app sessions", "peak heap %", "most stuck threads",
 				"most hogging threads", "routed", "no rule matched", "routed past undeployed", "routing loops",
-				"restarts", "last sample", "peak cpu %");
+				"restarts", "last sample", "peak cpu %", "last refused", "last no rule matched",
+				"last routed past undeployed", "last routing loop");
 		for (Object[] r : rows) {
 			String key = label(r[0]) + '/' + label(r[1]);
 			Object[] now = latest.get(key);
 			t.row(label(r[0]), label(r[1]), now == null ? null : now[5], num(r[2]), num(r[3]), num(r[4]),
 					now == null ? null : now[3], now == null ? null : now[4], r[5], r[6], r[7], r[8], r[10], r[11],
-					r[12], r[13], restarts.getOrDefault(key, 0L), stamp(r[9], f), r[14]);
+					r[12], r[13], restarts.getOrDefault(key, 0L), stamp(r[9], f), r[14], lastOf(lastRefusal, key, 2, f),
+					lastOf(lastRefusal, key, 3, f), lastOf(lastRefusal, key, 4, f), lastOf(lastRefusal, key, 5, f));
 		}
 		return t;
 	}
@@ -2213,6 +2236,43 @@ public class AnalyticsReports {
 		return t;
 	}
 
+	/// The calls a search ([Filter#number]) finds, by id:
+	///
+	/// - a call's own id, the eight hex digits the Calls list shows and every
+	///   log line carries as `[vorpalId:dialog]`, so a line from a log finds
+	///   its call;
+	/// - any key the call carries whose value holds the text: a caller or
+	///   callee by number or SIP address, a GUCID, the address a call came
+	///   from (`origin`). A number matches on its last ten digits, however it
+	///   was typed (`+1 (212) 555-0100`).
+	///
+	/// Keys are what an application's session selectors record (the
+	/// selector's id is the key's name), so a number finds only the calls of
+	/// applications that record one. Every key, not only `caller`, `callee`,
+	/// `ani` and `dnis`: the rig's applications have recorded no such key
+	/// since 2026-09-02, and the box found nothing newer.
+	private Set<String> searched(EntityManager em, Filter f) {
+		String raw = f.number, digits = raw.replaceAll("[^0-9]", "");
+		Set<String> found = new HashSet<>();
+		List<String> likes = new ArrayList<>();
+		// as typed (an address "192.0.2.10" is all digits and dots), and by its digits
+		likes.add("%" + raw.toLowerCase() + "%");
+		if (digits.length() >= 4) {
+			likes.add("%" + digits.substring(Math.max(0, digits.length() - 10)) + "%");
+		}
+		for (String like : likes) {
+			found.addAll(em.createQuery("SELECT DISTINCT k.callId FROM KeyRow k WHERE LOWER(k.keyValue) LIKE :v",
+					String.class).setParameter("v", like).getResultList());
+		}
+		if (raw.matches("(?i)[0-9a-f]{8}")) {
+			TypedQuery<String> q = em.createQuery("SELECT c.callId FROM CallRow c" + where("c", "c.startedAt", f)
+					+ " AND c.vorpalId = :vid", String.class);
+			bind(q, f, true);
+			found.addAll(q.setParameter("vid", raw.toUpperCase()).getResultList());
+		}
+		return found;
+	}
+
 	/// The calls the viewer narrowed the board's lower row to, by id: those
 	/// that ended as [Filter#outcome] and that [Filter#application] took part
 	/// in. Null when neither is chosen, so a report counts in the database as
@@ -2229,14 +2289,11 @@ public class AnalyticsReports {
 					String.class).setParameter("server", Arrays.asList(f.server.split(","))).getResultList());
 		}
 		if (f.number != null) {
-			Set<String> dialled = new HashSet<>(em.createQuery("SELECT DISTINCT k.callId FROM KeyRow k WHERE k.keyName IN :names"
-					+ " AND k.keyValue LIKE :digits", String.class)
-					.setParameter("names", Arrays.asList("caller", "callee", "ani", "dnis"))
-					.setParameter("digits", "%" + f.number + "%").getResultList());
+			Set<String> found = searched(em, f);
 			if (calls == null) {
-				calls = dialled;
+				calls = found;
 			} else {
-				calls.retainAll(dialled);
+				calls.retainAll(found);
 			}
 		}
 		if (f.length != null) {
@@ -2287,7 +2344,7 @@ public class AnalyticsReports {
 			for (String jpql : new String[] {
 					"SELECT c.callId FROM CallRow c" + where("c", "c.startedAt", f) + " AND c.application = :app",
 					"SELECT DISTINCT e.callId FROM EventRow e, CallRow c" + where("c", "c.startedAt", f, "e")
-							+ " AND c.callId = e.callId AND e.application = :app" }) {
+							+ EVENTS_FROM + " AND c.callId = e.callId AND e.application = :app" }) {
 				TypedQuery<String> q = em.createQuery(jpql, String.class);
 				bind(q, f, true);
 				q.setParameter("app", f.application);
@@ -2381,7 +2438,8 @@ public class AnalyticsReports {
 				bands.put((String) r[0], label(r[1]));
 			}
 		}
-		Table t = new Table("call", "started", "length", "outcome", "applications", "worst band");
+		// named for what it is: the X-Vorpal-ID people search by and logs print, never the SIP Call-ID
+		Table t = new Table("X-Vorpal-ID", "started", "length", "outcome", "applications", "worst band");
 		for (Object[] r : page) {
 			String call = (String) r[0];
 			// Ended with no ending event: its application published none (on
@@ -2426,6 +2484,28 @@ public class AnalyticsReports {
 	/// published, in order, and what the flight recorder found on it, so the
 	/// board can show a call that Trace never kept. Within the window and the
 	/// viewer's access, as every report.
+	/// The index keys one call carries ([Filter#call], its X-Vorpal-ID): what
+	/// each application's session selectors found on the initial INVITE, and
+	/// the framework's own `origin` and `area`. What the Calls search finds a
+	/// call by, shown beside its events. Content: a key can be a caller's number.
+	private Table callKeys(EntityManager em, Filter f) {
+		// No application: a key row does not say which one recorded it, and the
+		// call row names only the first (the rig's gateway key read "tpcc").
+		Table t = new Table("key", "value");
+		if (f.call == null) {
+			return t;
+		}
+		TypedQuery<Object[]> q = em.createQuery("SELECT k.keyName, k.keyValue FROM KeyRow k, CallRow c"
+				+ where("c", "c.startedAt", f) + " AND (c.vorpalId = :call OR c.callId = :call) AND k.callId = c.callId"
+				+ " ORDER BY k.keyName, k.keyValue", Object[].class);
+		bind(q, f, true);
+		q.setParameter("call", f.call);
+		for (Object[] r : q.getResultList()) {
+			t.row(r[0], r[1]);
+		}
+		return t;
+	}
+
 	private Table callEvents(EntityManager em, Filter f) {
 		Table t = new Table("at", "event", "application", "detail");
 		if (f.call == null) {
@@ -2600,7 +2680,9 @@ public class AnalyticsReports {
 			String peer = host(r[5]);
 			calls.computeIfAbsent(peer, k -> new HashSet<>()).add(call);
 			findings.computeIfAbsent(peer, k -> new TreeMap<>()).merge(label(r[2]), 1, Integer::sum);
-			if (r[4] != null) {
+			// A timeout's 408 is the container's own, not the peer's answer: the
+			// rig's scanners read "timeout 55 · answered 408".
+			if (r[4] != null && !"timeout".equals(r[2]) && !"silent".equals(r[2])) {
 				statuses.computeIfAbsent(peer, k -> new TreeSet<>()).add(num(r[4]));
 			}
 			long at = instant(r[8]).getTime();
@@ -3156,9 +3238,23 @@ public class AnalyticsReports {
 	/// other alias is an event-based row that carries one.
 	private static final Set<String> WHOLE_CALLS = new HashSet<>(Arrays.asList("c", "s", "o"));
 
+	/// A call joined to its events by `callId` also bounds the events by time.
+	/// The views' call ids are text, so the join cannot use an index: without
+	/// a bound on the events it read every event ever stored (rig 2026-11-30:
+	/// `calls.summary` and `calls.by-application` 6.5 s each over 4,000 calls,
+	/// against 50 ms for the rest of the Calls report). Ten minutes before
+	/// the window: an application can log a call's first event a little before
+	/// the call row's start (a transfer's, 2 s).
+	static final String EVENTS_FROM = " AND e.occurredAt >= :eventsFrom";
+
 	private static void bind(TypedQuery<?> q, Filter f, boolean windowed) {
 		if (windowed) {
 			q.setParameter("since", f.since());
+		}
+		for (javax.persistence.Parameter<?> p : q.getParameters()) {
+			if ("eventsFrom".equals(p.getName())) {
+				q.setParameter("eventsFrom", new Date(f.since().getTime() - 600_000L));
+			}
 		}
 		bindNarrowing(q, f);
 		if (f.domain != null) {
@@ -3392,6 +3488,11 @@ public class AnalyticsReports {
 	}
 
 	/// A time from a query result, printed in the viewer's zone.
+	private static String lastOf(Map<String, Object[]> m, String key, int i, Filter f) {
+		Object[] r = m.get(key);
+		return r == null ? null : stamp(r[i], f);
+	}
+
 	private static String stamp(Object o, Filter f) {
 		return o == null ? null : LocalDateTime.ofInstant(instant(o).toInstant(), f.zone).format(STAMP);
 	}

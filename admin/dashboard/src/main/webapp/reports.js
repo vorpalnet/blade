@@ -81,7 +81,7 @@
 			title: 'Call duration',
 			lede: 'How long calls last, per application. Medians, because a few long calls drag an average.',
 			sections: [
-				{ r: 'duration.summary', kind: 'tiles', units: 's' },
+				{ r: 'duration.summary', kind: 'tiles', units: 'clock' },
 				{ r: 'duration.daily', title: 'Average seconds per day', kind: 'line', name: 'avg', wide: true },
 				{ r: 'duration.bands', title: 'Calls by length', kind: 'bar' },
 				{ r: 'duration.by-application', title: 'Duration by application', sub: 'seconds', kind: 'table' }
@@ -114,7 +114,9 @@
 				{ r: 'platform.daily', title: 'Application starts per day', kind: 'bar', wide: true },
 				{ r: 'platform.by-application', title: 'Starts and stops by application', kind: 'table' },
 				{ r: 'platform.versions', title: 'Versions in service', kind: 'table' },
-				{ r: 'platform.servers', title: 'Each server', sub: 'sampled each minute · refused messages, and requests routed past an undeployed application, never reached the application meant for them', kind: 'table', wide: true },
+				// The board reads more of platform.servers than a page of history needs: 23 columns ran off the card.
+				{ r: 'platform.servers', title: 'Each server', sub: 'sampled each minute · refused messages, and requests routed past an undeployed application, never reached the application meant for them', kind: 'table', wide: true,
+					columns: ['domain', 'server', 'state', 'messages received', 'refused', 'most app sessions', 'peak heap %', 'peak cpu %', 'most stuck threads', 'no rule matched', 'routed past undeployed', 'last routed past undeployed', 'restarts', 'last sample'] },
 				{ r: 'platform.servers-hourly', title: 'SIP messages received and refused per hour', kind: 'lines', series: ['received', 'refused'], wide: true, maxDays: 7 }
 			]
 		},
@@ -247,12 +249,15 @@
 		case 'tiles': return tiles(body, result, sec.units);
 		case 'bar': return C.bar(body, rows);
 		case 'hbar': return C.hbar(body, rows, { labelWidth: sec.labelWidth });
-		case 'line': return C.line(body, rows, { name: sec.name });
+		// One line needs no name, and its last bucket ("peak 0", "avg 0") is not news: the title says what it is.
+		case 'line': return C.line(body, rows, { name: sec.name, endLabel: false });
+		// Every report's lines count per day or hour: each is named with the
+		// range's total, not its last bucket ("calls assessed 0" over a month of 163).
 		case 'lines': return C.multiLine(body, seriesOf(result, sec.series),
-			{ colors: (sec.colors || ['--accent', '--ok', '--warn']).map(C.token) });
+			{ colors: (sec.colors || ['--accent', '--ok', '--warn']).map(C.token), endTotal: true });
 		case 'heatmap': return C.heatmap(body, rows);
 		case 'bands': return bandList(body, rows);
-		case 'table': return C.table(body, result);
+		case 'table': return C.table(body, result, { columns: sec.columns });
 		case 'areamap': return areaMap(body, result);
 		default: return C.message(body, 'error', 'unknown section kind ' + sec.kind);
 		}
@@ -316,8 +321,10 @@
 		result.columns.forEach(function (col, i) {
 			var t = document.createElement('div'); t.className = 'tile';
 			var l = document.createElement('div'); l.className = 'tile__l'; l.textContent = col;
-			var v = document.createElement('div'); v.className = 'tile__v'; v.textContent = C.fmt(result.rows[0][i]);
-			if (units && typeof result.rows[0][i] === 'number') { var em = document.createElement('em'); em.textContent = units; v.appendChild(em); }
+			var v = document.createElement('div'); v.className = 'tile__v';
+			// units 'clock': seconds read as the board reads a call ("1:25:34", not "5,133.82 s")
+			v.textContent = units === 'clock' && typeof result.rows[0][i] === 'number' ? C.clock(result.rows[0][i]) : C.fmt(result.rows[0][i]);
+			if (units && units !== 'clock' && typeof result.rows[0][i] === 'number') { var em = document.createElement('em'); em.textContent = units; v.appendChild(em); }
 			t.appendChild(l); t.appendChild(v); body.appendChild(t);
 		});
 	}

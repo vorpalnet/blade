@@ -438,6 +438,8 @@ class AnalyticsReportsTest {
 		assertEquals(1, t.rows.size(), "only c1 reached SUSPECT: " + t.rows);
 		assertEquals("000000C1", t.rows.get(0).get(0));
 		assertEquals(null, filter(7, false, null).forBand("purple").band, "not a band: no narrowing");
+		assertFalse(filter(7, false, null).key("calls.list").equals(suspect.key("calls.list")),
+				"a band is part of the cache key, or the list narrowed to it is served the whole list");
 	}
 
 	@Test
@@ -467,13 +469,17 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList("agent", 3L, 3L, 3L, 2L, "2026-10-03 11:30:01", "none"), t.rows.get(0));
 		assertEquals(Arrays.asList("conference", 3L, 2L, 0L, 0L), t.rows.get(1).subList(0, 5));
 		assertEquals("never sends answered; never sends an end", t.rows.get(1).get(6));
-		assertEquals(Arrays.asList("irouter", 1L, 0L, 0L, 0L), t.rows.get(2).subList(0, 5));
-		assertEquals("none (routes only)", t.rows.get(2).get(6), "a proxy that routed and left is not a gap");
-		assertEquals(Arrays.asList("meetings", 1L, 0L, 0L, 0L), t.rows.get(4).subList(0, 5),
+		List<Object> irouter = t.rows.stream().filter(row -> "irouter".equals(row.get(0))).findFirst().get();
+		assertEquals(Arrays.asList("irouter", 1L, 0L, 0L, 0L), irouter.subList(0, 5));
+		assertEquals("none (routes only)", irouter.get(6), "a proxy that routed and left is not a gap");
+		List<Object> meetings = t.rows.stream().filter(row -> "meetings".equals(row.get(0))).findFirst().get();
+		assertEquals(Arrays.asList("meetings", 1L, 0L, 0L, 0L), meetings.subList(0, 5),
 				"a call row naming meetings counts, though meetings sent nothing about it");
-		assertEquals("never sends started; never sends answered; never sends an end", t.rows.get(4).get(6));
+		assertEquals("never sends started; never sends answered; never sends an end", meetings.get(6));
 		List<Object> transfer = t.rows.stream().filter(row -> "transfer".equals(row.get(0))).findFirst().get();
 		assertEquals("none", transfer.get(6), "transfer only declined: it owed no answer");
+		List<Object> edge = t.rows.stream().filter(row -> "edge".equals(row.get(0))).findFirst().get();
+		assertEquals("none", edge.get(6), "a router that sends an end still owes no start or answer");
 	}
 
 	@Test
@@ -484,8 +490,8 @@ class AnalyticsReportsTest {
 		assertEquals(1, split.rows.size());
 		assertEquals(Arrays.asList("000000C7", "2026-09-20 10:00:00", "2026-09-20 10:00:03", 3.0, "conference",
 				"listener"), split.rows.get(0));
-		assertEquals(Arrays.asList(6L, 3L, 1L, 3L, 3L, 4L, 1L), only(month("health.summary")),
-				"irouter and transfer are not gaps; c3 reached transfer, c8 irouter and listener; 3 dropped (the Sep 1 sample is outside the window), 4 refused by engine0's container, 1 routed past "
+		assertEquals(Arrays.asList(7L, 3L, 1L, 3L, 3L, 4L, 1L), only(month("health.summary")),
+				"irouter, edge and transfer are not gaps; c3 reached transfer, c8 irouter, edge and listener; 3 dropped (the Sep 1 sample is outside the window), 4 refused by engine0's container, 1 routed past "
 						+ "an undeployed application");
 		assertTrue(run("health.split-calls").rows.isEmpty(), "outside the 7-day window");
 	}
@@ -519,6 +525,9 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList(250L, 2L, 1L, 0L), engine.subList(12, 16).stream().map(o -> n(o))
 				.collect(java.util.stream.Collectors.toList()), "routed, no rule matched, past undeployed, loops");
 		assertEquals(null, t.rows.get(0).get(12), "the AdminServer runs no App Router");
+		int last = t.columns.indexOf("last routed past undeployed");
+		assertTrue(engine.get(last) != null, "when it last routed past an undeployed application");
+		assertEquals(null, engine.get(t.columns.indexOf("last routing loop")), "no loop, no time");
 		AnalyticsReports.Table all = run("platform.servers");
 		assertEquals(Arrays.asList("west-1", "engine0"), all.rows.get(2).subList(0, 2),
 				"two domains' engine0s stay two rows");
@@ -841,6 +850,8 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList("198.51.100.20", 2L, "error 2", "503"), t.rows.get(0).subList(0, 4),
 				"most calls first; the application's own fault is not a server's");
 		assertEquals(2, t.rows.size());
+		assertEquals(Arrays.asList("10.0.0.9", 1L, "silent 1", null), t.rows.get(1).subList(0, 4),
+				"the container's 408 on a silent peer is not the peer's answer");
 		assertEquals(Arrays.asList("000000C2", "000000C1"),
 				reports.run("calls.list", filter(7, false, "east-1").forPeer("198.51.100.20")).rows.stream()
 						.map(r -> r.get(0)).collect(java.util.stream.Collectors.toList()));
@@ -857,6 +868,22 @@ class AnalyticsReportsTest {
 		assertEquals(Arrays.asList("000000C3"), find.apply("6465550100"));
 		assertTrue(find.apply("2125559999").isEmpty());
 		assertEquals(null, filter(7, false, "east-1").forNumber("55").number, "too short to be a search");
+		assertEquals(null, filter(7, false, "east-1").forNumber("+1 55").number, "a number needs four digits");
+		assertEquals(Arrays.asList("000000C1"), find.apply("000000c1"), "a call's id, as a log line prints it");
+		assertEquals(Arrays.asList("000000C1"), find.apply("192.0.2.10"), "the address a call came from");
+		assertEquals(Arrays.asList("000000C3"), find.apply("carrier.example"), "any part of a SIP address");
+		assertEquals(Arrays.asList("000000C3"), find.apply("sip:+16465550100"), "a SIP address as copied");
+	}
+
+	@Test
+	void aCallShowsTheKeysItCanBeFoundBy() {
+		AnalyticsReports.Table t = reports.run("call.keys", filter(7, false, "east-1").forCall("000000C3"));
+		assertEquals(Arrays.asList("key", "value"), t.columns);
+		assertTrue(t.rows.contains(Arrays.asList("caller", "sip:+16465550100@carrier.example")), t.rows.toString());
+		assertTrue(t.rows.contains(Arrays.asList("origin", "198.51.100.7")));
+		assertEquals(0, reports.run("call.keys", filter(7, false, "east-1")).rows.size(), "no call, no keys");
+		assertThrows(SecurityException.class, () -> reports.run("call.keys", as(grant("", "uhg", null)).forCall("000000C3")),
+				"a key can be a caller's number: it needs content");
 	}
 
 	@Test

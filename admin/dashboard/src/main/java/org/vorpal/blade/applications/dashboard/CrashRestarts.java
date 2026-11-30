@@ -30,8 +30,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 /// admin's choice; no such task makes it a crash, whose time is kept. A
 /// restart with no crash beside it was somebody's choice, and the board
 /// counts it as working. A start through Node Manager directly, with no
-/// AdminServer involved, leaves no task and reads as a crash, unless an
-/// admin's shutdown of that server is on record. The AdminServer's own restart
+/// AdminServer involved, leaves no task: the server's own log is asked then
+/// ([#stoppedInOrder]), since an orderly stop is written there and a crash is
+/// not; with nothing readable it is a crash, unless an admin's shutdown of
+/// that server is on record. The AdminServer's own restart
 /// leaves no task on any server: [#leaving] notes that it left in order, which
 /// a crash never does.
 ///
@@ -55,9 +57,12 @@ final class CrashRestarts {
 	private CrashRestarts() {
 	}
 
+	/// The domain's `servers` directory, the working directory's on WebLogic.
+	static Path servers = Paths.get("servers");
+
 	static Path file() {
-		return Paths.get("servers", System.getProperty("weblogic.Name", "AdminServer"), "data", "blade-dashboard",
-				"restarts.json");
+		return servers.resolve(Paths.get(System.getProperty("weblogic.Name", "AdminServer"), "data", "blade-dashboard",
+				"restarts.json"));
 	}
 
 	/// Read every running server's activation time and note each restart that
@@ -75,9 +80,17 @@ final class CrashRestarts {
 					continue;
 				}
 				ObjectName lc = new ObjectName("com.bea:Name=" + name + ",Type=ServerLifeCycleRuntime");
-				observe(s, String.valueOf(name), ((Number) at).longValue(), now, startedByAdmin(dr, lc, since));
+				long activated = ((Number) at).longValue();
+				boolean chosen = startedByAdmin(dr, lc, since);
+				// A restart no lifecycle task explains: its own log says whether it stopped in order.
+				long before = s.path("servers").path(String.valueOf(name)).path("activated").asLong(0);
+				if (!chosen && before > 0 && before != activated) {
+					chosen = stoppedInOrder(dr, String.valueOf(name), Math.max(before, activated - 2 * 3_600_000L), activated);
+				}
+				observe(s, String.valueOf(name), activated, now, chosen);
 			}
 			noteAdminStops(dr, s);
+			probeRecorded(dr, s);
 		} catch (Exception e) {
 			logger.log(Level.FINE, "restart counts unreadable", e);
 			return;
@@ -105,6 +118,59 @@ final class CrashRestarts {
 		ObjectNode s = load();
 		s.with("servers").with(System.getProperty("weblogic.Name", "AdminServer")).put("leftInOrder", now);
 		save(s);
+	}
+
+	private static volatile boolean probed;
+
+	/// DIAGNOSTIC (2026-11-29, remove once Jeff confirms the log check on the
+	/// rig): once per start, ask each server's log about every crash on record,
+	/// and log the answer. Changes no record.
+	private static void probeRecorded(MBeanServer dr, ObjectNode s) {
+		if (probed) {
+			return;
+		}
+		probed = true;
+		s.path("servers").fields().forEachRemaining(e -> e.getValue().path("crashes").forEach(c -> {
+			long at = c.asLong();
+			logger.log(Level.INFO, "DIAGNOSTIC crash on record: " + e.getKey() + " at " + java.time.Instant.ofEpochMilli(at)
+					+ " · its log says stopped in order: " + stoppedInOrder(dr, e.getKey(), at - 2 * 3_600_000L, at));
+		}));
+	}
+
+	/// The server log lines an orderly stop writes and a crash never does: the
+	/// state change into SHUTTING_DOWN or FORCE_SHUTTING_DOWN, and the JVM's
+	/// shutdown hook (BEA-000388, `systemctl stop` or a SIGTERM).
+	static final String STOPPED_IN_ORDER = "(MSGID = 'BEA-000365' AND MESSAGE LIKE '%SHUTTING_DOWN%')"
+			+ " OR MSGID = 'BEA-000388'";
+
+	/// Whether `server`'s own log records an orderly stop between `from` and
+	/// `until`, read through its WLDF ServerLog accessor. A restart with no
+	/// admin's start task (`systemctl restart weblogic`, Node Manager on its
+	/// host, an admin's start whose task went with an AdminServer restarted
+	/// since) is then somebody's choice, not a crash. The rig, 2026-11-29: of
+	/// four restarts the board called crashes, three had Node Manager's "Server
+	/// was shut down normally" and the server's own FORCE_SHUTTING_DOWN; only
+	/// the killed engine1 had neither. WebLogic offers no Node Manager verdict
+	/// over JMX (NodeManagerRuntimeMBean has only isReachable). Unreadable is
+	/// false: the restart counts as before.
+	static boolean stoppedInOrder(MBeanServer dr, String server, long from, long until) {
+		try {
+			for (ObjectName access : dr.queryNames(new ObjectName("com.bea:ServerRuntime=" + server
+					+ ",Type=WLDFAccessRuntime,*"), null)) {
+				Object log = dr.invoke(access, "lookupWLDFDataAccessRuntime", new Object[] { "ServerLog" },
+						new String[] { String.class.getName() });
+				if (log instanceof ObjectName) {
+					Object n = dr.invoke((ObjectName) log, "getDataRecordCount", new Object[] { from, until, STOPPED_IN_ORDER },
+							new String[] { "long", "long", String.class.getName() });
+					logger.log(Level.INFO, "restart of " + server + ": " + n + " orderly-stop line(s) in its log before it");
+					return n instanceof Number && ((Number) n).intValue() > 0;
+				}
+			}
+			logger.log(Level.INFO, "restart of " + server + ": no ServerLog accessor to read");
+		} catch (Exception unreadable) {
+			logger.log(Level.INFO, "restart of " + server + ": its log could not be read", unreadable);
+		}
+		return false;
 	}
 
 	/// Whether an admin's start of this server began since `since` (with a
@@ -198,16 +264,22 @@ final class CrashRestarts {
 		return load();
 	}
 
+	/// When this server last wrote the record: a file changed since was
+	/// edited by hand (an admin dropping a false crash), so it is read again
+	/// rather than overwritten from memory.
+	private static volatile long savedAt;
+
 	private static ObjectNode load() {
 		ObjectNode s = state;
-		if (s != null) {
+		Path f = file();
+		if (s != null && modified(f) == savedAt) {
 			return s;
 		}
 		try {
-			Path f = file();
 			if (Files.exists(f)) {
 				JsonNode read = MAPPER.readTree(Files.readAllBytes(f));
 				if (read instanceof ObjectNode) {
+					savedAt = modified(f);
 					return state = (ObjectNode) read;
 				}
 			}
@@ -220,6 +292,14 @@ final class CrashRestarts {
 		return state = s;
 	}
 
+	private static long modified(Path f) {
+		try {
+			return Files.getLastModifiedTime(f).toMillis();
+		} catch (Exception e) {
+			return 0;
+		}
+	}
+
 	private static void save(ObjectNode s) {
 		try {
 			Path f = file();
@@ -227,6 +307,7 @@ final class CrashRestarts {
 			Path tmp = f.resolveSibling("restarts.json.tmp");
 			Files.write(tmp, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(s).getBytes(StandardCharsets.UTF_8));
 			Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			savedAt = modified(f);
 		} catch (Exception e) {
 			logger.log(Level.WARNING, "restarts.json not written: " + e);
 		}

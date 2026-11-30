@@ -166,6 +166,10 @@ INSERT INTO v_events VALUES ('e13', 'callAnswered',  TIMESTAMP '2026-09-20 10:00
 INSERT INTO v_events VALUES ('e14', 'callStarted',   TIMESTAMP '2026-09-20 10:00:03', 'u14', 'c8', 'a4', 'listener',   NULL, 'east-1', '000000C7', NULL);
 -- A proxy on c8: routed it and left, so it sends no lifecycle (not a gap).
 INSERT INTO v_events VALUES ('e22', 'callRouted',    TIMESTAMP '2026-09-20 10:00:02', 'u22', 'c8', 'a6', 'irouter',    NULL, 'east-1', '000000C7', NULL);
+-- A router that also says how the call ended (the rig's irouter, 2026-11-30): it
+-- still starts and answers nothing, so neither is a gap.
+INSERT INTO v_events VALUES ('e40', 'callRouted',    TIMESTAMP '2026-09-20 10:00:02', 'u40', 'c8', 'a11', 'edge',      NULL, 'east-1', '000000C7', NULL);
+INSERT INTO v_events VALUES ('e41', 'callCompleted', TIMESTAMP '2026-09-20 10:00:09', 'u41', 'c8', 'a11', 'edge',      NULL, 'east-1', '000000C7', NULL);
 INSERT INTO v_events VALUES ('e20', 'callStarted',   TIMESTAMP '2026-10-02 10:00:00', 'u20', 'c9', 'a2', 'agent',      NULL, 'east-1', '000000C9', NULL);
 INSERT INTO v_events VALUES ('e21', 'callCompleted', TIMESTAMP '2026-10-02 10:01:00', 'u21', 'c9', 'a2', 'agent',      NULL, 'east-1', '000000C9', NULL);
 -- c3 was offered to transfer first, which refused it: started and declined,
@@ -253,7 +257,7 @@ CREATE TABLE v_call_traced (
 INSERT INTO v_call_traced VALUES ('t1', 'c1', TIMESTAMP '2026-10-03 08:01:00', 'transfer', 'engine0', 'd', NULL, NULL, 'east-1', '000000C1', 'downstream', 'error', 'INVITE', 503, '198.51.100.20:5060', 'false');
 INSERT INTO v_call_traced VALUES ('t2', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'transfer', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'downstream', 'error', 'INVITE', 503, '198.51.100.20:5060', 'false');
 INSERT INTO v_call_traced VALUES ('t3', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'listener', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'application', 'unrelayed', 'BYE', NULL, '203.0.113.5:5060', 'true');
-INSERT INTO v_call_traced VALUES ('t4', 'c3', TIMESTAMP '2026-10-02 09:00:30', 'agent', 'engine1', 'd', 'uhg', NULL, 'east-1', '000000C3', 'downstream', 'silent', 'INVITE', NULL, '10.0.0.9:5060', 'false');
+INSERT INTO v_call_traced VALUES ('t4', 'c3', TIMESTAMP '2026-10-02 09:00:30', 'agent', 'engine1', 'd', 'uhg', NULL, 'east-1', '000000C3', 'downstream', 'silent', 'INVITE', 408, '10.0.0.9:5060', 'false');
 
 -- v_call_ends and v_call_outcome, the rules of services/analytics/sql's, over
 -- the tables above: real views here, so the tests prove the rules. (There they

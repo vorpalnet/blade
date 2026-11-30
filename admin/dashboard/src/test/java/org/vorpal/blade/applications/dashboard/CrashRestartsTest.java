@@ -1,7 +1,18 @@
 package org.vorpal.blade.applications.dashboard;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.attribute.FileTime;
+
+import javax.management.MBeanServer;
+import javax.management.MBeanServerFactory;
+import javax.management.ObjectName;
+import javax.management.StandardMBean;
 
 import org.junit.jupiter.api.Test;
 
@@ -83,5 +94,60 @@ class CrashRestartsTest {
 		CrashRestarts.observe(s, "AdminServer", 1_000, 6_000, false);
 		CrashRestarts.observe(s, "AdminServer", 50_000, 60_000, false); // later killed, Node Manager restarts it
 		assertEquals(1, crashes(s, "AdminServer"));
+	}
+
+	/// WLDF's accessor as the dashboard calls it: an AccessRuntime that looks
+	/// up the ServerLog DataAccessRuntime, which counts matching records.
+	public interface Access {
+		ObjectName lookupWLDFDataAccessRuntime(String name) throws Exception;
+	}
+
+	public interface Data {
+		int getDataRecordCount(long from, long until, String query);
+	}
+
+	private static MBeanServer serverWithLog(String server, int orderlyLines) throws Exception {
+		MBeanServer dr = MBeanServerFactory.newMBeanServer();
+		ObjectName data = new ObjectName("com.bea:ServerRuntime=" + server + ",Name=ServerLog,Type=WLDFDataAccessRuntime");
+		dr.registerMBean(new StandardMBean((Data) (from, until, query) -> {
+			assertTrue(query.contains("SHUTTING_DOWN") && query.contains("BEA-000388"), query);
+			return orderlyLines;
+		}, Data.class), data);
+		dr.registerMBean(new StandardMBean((Access) name -> data, Access.class),
+				new ObjectName("com.bea:ServerRuntime=" + server + ",Name=Accessor,Type=WLDFAccessRuntime,WLDFRuntime=WLDFRuntime"));
+		return dr;
+	}
+
+	@Test
+	void aRestartItsOwnLogShowsStoppingIsAChoice() throws Exception {
+		// rig 2026-11-27: engine2 logged FORCE_SHUTTING_DOWN, then started again (no task explained it)
+		assertTrue(CrashRestarts.stoppedInOrder(serverWithLog("engine2", 2), "engine2", 0, 1));
+		// rig 2026-11-25: the killed engine1 wrote nothing on the way down
+		assertFalse(CrashRestarts.stoppedInOrder(serverWithLog("engine1", 0), "engine1", 0, 1));
+		// no accessor to ask: counted as before
+		assertFalse(CrashRestarts.stoppedInOrder(MBeanServerFactory.newMBeanServer(), "engine1", 0, 1));
+	}
+
+	@Test
+	void aRecordEditedByHandIsReadAgainNotOverwritten() throws Exception {
+		// rig 2026-11-29: three false crashes removed from restarts.json came back a minute later
+		Path saved = CrashRestarts.servers;
+		CrashRestarts.servers = Paths.get("target", "crash-edit", "servers");
+		try {
+			Files.deleteIfExists(CrashRestarts.file());
+			CrashRestarts.leaving(null, 1_000); // the dashboard writes its record
+			ObjectMapper json = new ObjectMapper();
+			ObjectNode edited = json.createObjectNode();
+			edited.with("servers").with("engine1").putArray("crashes");
+			Files.write(CrashRestarts.file(), json.writeValueAsBytes(edited));
+			// the admin's edit, after the dashboard's last write
+			Files.setLastModifiedTime(CrashRestarts.file(), FileTime.fromMillis(System.currentTimeMillis() + 60_000));
+			CrashRestarts.leaving(null, 3_000);
+			assertTrue(CrashRestarts.snapshot().path("servers").has("engine1"), "the edit was read");
+			assertEquals(0, crashes((ObjectNode) CrashRestarts.snapshot(), "engine1"));
+			assertTrue(new String(Files.readAllBytes(CrashRestarts.file())).contains("engine1"), "and kept on the next write");
+		} finally {
+			CrashRestarts.servers = saved;
+		}
 	}
 }

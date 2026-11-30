@@ -88,8 +88,9 @@
 			var views = enabled.filter(function (v) { return stale.indexOf(v) < 0; });
 			if (stale.length) {
 				var held = stale[0].status === 'down' ? 'down' + (stale[0].note ? ' (' + stale[0].note + ')' : '') : stale[0].status;
-				var said = nodeNames(stale) + "'s balancer stopped pinging " + ago(stale[0].measuredAt, now)
-					+ ' and still routes on its last verdict, ' + held + '. Restarting ' + (stale[0].config || 'the balancer') + ' on ' + nodeNames(stale) + ' starts its pings again';
+				// The endpoint's name can be a server's ("engine1"): say whose balancer, and that it pings this endpoint.
+				var said = (stale[0].config || 'the balancer') + ' on ' + nodeNames(stale) + ' stopped pinging it ' + ago(stale[0].measuredAt, now)
+					+ ' and still routes on its last verdict, ' + held + '. Restarting ' + (stale[0].config || 'the balancer') + ' there starts its pings again';
 				if (!views.length) return { label: name, state: 'warn', note: said + calls };
 				var rest = verdict(name, views, '');
 				return { label: name, state: rest.state === 'down' ? 'down' : 'warn', note: rest.note + '; ' + said + calls };
@@ -422,7 +423,10 @@
 					note: last ? 'last ' + ago(last, now) : 'none in the last day' };
 				members.push(inbound);
 			}
-			var worst = members.reduce(function (w, m) { return rank(m.state) > rank(w.state) ? m : w; }, { state: 'none' });
+			// The first member sets the start, so a site with no data still says why
+			// ("never checked: …"); an empty start dropped every reason at 'none'.
+			var worst = members.length ? members.reduce(function (w, m) { return rank(m.state) > rank(w.state) ? m : w; })
+				: { label: 'nothing', state: 'none', note: 'no server, endpoint or call is placed here' };
 			var site = { name: s.name, city: s.city, lat: s.lat, lon: s.lon, roles: s.roles || [], members: members,
 				state: worst.state, summary: worst.note ? worst.label + ': ' + worst.note : '',
 				routeState: route.reduce(function (w, m) { return rank(m.state) > rank(w) ? m.state : w; }, 'none'),

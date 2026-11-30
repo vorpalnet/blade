@@ -122,7 +122,7 @@ public class AnalyticsServlet extends HttpServlet {
 				.forCause(req.getParameter("cause")).forPeer(req.getParameter("peer")).forLength(req.getParameter("length")).forBand(req.getParameter("band")).forCall(req.getParameter("call"))
 				// A header, not a parameter: a phone number stays out of the
 				// address, the browser's history and the access log.
-				.forNumber(req.getHeader("X-Blade-Number"))
+				.forNumber(search(req.getHeader("X-Blade-Number")))
 				.atHour(longParam(req, "dow") == null ? null : longParam(req, "dow").intValue(),
 						longParam(req, "hod") == null ? null : longParam(req, "hod").intValue());
 		long reuse = (days == 0 && from == null) ? Math.min(ttl, LIVE_RANGE_TTL_MS) : ttl;
@@ -288,6 +288,19 @@ public class AnalyticsServlet extends HttpServlet {
 			return ZoneId.of(tz);
 		} catch (DateTimeException unknown) {
 			return null;
+		}
+	}
+
+	/// The Calls search, sent URL-encoded: a header carries Latin-1 only, and a
+	/// search may be any text. A value that does not decode is taken as sent.
+	static String search(String header) {
+		if (header == null) {
+			return null;
+		}
+		try {
+			return java.net.URLDecoder.decode(header, java.nio.charset.StandardCharsets.UTF_8.name());
+		} catch (Exception e) {
+			return header;
 		}
 	}
 }

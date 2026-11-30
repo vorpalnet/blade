@@ -203,6 +203,8 @@
 	/* A report's "2026-11-18 09:16:06", already in the viewer's zone, as
 	   "11/18 9:16 AM": the range already says the year. */
 	function stampText(v) {
+		// a day bucket ("2026-11-29", a month's Watched) reads as the charts do: "Sun 11/29"
+		if (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v)) return when(v);
 		var m = typeof v === 'string' && /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(v);
 		if (!m) return v;
 		var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
@@ -358,13 +360,7 @@
 		document.getElementById('kpis').style.setProperty('--kpis', shown);
 	}
 
-	/* 65 -> "1:05", 3725 -> "1:02:05": a call length as people read one. */
-	function clock(seconds) {
-		if (seconds == null) return null;
-		var t = Math.round(seconds), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
-		var mm = h ? (m < 10 ? '0' : '') + m : String(m);
-		return (h ? h + ':' : '') + mm + ':' + (sec < 10 ? '0' : '') + sec;
-	}
+	var clock = C.clock;
 
 	/* alert: the tile is outlined and its line says what is wrong. */
 	function kpi(id, value, sub, alert) {
@@ -415,15 +411,25 @@
 		var col = function (n) { return t.columns.indexOf(n); }, out = [];
 		t.rows.forEach(function (r) {
 			if (state.server && r[col('server')] !== state.server) return;
-			var add = function (n, whose, text) { if (n > 0) out.push({ n: n, whose: whose, server: r[col('server')], text: r[col('server')] + ' ' + text }); };
-			add(r[col('refused')], 'CONTAINER', 'refused the requests: overloaded, or its throttle');
-			add(r[col('no rule matched')], 'APP ROUTER', 'matched no rule: the default application took them');
-			// the applications not running there are the ones it routed past
-			var idle = ((lastApps && lastApps.apps) || []).filter(function (a) { return a.server === r[col('server')] && a.state !== 'ACTIVE'; })
+			/* Each says when it last happened: a week's count read as happening
+			   now (rig 2026-11-30: 7,116 routed past the honeypot, the last on
+			   11-25). Still happening at the last sample, it says so instead. */
+			var latest = r[col('last sample')];
+			var add = function (n, whose, text, lastCol) {
+				if (!(n > 0)) return;
+				var last = col(lastCol) >= 0 ? r[col(lastCol)] : null, now = !!last && last === latest;
+				out.push({ n: n, whose: whose, server: r[col('server')], now: now,
+					text: r[col('server')] + ' ' + text + (last ? (now ? ' · still now' : ' · last ' + stampText(last)) : '') });
+			};
+			add(r[col('refused')], 'CONTAINER', 'refused the requests: overloaded, or its throttle', 'last refused');
+			add(r[col('no rule matched')], 'APP ROUTER', 'matched no rule: the default application took them', 'last no rule matched');
+			// the applications not running there now are the ones it is routing past, while it still is
+			var lastPast = r[col('last routed past undeployed')];
+			var idle = lastPast && lastPast !== latest ? [] : ((lastApps && lastApps.apps) || []).filter(function (a) { return a.server === r[col('server')] && a.state !== 'ACTIVE'; })
 				.map(function (a) { return a.app + ' ' + a.state; });
 			add(r[col('routed past undeployed')], 'APP ROUTER', 'routed past an application that is not deployed'
-				+ (idle.length ? ': not running there, ' + idle.join(', ') : ''));
-			add(r[col('routing loops')], 'APP ROUTER', 'found routing loops');
+				+ (idle.length ? ': not running there, ' + idle.join(', ') : ''), 'last routed past undeployed');
+			add(r[col('routing loops')], 'APP ROUTER', 'found routing loops', 'last routing loop');
 		});
 		return out.sort(function (a, b) { return b.n - a.n; });
 	}
@@ -632,9 +638,19 @@
 		length: function () { return state.length && 'calls ' + state.length; },
 		parked: function () { return state.parked && 'parked ' + shortType(state.parked.type); },
 		change: function () { return state.change && 'changes ' + state.change.label; },
-		number: function () { return state.number && 'number ending ' + state.number.slice(-4); },
+		// a number shows only its last four digits, as before: the chip is on screen for anyone behind the operator
+		number: function () { return state.number && searchWords(state.number); },
 		event: function () { return state.event && eventWindow(state.event) && opsWord(state.event); }
 	};
+
+	/* What a Calls search is, in a few words: a call's id, a number by its
+	   last four digits, or the text. */
+	function searchWords(s) {
+		if (/^[0-9a-f]{8}$/i.test(s)) return 'X-Vorpal-ID ' + s.toUpperCase();
+		if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(s)) return 'address ' + s;
+		if (/^[-+().\s0-9]+$/.test(s)) return 'number ending ' + s.replace(/[^0-9]/g, '').slice(-4);
+		return '"' + (s.length > 24 ? s.slice(0, 23) + '…' : s) + '"';
+	}
 
 	/* The chosen Operations row's time, for the range pill of the panels that
 	   follow it: the clock alone today, the day as well before today. */
@@ -712,7 +728,7 @@
 		var warn = found.filter(function (f) { return f.state === 'warn'; });
 		var worst = down.length ? down : warn;
 		if (!worst.length) return { state: 'up' };
-		return { state: down.length ? 'down' : 'warn', count: worst.length, why: worst.map(function (f) { return f.why; }).join('; ') };
+		return { state: down.length ? 'down' : 'warn', count: worst.length, why: worst.map(function (f) { return f.why; }).join('\n') }; // one a line: eleven read as one run-on
 	}
 
 	/* Servers: one not RUNNING is down; stuck threads or a heap past the high
@@ -778,7 +794,7 @@
 	function networkStatus() {
 		if (!lastNetwork || !lastNetwork.sites || lastNetwork.error) return null;
 		var found = [];
-		window.BladeNetwork.model(lastNetwork, lastNodes, Date.now()).sites.forEach(function (s) {
+		window.BladeNetwork.model(lastNetwork, lastNodes, lastNetworkAt || Date.now()).sites.forEach(function (s) {
 			if (s.state === 'down' || s.state === 'warn') found.push({ state: s.state, why: s.name + (s.summary ? ': ' + s.summary : '') });
 		});
 		return verdict(found, true);
@@ -797,11 +813,33 @@
 	}
 	function issuesStatus() {
 		var open = openIssues();
-		return open && verdict(open.map(issueFinding), true);
+		return open && verdict(open.filter(function (e) { return !stoppedServer(e); }).map(issueFinding), true);
 	}
 	function trunksStatus() {
 		var open = openIssues();
-		return open && verdict(open.filter(function (e) { return e.type === 'org.vorpal.blade.trunk.failed'; }).map(issueFinding), true);
+		return open && verdict(open.filter(function (e) { return e.type === 'org.vorpal.blade.trunk.failed' && !stoppedServer(e); }).map(issueFinding), true);
+	}
+
+	/* The server an issue is about, when an admin has shut it down: history,
+	   not trouble (rig, 2026-11-29: engine0's endpoints and certificate,
+	   raised in October and never cleared, read DOWN a month after engine0
+	   was stopped). A certificate problem is raised by the AdminServer about
+	   another server, which its subject names (cert:<server>:<address>). A
+	   server that crashed is not an admin's choice, and its issues stay. */
+	function stoppedServer(e) {
+		var m = /^cert:([^:]+):/.exec(e.subject || subjectOf(e) || ''), name = m ? m[1] : e.node;
+		var n = (lastNodes || []).filter(function (x) { return x.server === name; })[0];
+		return n && n.state !== 'RUNNING' && byAdmin(n) ? name : null;
+	}
+
+	/* opsRows for the issues of running servers, then a line for the rest. */
+	function issueRows(body, items, empty, when) {
+		var past = items.filter(stoppedServer), now = items.filter(function (e) { return !stoppedServer(e); });
+		opsRows(body, now, opsWord, past.length && !now.length ? 'No issues on a running server.' : empty, when);
+		if (past.length) {
+			var more = body.appendChild(el('div', 'panel__more', past.length + ' more: on a server an admin stopped'));
+			more.title = past.map(function (e) { return stoppedServer(e) + ': ' + opsWord(e) + ' · ' + opsSummary(e); }).join('\n');
+		}
 	}
 
 	/* Outcomes: calls that failed or dropped in the range are trouble. */
@@ -834,7 +872,8 @@
 	function causesStatus() {
 		var res = D.apps && D.apps['calls.causes'];
 		if (!res || !res.rows) return null;
-		return verdict(res.rows.map(function (r) { return { state: 'warn', why: String(r[0]) }; }), true);
+		// the row's words, not its key ("downstream|timeout|BYE|408|…")
+		return verdict(res.rows.map(function (r) { return { state: 'warn', why: C.fmt(r[1]) + ' · ' + causeText(r[0]) }; }), true);
 	}
 	function gapsStatus() {
 		var res = D.apps && D.apps['health.coverage'];
@@ -1012,7 +1051,10 @@
 		var on = state.server === n.server && (!scope || scope === n.domain);
 		var name = el('button', 'srv__name' + (on ? ' srv__name--on' : ''), (on ? '▸ ' : '') + n.server);
 		name.type = 'button';
-		name.title = (n.cluster || 'standalone') + '\n' + (on ? 'Click: every server again' : 'Click: Traffic and Operations for ' + n.server + ' only');
+		// a range's rows carry no cluster: the live reading does (a range read "standalone")
+		var live = (lastNodes || []).filter(function (x) { return x.server === n.server; })[0];
+		var cluster = n.cluster || (live && live.cluster);
+		name.title = n.server + (cluster ? ' · ' + cluster : live ? ' · standalone' : '') + '\n' + (on ? 'Click: every server again' : 'Click: Traffic and Operations for ' + n.server + ' only');
 		name.addEventListener('click', function () {
 			if (on) return choose({ server: null });
 			if (scope && scope !== n.domain) scopeChanged(n.domain);
@@ -2445,12 +2487,12 @@
 		if (!opsAllowed(body)) return;
 		if (state.bus) return drawBusDetail(body);
 		if (liveFeed()) {
-			return opsRows(body, liveIssues(), opsWord,
+			return issueRows(body, liveIssues(),
 				['No open issues' + (state.server ? ' on ' + state.server : '') + '.', 'An endpoint, trunk, cut-off service or a problem an application raised shows here from the event that reports it until the one that clears it.'],
 				Object.assign(function (e) { return duration(Date.now() - new Date(e.time).getTime()); }, { head: 'open for' }));
 		}
 		guard(D.ops && D.ops['ops.issues'], body, function () {
-			opsRows(body, pastIssues(), opsWord,
+			issueRows(body, pastIssues(),
 				'No issues in this range.',
 				Object.assign(function (e) {
 					var span = e.until ? sinceShort(e.time) + '–' + sinceShort(e.until) : 'since ' + sinceShort(e.time);
@@ -2596,7 +2638,7 @@
 			   rig, 2026-11-28: flowroute-east-va read "up" two days after its
 			   style became digest, and engine0's trunks read "up" while
 			   engine0 was shut down. With the range ending now, both are said. */
-			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {}, past = [];
+			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {}, past = [], quiet = [];
 			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
 				var tstate = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
@@ -2624,6 +2666,14 @@
 					past.push(r[col('trunk')] + ' on ' + r[col('server')] + ': ' + note.replace(/^ · /, ''));
 					return;
 				}
+				/* A style that sends no REGISTER is a choice, not trouble: the rig's
+				   Flowroute trunks went to digest on 2026-11-26 and filled the
+				   table with four "not registering" rows. A failure before the
+				   change still shows. */
+				if (word === 'not registering' && !flapping) {
+					quiet.push(r[col('trunk')] + ' on ' + r[col('server')] + ': ' + note.replace(/^ · /, ''));
+					return;
+				}
 				/* A trunk opens in Outcomes as its issue does: its facts, the
 				   server's log at its last change, and the gateway's settings. */
 				var ev = { type: 'org.vorpal.blade.trunk.failed', time: r[col('since')], node: r[col('server')], application: 'gateway',
@@ -2645,10 +2695,15 @@
 				tbody.appendChild(row);
 			});
 			if (tbody.children.length) body.appendChild(box);
-			else body.appendChild(el('p', 'busd__line', 'No trunk in use.'));
-			if (past.length) {
-				var more = body.appendChild(el('div', 'panel__more', past.length + ' more: removed, or on a stopped server'));
-				more.title = past.join('\n');
+			else if (!quiet.length) body.appendChild(el('p', 'busd__line', 'No trunk in use.'));
+			else body.appendChild(el('p', 'busd__line', 'Nothing failing.'));
+			// One line: the panel's "more" line sits on its bottom edge, so two would overprint.
+			var why = [];
+			if (quiet.length) why.push(quiet.length + ' send no REGISTER, by style');
+			if (past.length) why.push(past.length + ' removed, or on a stopped server');
+			if (why.length) {
+				var more = body.appendChild(el('div', 'panel__more', (quiet.length + past.length) + ' more: ' + why.join(' · ')));
+				more.title = quiet.concat(past).join('\n');
 			}
 		});
 	}
@@ -2742,7 +2797,9 @@
 			return c === 'server restarted' ? (crashAt(srv, r[col('at')]) ? srv + ' failed, and Node Manager restarted it' : srv + ' restarted') : c === 'application restarted' ? what + ' restarted on ' + srv
 				: c === 'config pushed' ? file + ' pushed' : file + ' ' + String(what).split(' · ').reverse().join(' by ');
 		})(before) : null;
-		p.appendChild(document.createTextNode('Calls began going wrong at ' + clockText(first) + ' (' + causeText(cause) + '). '
+		// A day other than today is said: "9:31 AM" alone, over a month, could be any of thirty.
+		var on = dayText(first) === dayText(Date.now()) ? '' : dayText(first) + ' ';
+		p.appendChild(document.createTextNode('Calls began going wrong at ' + on + clockText(first) + ' (' + causeText(cause) + '). '
 			+ (before ? 'Just before: ' + change + ', ' + Math.round((first - before[col('at')]) / 60000) + ' min earlier.'
 				: 'Nothing changed in the hour before.')));
 		p.title = 'The earliest cause in Applications › Causes, and the newest change at or before it, within an hour.';
@@ -2756,7 +2813,7 @@
 			var s = state.slice;
 			var span = s && s.from ? s.until - s.from : (s ? 3600000 : rangeEnd() - rangeStart());
 			var t = changeDays(res, span <= 86400000 + 60000);
-			if (!t.rows.length) return C.message(body, 'empty', 'Nothing restarted and no configuration changed at this time.');
+			if (!t.rows.length) return C.message(body, 'empty', 'Nothing restarted and no configuration changed in this range.');
 			onsetLine(body, res);
 			// The table draws into a box of its own: it clears what it draws into.
 			var box = el('div', 'panel__fill');
@@ -2801,7 +2858,7 @@
 				var series = Object.keys(byServer).sort().map(function (server) {
 					return { name: server, values: buckets.map(function (b) { return [b, b in byServer[server] ? byServer[server][b] : null]; }) };
 				});
-				if (!series.length) return C.message(body, 'empty', 'No server samples at this time.');
+				if (!series.length) return C.message(body, 'empty', 'No server samples in this range.');
 				// a server's name narrows the board to it, as the Servers list does
 				C.multiLine(body, series, mergeOpts({ pct: true, colors: LINE_COLORS(), seriesPicked: state.server,
 					seriesTitle: function (n) { return 'Traffic and Operations for ' + n + ' only'; },
@@ -2845,7 +2902,7 @@
 			for (var i = 1; i < r.length; i++) n += r[i] || 0;
 			if (n > most) { most = n; best = r[0]; }
 		});
-		if (!best) return 'no calls at this time';
+		if (!best) return 'no calls in this range';
 		return 'busiest: ' + when(best) + ' · ' + C.fmt(most) + (most === 1 ? ' call' : ' calls');
 	}
 
@@ -2899,17 +2956,24 @@
 				+ (state.peer ? '&peer=' + encodeURIComponent(state.peer) : '')
 				+ (state.length ? '&length=' + encodeURIComponent(state.length) : '')
 				+ (riskBand ? '&band=' + riskBand : ''),
-				headers: state.number ? { 'X-Blade-Number': state.number } : null };
+				// encoded: a header carries Latin-1 only, and a search may be any text
+				headers: state.number ? { 'X-Blade-Number': encodeURIComponent(state.number) } : null };
 		}
 	};
 	/* The panels each group fills. */
 	var DRAWS = { base: [], outcomes: ['outcomes'], servers: ['cluster', 'apps'], traffic: ['traffic'], ops: ['ops'], apps: ['apps', 'ops'], calls: ['risk'] };
 
-	var seq = {};
+	var seq = {}, baseAsked = null;
 	function loadGroup(name) {
 		var g = GROUPS[name]();
 		if (!g.r.length) { D[name] = {}; DRAWS[name].forEach(function (k) { P[k].draw(); }); return Promise.resolve(); }
 		var n = seq[name] = (seq[name] || 0) + 1;
+		/* A new range relabels the tiles at once; until its numbers come, the
+		   old range's would read as the new one's ("0 calls · last 30 days"). */
+		if (name === 'base' && baseAsked !== null && baseAsked !== g.q) {
+			['calls', 'answered', 'duration', 'flagged'].forEach(function (id) { kpi(id, '…', ''); });
+		}
+		if (name === 'base') baseAsked = g.q;
 		return getJson('data?r=' + g.r.join(',') + g.q + '&tz=' + encodeURIComponent(R.zone()), g.headers).then(function (d) {
 			if (n !== seq[name]) return;   // a newer choice asked again
 			D[name] = d;
@@ -2928,7 +2992,9 @@
 		var med = cell(ds, 'median');
 		kpi('duration', clock(med), med == null ? '' : 'average ' + clock(cell(ds, 'average')) + ' · longest ' + clock(cell(ds, 'longest')));
 		var flagged = cell(rs, 'calls flagged');
-		kpi('flagged', flagged, C.fmt(cell(rs, 'calls assessed')) + ' assessed · flagged = held at suspect', flagged > 0);
+		// the definition goes on hover: the line was cut off at "held at susp…"
+		kpi('flagged', flagged, 'of ' + C.fmt(cell(rs, 'calls assessed')) + ' assessed', flagged > 0);
+		kpiEls.flagged.tile.title = 'Flagged: a call held at suspect, the highest risk band.';
 	}
 
 	function loadAnalytics() {
@@ -2953,6 +3019,11 @@
 	/* /network, read on the live cycle while its tab shows; the zoomed place
 	   is kept across refreshes so a refresh does not throw the viewer out. */
 	var lastNetwork = null, netAtlases = { us: null, world: null }, netAtlasLoading = false, netZoomed = null;
+	/* When /network was read: its readings are judged as of then. Judged at
+	   Date.now(), a copy read 30 s earlier made every balancer look as if it
+	   had stopped pinging (rig 2026-11-30, "engine1, engine2's balancer
+	   stopped pinging 1 min ago" while both pinged every 10 s). */
+	var lastNetworkAt = 0;
 	/* The viewer's zoom and position on the whole map ({ x, y, k }), kept across refreshes. */
 	var netView = null;
 	/* Whether the box of what is not on the map is unfolded, kept across refreshes. */
@@ -2971,6 +3042,7 @@
 		if (!RIGHTS.platform || remoteScope()) return Promise.resolve();
 		return getJson('network').then(function (n) {
 			lastNetwork = n;
+			lastNetworkAt = Date.now();
 			if (P.traffic.current === 'network') P.traffic.draw();
 		});
 	}
@@ -2995,7 +3067,7 @@
 			}
 			return;
 		}
-		var model = window.BladeNetwork.model(lastNetwork, lastNodes, Date.now());
+		var model = window.BladeNetwork.model(lastNetwork, lastNodes, lastNetworkAt || Date.now());
 		var trouble = model.sites.filter(function (s) { return s.state === 'down' || s.state === 'warn'; })
 			.sort(function (a, b) { return window.BladeNetwork.rank(b.state) - window.BladeNetwork.rank(a.state); });
 		/* With a server chosen, the map is zoomed to its site: the line speaks
@@ -3143,14 +3215,14 @@
 			{ key: 'calls', label: 'Calls', sub: 'click a time to narrow', tip: 'Click a time to narrow Operations to it', draw: function (body) {
 				guard(D.traffic && D.traffic['calls.by-outcome'], body, function (res) {
 					P.traffic.sub.textContent = busiest(res);
-					C.stackBar(body, res.rows, mergeOpts({ parts: OUTCOME_PARTS, empty: 'No calls ended at this time.' }, bucketPick(res)));
+					C.stackBar(body, res.rows, mergeOpts({ parts: OUTCOME_PARTS, empty: 'No call ended in this range.' }, bucketPick(res)));
 				});
 			} },
 			{ key: 'sessions', label: 'Sessions', sub: 'peak concurrent calls', draw: function (body) {
 				guard(D.traffic && D.traffic['calls.concurrent'], body, function (res) {
 					var best = res.rows.reduce(function (b, r) { return r[1] > b[1] ? r : b; }, ['', 0]);
-					P.traffic.sub.textContent = best[1] ? 'peak ' + C.fmt(best[1]) + ' · ' + when(best[0]) : 'no calls at this time';
-					if (!best[1]) return C.message(body, 'empty', 'No calls at this time.');
+					P.traffic.sub.textContent = best[1] ? 'peak ' + C.fmt(best[1]) + ' · ' + when(best[0]) : 'no calls in this range';
+					if (!best[1]) return C.message(body, 'empty', 'No call in this range.');
 					C.line(body, res.rows, mergeOpts({ name: 'peak', endLabel: false }, bucketPick(res)));
 				});
 			} },
@@ -3230,7 +3302,7 @@
 					// Five flat lines at zero say nothing: say why it is empty.
 					if (!res.rows.some(function (r) { return r.slice(1).some(function (v) { return +v; }); })) return C.message(body, 'empty', 'No call ended in this range.');
 					C.multiLine(body, seriesOf(res, OUTCOME_NAMES),
-						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }),
+						{ colors: OUTCOME_PARTS.map(function (p) { return C.token(p.color); }), endTotal: true,
 							// an outcome's name narrows Applications and Calls to it, as Ended does
 							seriesPicked: state.outcome, seriesTitle: function (o) { return 'Applications and Calls for ' + o + ' calls only'; },
 							seriesPick: function (o) { choose({ outcome: state.outcome === o ? null : o }); } });
@@ -3259,7 +3331,8 @@
 			{ key: 'length', label: 'Length', sub: 'click one to narrow', draw: function (body) {
 				// a length narrows Calls to the calls that lasted it, as an application does
 				guard(D.apps && D.apps['duration.bands'], body, function (res) {
-					C.hbar(body, res.rows, { empty: 'No call ended in this range.', labelWidth: 80,
+					// Six bars at zero say nothing: say the range is empty, as the others do.
+					C.hbar(body, res.rows.some(function (r) { return +r[1]; }) ? res.rows : [], { empty: 'No call ended in this range.', labelWidth: 80,
 						pick: function (r) { choose({ length: state.length === r[0] ? null : r[0] }); }, picked: state.length });
 				});
 			} },
@@ -3282,19 +3355,24 @@
 						a.href = rec.href; a.target = rec.target;
 						body.appendChild(a);
 					}
-					/* A caller's number, as the complaint gives it: Calls narrows to
-					   that number's calls in the range. Kept out of the address. */
+					/* What a complaint or a log gives: a caller's number, a call's id
+					   from a log line ([485C63D4:…]), a SIP address, a GUCID, the
+					   address a call came from. Calls narrows to what it finds in the
+					   range. Kept out of the address. */
 					var find = el('form', 'find');
 					var input = el('input', 'find__input');
-					input.type = 'search'; input.placeholder = 'Find a number, such as +1 646 555 0100';
-					input.setAttribute('aria-label', 'Find the calls of a phone number');
+					input.type = 'search'; input.placeholder = 'Find a call: X-Vorpal-ID, a number, or any session key';
+					input.title = 'An X-Vorpal-ID from the list or a log line (485C63D4), or the value of any session key the applications record: '
+						+ 'a phone number however written (+1 646 555 0100), part of a SIP address, a GUCID, the address a call came from (10.1.1.211).';
+					input.setAttribute('aria-label', 'Find calls by X-Vorpal-ID or session key');
 					input.autocomplete = 'off';
 					if (state.number) input.value = state.number;
 					find.appendChild(input);
 					find.addEventListener('submit', function (e) {
 						e.preventDefault();
-						var digits = input.value.replace(/[^0-9]/g, '');
-						choose({ number: digits.length >= 4 ? digits : null });
+						var s = input.value.trim(), digits = s.replace(/[^0-9]/g, '');
+						var numeric = /^[-+().\s0-9]*$/.test(s);
+						choose({ number: s.length >= 3 && (!numeric || digits.length >= 4) ? s : null });
 					});
 					body.appendChild(find);
 					if (riskBand) {
@@ -3306,7 +3384,13 @@
 					body.appendChild(box);
 					if (callShown) return drawCallEvents(box, callShown);
 					guard(D.calls && D.calls['calls.list'], box, function (res) {
-						if (!res.rows.length) return C.message(box, 'empty', state.number ? 'No call to or from a number ending ' + state.number.slice(-4) + ' in this range. Widen the range to look further back.' : 'No calls at this time.');
+						if (!res.rows.length) {
+							C.message(box, 'empty', state.number ? 'No call in this range matches ' + searchWords(state.number) + '.' : 'No call in this range.');
+							// said here, so the panel's own "Narrowed to" line does not replace it
+							if (state.number) box.querySelector('.empty').appendChild(el('span', 'empty__why',
+								'Widen the range to look further back. A number is found only for applications that record it, by a session selector. Let go of it (✕) to see every call.'));
+							return;
+						}
 						var at = res.columns.indexOf('started'), len = res.columns.indexOf('length'), band = res.columns.indexOf('worst band');
 						var shortened = { columns: res.columns, rows: res.rows.map(function (r) {
 							var c = r.slice();
@@ -3359,7 +3443,7 @@
 						if (!shown.length) return C.message(body, 'empty', 'No call was assessed in this range.');
 						guard(D.calls['highrisk.by-application'], body, function (apps) {
 							var usual = rate.rows[0][5];
-							body.appendChild(el('p', 'busd__line', usual == null ? 'Too few calls a ' + rate.columns[0] + ' for a usual share.' : 'Usual share: ' + usual + '%.'));
+							body.appendChild(el('p', 'busd__line', usual == null ? 'Too few calls per ' + rate.columns[0] + ' for a usual share.' : 'Usual share: ' + usual + '%.'));
 							// a few applications, drawn whole; the hours below take the rest of the room
 							C.table(body.appendChild(el('div')), { columns: ['application', 'calls', 'watched', 'share %', 'raised most by'],
 								rows: apps.rows.map(function (r) { return [r[0], r[1], r[2], r[3], r[4] || '']; }) }, { rowPick: function (row) {
@@ -3400,14 +3484,29 @@
 		var got = callEventsCache[key];
 		if (!got) {
 			callEventsCache[key] = 'loading';
-			getJson('data?r=call.events&call=' + encodeURIComponent(c.id) + windowQuery() + scopeQuery() + '&tz=' + encodeURIComponent(R.zone()))
-				.then(function (d) { callEventsCache[key] = d['call.events'] || { rows: [] }; if (callShown === c) P.risk.draw(); },
+			getJson('data?r=call.events,call.keys&call=' + encodeURIComponent(c.id) + windowQuery() + scopeQuery() + '&tz=' + encodeURIComponent(R.zone()))
+				.then(function (d) {
+					callEventsCache[key] = d['call.events'] || { rows: [] };
+					callEventsCache[key].keys = d['call.keys'] && d['call.keys'].rows ? d['call.keys'].rows : [];
+					if (callShown === c) P.risk.draw();
+				},
 					function (e) { callEventsCache[key] = { error: String(e.message || e) }; if (callShown === c) P.risk.draw(); });
 			head.appendChild(el('p', 'busd__note', 'Reading its events…'));
 			return;
 		}
 		if (got === 'loading') return head.appendChild(el('p', 'busd__note', 'Reading its events…'));
 		if (got.error) return head.appendChild(el('p', 'busd__note', got.error));
+		/* The session keys it can be found by, before its events: what each
+		   application's selectors found on the initial INVITE. */
+		if (got.keys && got.keys.length) {
+			head.appendChild(el('p', 'busd__note', 'Found by'));
+			got.keys.forEach(function (k) {
+				var row = head.appendChild(el('div', 'parked__row'));
+				row.appendChild(el('span', 'parked__k', k[0]));
+				row.appendChild(el('span', 'parked__v', k[1]));
+			});
+			head.appendChild(el('p', 'busd__note', 'Events'));
+		}
 		if (!got.rows.length) return head.appendChild(el('p', 'busd__note', 'No event of this call is on record in this range.'));
 		got.rows.forEach(function (r) {
 			var row = head.appendChild(el('div', 'parked__row'));

@@ -57,7 +57,23 @@
 		d3.select(el).selectAll(':scope > div').remove();
 		var g = svg.selectAll('g.plot').data([0]).join('g').attr('class', 'plot')
 			.attr('transform', 'translate(' + margin.l + ',' + margin.t + ')');
-		return { svg: svg, g: g, w: Math.max(10, W - margin.l - margin.r), h: Math.max(10, H - margin.t - margin.b), W: W, H: H };
+		return { svg: svg, g: g, w: Math.max(10, W - margin.l - margin.r), h: Math.max(10, H - margin.t - margin.b), W: W, H: H, m: margin };
+	}
+
+	/* An axis label at either edge is moved inside the chart rather than cut
+	   off by it ("11/30 0" at a bar chart's right edge). */
+	/* right: how far past the plot a label may reach; a line chart's margin
+	   holds its line names, so its labels stop at the plot. */
+	function keepInside(s, right) {
+		var edge = s.w + (right == null ? s.m.r : right);
+		return function (a) {
+			a.selectAll('.tick text').each(function () {
+				var t = d3.select(this), x = +((/translate\(([-\d.]+)/.exec(this.parentNode.getAttribute('transform')) || [])[1] || 0);
+				var half = this.getComputedTextLength ? this.getComputedTextLength() / 2 : 0;
+				if (x + half > edge) t.attr('text-anchor', 'end').attr('dx', edge - x - 2);
+				else if (x - half < -s.m.l) t.attr('text-anchor', 'start').attr('dx', -s.m.l - x + 2);
+			});
+		};
 	}
 
 	/* Counts never get fractional ticks ("200m" for a fifth of a call). */
@@ -80,6 +96,20 @@
 		var longest = d3.max(domain, function (d) { return shortLabel(d).length; }) || 4;
 		var minPx = Math.max(44, longest * 7 + 12);
 		var every = Math.max(1, Math.ceil(domain.length / Math.max(1, Math.floor(w / minPx))));
+		/* Hourly buckets tick on whole days, or on hours that divide a day: a
+		   step of 34 buckets read "11/24 00h, 11/25 01h, 11/26 02h". */
+		if (every > 1 && domain.every(function (d) { return /^\d{4}-\d{2}-\d{2} \d{2}:00$/.test(d); })) {
+			var step = [2, 3, 4, 6, 12, 24, 48, 72, 168].filter(function (s) { return s >= every; })[0] || every;
+			var midnights = 0, picked = [];
+			domain.forEach(function (d, i) {
+				var hour = +String(d).slice(11, 13);
+				if (hour === 0) midnights++;
+				if (step < 24 ? hour % step === 0 : hour === 0 && (midnights - 1) % (step / 24) === 0) picked.push(i);
+			});
+			var lastIdx = domain.length - 1;
+			if (!picked.length || lastIdx - picked[picked.length - 1] >= step / 2) picked.push(lastIdx);
+			return picked.map(function (i) { return domain[i]; });
+		}
 		// The last label always shows; the regular one before it gives way if the
 		// two would touch.
 		var last = domain.length - 1;
@@ -124,7 +154,8 @@
 		gridY(s.g, y, s.w, integer);
 		s.g.selectAll('g.x-axis').data([0]).join('g').attr('class', 'x-axis').attr('transform', 'translate(0,' + s.h + ')')
 			.call(d3.axisBottom(x).tickValues(sparseTicks(x.domain(), s.w)).tickFormat(shortLabel).tickSize(0).tickPadding(6))
-			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); });
+			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); })
+			.call(keepInside(s));
 		s.g.selectAll('rect.bar').data(rows, function (r) { return r[0]; }).join('rect').attr('class', 'bar')
 			.attr('x', function (r) { return x(r[0]); }).attr('width', x.bandwidth())
 			.attr('y', function (r) { return y(+r[1] || 0); }).attr('height', function (r) { return s.h - y(+r[1] || 0); })
@@ -187,7 +218,8 @@
 		pickColumns(s, x, x.bandwidth(), x.domain(), opts);
 		s.g.selectAll('g.x-axis').data([0]).join('g').attr('class', 'x-axis').attr('transform', 'translate(0,' + s.h + ')')
 			.call(d3.axisBottom(x).tickValues(sparseTicks(x.domain(), s.w)).tickFormat(shortLabel).tickSize(0).tickPadding(6))
-			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); });
+			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); })
+			.call(keepInside(s));
 		var segs = [];
 		rows.forEach(function (r) {
 			var base = 0;
@@ -282,14 +314,18 @@
 	}
 
 	/* Several lines over shared categories: series = [{name, values: [[label, v], …]}].
-	   Each line is named at its end, so no legend has to be matched by colour.
+	   Each line is named at its end, so no legend has to be matched by colour,
+	   with its latest value, or with opts.endTotal its total over the range.
 	   opts.pct draws a 0..100 % axis. */
 	function multiLine(el, series, opts) {
 		opts = opts || {};
 		series = (series || []).filter(function (sr) { return sr.values && sr.values.length; });
 		if (!series.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
-		var s = surface(el, { l: 40, r: 78, t: 12, b: 24 });
 		var labels = series[0].values.map(function (v) { return v[0]; });
+		// The right margin fits the longest line name and its number: a fixed
+		// 78px cut "AdminServer 1%" off at the panel's edge.
+		var longestEnd = d3.max(series, function (sr) { return String(sr.name).length; }) + 7;
+		var s = surface(el, { l: 40, r: Math.max(78, longestEnd * 7 + 8), t: 12, b: 24 });
 		var x = d3.scalePoint().domain(labels).range([0, s.w]);
 		var integer = !opts.pct && series.every(function (sr) { return sr.values.every(function (v) { return v[1] == null || Number.isInteger(+v[1]); }); });
 		var max = opts.pct ? 100 : d3.max(series, function (sr) { return d3.max(sr.values, function (v) { return +v[1] || 0; }); });
@@ -297,7 +333,10 @@
 		gridY(s.g, y, s.w, integer);
 		// A label that reads the same as the one before it (the same minute,
 		// early in a live chart) is dropped rather than printed twice.
-		var tickFormat = opts.tickFormat || shortLabel, shown = null;
+		// Minute buckets read as clock times all along: the bucket at 01:00 is
+		// not an hourly one, and read "11/30 01h" among minutes.
+		var minutes = labels.some(function (v) { return /^\d{4}-\d{2}-\d{2} \d{2}:(?!00)\d{2}$/.test(v); });
+		var tickFormat = opts.tickFormat || (minutes ? function (v) { return String(v).replace(/^\d{4}-\d{2}-\d{2} /, ''); } : shortLabel), shown = null;
 		var tickValues = sparseTicks(labels, s.w).filter(function (v) {
 			var t = tickFormat(v);
 			if (t === shown) return false;
@@ -306,7 +345,8 @@
 		});
 		s.g.selectAll('g.x-axis').data([0]).join('g').attr('class', 'x-axis').attr('transform', 'translate(0,' + s.h + ')')
 			.call(d3.axisBottom(x).tickValues(tickValues).tickFormat(tickFormat).tickSize(0).tickPadding(6))
-			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); });
+			.call(function (a) { a.select('.domain').attr('class', 'domain baseline'); })
+			.call(keepInside(s, 4));
 		if (opts.pick) {
 			// A scalePoint has no width: each point owns the band halfway to its neighbours.
 			var step = labels.length > 1 ? x(labels[1]) - x(labels[0]) : s.w;
@@ -327,12 +367,26 @@
 			if (last) ends.push({ name: sr.name, last: last, color: colors[i % colors.length], y: y(+last[1] || 0) });
 		});
 		ends.sort(function (a, b) { return b.y - a.y; });
+		// the lowest name sits clear of the axis labels under the baseline
+		if (ends.length) ends[0].y = Math.min(ends[0].y, s.h - 7);
 		for (var e = 1; e < ends.length; e++) ends[e].y = Math.min(ends[e].y, ends[e - 1].y - 12);
 		lines.selectAll('text.end').data(function (sr) {
 			return ends.filter(function (d) { return d.name === sr.name; });
 		}).join('text').attr('class', 'end').attr('fill', function (d) { return d.color; })
 			.attr('x', function (d) { return x(d.last[0]) + 6; }).attr('y', function (d) { return d.y; }).attr('dy', '.35em')
-			.text(function (d) { return d.name + ' ' + fmt(d.last[1]) + (opts.pct ? '%' : ''); });
+			// opts.endTotal: a count per bucket is named with the range's total. Its
+			// last bucket alone read "completed 0" over a week of 5,000 calls.
+			.text(function (d) {
+				if (opts.endTotal) {
+					var sr = series.filter(function (x) { return x.name === d.name; })[0];
+					return d.name + ' ' + fmt(d3.sum(sr.values, function (v) { return +v[1] || 0; }));
+				}
+				// A line that stops before the chart does (a server shut down) says
+				// when, or its last reading passes for now.
+				// (two buckets of slack: the newest minute often has no sample yet)
+				var early = labels.indexOf(d.last[0]) < labels.length - 3;
+				return d.name + ' ' + fmt(d.last[1]) + (opts.pct ? '%' : '') + (early ? ' · ' + tickFormat(d.last[0]) : '');
+			});
 		/* opts.seriesPick(name): a line's name was clicked; opts.seriesPicked,
 		   the one chosen, is drawn bold. */
 		if (opts.seriesPick) {
@@ -416,9 +470,22 @@
 		});
 	}
 
+	var STAMP = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)(:\d\d)?$/;
+	function stampShort(v) {
+		var m = STAMP.exec(v), h = +m[4];
+		return +m[2] + '/' + +m[3] + ' ' + (h % 12 || 12) + ':' + m[5] + (h < 12 ? ' AM' : ' PM');
+	}
+
 	function table(el, result, opts) {
 		opts = opts || {};
 		if (!result || !result.rows || !result.rows.length) return message(el, 'empty', opts.empty || 'Nothing in this range.');
+		/* opts.columns: the columns to show, by name, in the report's order; a
+		   report the board also reads carries more than a page needs. */
+		if (opts.columns) {
+			var keep = result.columns.map(function (c, i) { return opts.columns.indexOf(c) >= 0 ? i : -1; }).filter(function (i) { return i >= 0; });
+			result = { columns: keep.map(function (i) { return result.columns[i]; }),
+				rows: result.rows.map(function (r) { return keep.map(function (i) { return r[i]; }); }) };
+		}
 		el.textContent = '';
 		var wrap = document.createElement('div'); wrap.className = 'table-wrap';
 		var t = document.createElement('table'); t.className = 'report' + (opts.wrap ? ' report--wrap' : '');
@@ -448,7 +515,10 @@
 			row.forEach(function (v, i) {
 				var td = tr.insertCell();
 				if (i === bandCol && BAND_TOKENS[v]) td.appendChild(bandPill(v)); // a score has its own column
-				else td.textContent = fmt(v);
+				else if (typeof v === 'string' && STAMP.test(v)) {
+					// a report's "2026-11-30 01:50:49" reads as the board's "11/30 1:50 AM"; the whole stamp on hover
+					td.textContent = stampShort(v); td.title = v;
+				} else td.textContent = fmt(v);
 				if (typeof v === 'number') td.className = 'num';
 				if (i === 0 && link) {
 					var a = document.createElement('a');
@@ -937,7 +1007,17 @@
 
 	networkMap.maxSpokes = 16;
 
+	/* 65 -> "1:05", 3725 -> "1:02:05": a call length as people read one,
+	   on the board and the report pages alike. */
+	function clock(seconds) {
+		if (seconds == null) return null;
+		var t = Math.round(seconds), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
+		var mm = h ? (m < 10 ? '0' : '') + m : String(m);
+		return (h ? h + ':' : '') + mm + ':' + (sec < 10 ? '0' : '') + sec;
+	}
+
 	global.BladeCharts = {
+		clock: clock,
 		bar: bar, stackBar: stackBar, hbar: hbar, line: line, multiLine: multiLine, heatmap: heatmap,
 		sparkline: sparkline, statesMap: statesMap, networkMap: networkMap, table: table, pickRow: pickRow, mark: netMark, stateWord: NET_WORD, message: message, fmt: fmt, token: token, bandPill: bandPill
 	};
