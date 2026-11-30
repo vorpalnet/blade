@@ -165,15 +165,17 @@ final class Certificates {
 		}
 	}
 
-	/// `The certificate for ashburn.vorpal.net expires in 30 days (2026-12-28), presented by AdminServer HTTPS 10.1.1.124:7002, …`
+	/// `The certificate for ashburn.vorpal.net expires in 30 days (2026-12-28), presented by AdminServer, engine1, engine2`:
+	/// the servers, each once. A listener's address is how the certificate was
+	/// read, not what anyone knows it by, so it is left out.
 	static String summary(List<Map<String, Object>> listeners) {
 		Map<String, Object> first = listeners.get(0);
 		long left = ((Number) first.get("daysLeft")).longValue();
-		StringBuilder by = new StringBuilder();
+		java.util.Set<String> servers = new java.util.TreeSet<>();
 		for (Map<String, Object> f : listeners) {
-			by.append(by.length() == 0 ? "" : ", ").append(f.get("server")).append(' ')
-					.append(String.valueOf(f.get("protocol")).toUpperCase(java.util.Locale.ROOT)).append(' ').append(f.get("address"));
+			servers.add(String.valueOf(f.get("server")));
 		}
+		String by = String.join(", ", servers);
 		return "The certificate for " + first.get("name") + " "
 				+ (left < 0 ? "expired " + -left + " days ago" : "expires in " + left + (left == 1 ? " day" : " days"))
 				+ " (" + java.time.Instant.ofEpochMilli(((Number) first.get("notAfter")).longValue()).toString().substring(0, 10)

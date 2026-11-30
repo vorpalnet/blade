@@ -74,7 +74,8 @@ class CertificatesTest {
 		long t0 = 1_795_783_000_000L;
 		Certificates.warn(s, rig("cert:ashburn.vorpal.net:5FA", 30), 30, t0, seen);
 		assertEquals(1, seen.raised.size(), "five listeners, one certificate, one warning");
-		assertTrue(seen.raised.get(0).contains("expires in 30 days (2026-12-28), presented by AdminServer HTTPS 10.1.1.124:7002, engine1 HTTPS"));
+		assertTrue(seen.raised.get(0).endsWith("expires in 30 days (2026-12-28), presented by AdminServer, engine1, engine2"),
+				"the servers, each once; no listener address: " + seen.raised.get(0));
 
 		Certificates.warn(s, rig("cert:ashburn.vorpal.net:5FA", 30), 30, t0 + 3_600_000L, seen);
 		Certificates.warn(s, rig("cert:ashburn.vorpal.net:5FA", 29), 30, t0 + DAY - 1, seen);

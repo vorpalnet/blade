@@ -44,7 +44,9 @@
 			lede: 'Whether the other reports can be trusted: what each application reports about its calls and what it never sends, events the bus refused, which applications share a call, and calls recorded twice.',
 			sections: [
 				{ r: 'health.summary', kind: 'tiles' },
-				{ r: 'health.coverage', title: 'What each application reports', sub: 'calls handled, and the lifecycle events sent for them', kind: 'table', wide: true },
+				// no gaps column: its text repeated the zeros beside it
+				{ r: 'health.coverage', title: 'What each application reports', sub: 'calls handled, and the lifecycle events sent for them', kind: 'table', wide: true,
+					columns: ['application', 'calls', 'started', 'answered', 'ended', 'last event'] },
 				{ r: 'health.chains', title: 'Applications per call', sub: 'calls by the set of applications that handled them', kind: 'table' },
 				{ r: 'health.publishing', title: 'What each application sent', sub: 'from its own counters and the container’s, sampled each minute · publishes failed are events analytics never received · sessions held through quiet minutes are leaks', kind: 'table', wide: true },
 				{ r: 'health.publishing-daily', title: 'Events published and dropped per day', kind: 'lines', series: ['published', 'failed'], wide: true },

@@ -293,7 +293,8 @@ table.report th {
    "provenance contribution" and its kin hid four columns behind a scrollbar macOS does not show. */
 .card table.report th { white-space: normal; vertical-align: bottom; }
 table.report td { padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-table.report--wrap td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+/* break-word, not anywhere: a column is never narrower than its longest word ("AdminServe/r") */
+table.report--wrap td { white-space: normal; overflow-wrap: break-word; vertical-align: top; }
 table.report--wrap td:first-child { white-space: nowrap; }
 table.report td.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 table.report th.num { text-align: right; }
@@ -467,7 +468,7 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 .tabs button {
 	font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink-2);
 	background: var(--panel-2); border: 1px solid var(--line-2); border-bottom: none;
-	padding: 4px 11px 3px; border-radius: 7px 7px 0 0; cursor: pointer; margin-bottom: -1px;
+	padding: 4px 9px 3px /* six Status tabs on one row of a third of the board */; border-radius: 7px 7px 0 0; cursor: pointer; margin-bottom: -1px;
 	display: inline-flex; align-items: center; gap: 6px;
 }
 .tabs button:hover { color: var(--ink); background: var(--panel); }
@@ -496,7 +497,8 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 /* inside a panel nothing scrolls: tables and lists are cut to fit */
 .panel .table-wrap { max-height: none; overflow: hidden; margin: 0; }
 .panel table.report { font-size: 12px; }
-.panel table.report td, .panel table.report th { padding: 4px 8px; }
+/* Tight enough that a six-column sheet (Status › JDBC) fits a third of the board. */
+.panel table.report td, .panel table.report th { padding: 4px 5px; }
 .panel .ops-list { position: absolute; inset: 0; max-height: none; overflow-y: auto; padding-right: 4px; font-size: 12px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .panel .ops-row { padding: 4px 2px; }
 
@@ -507,7 +509,14 @@ a.panel__title:hover { text-decoration: none; color: var(--accent); }
 /* A long state (SHUTDOWN (ADMIN)) wraps, so a narrow panel still shows every column. */
 .srv { display: grid; column-gap: 6px; font-size: 12px; }
 .srv--live { grid-template-columns: minmax(min-content, max-content) minmax(9ch, max-content) minmax(min-content, 1fr) repeat(4, max-content); }
-.srv--range { grid-template-columns: minmax(min-content, max-content) minmax(9ch, max-content) minmax(min-content, 1fr) repeat(3, max-content); }
+/* Eight columns in a third of the board: the number columns give way to their least, and the
+   restarts cell ("7 · 1 crash") may wrap. */
+.srv--range { grid-template-columns: minmax(min-content, max-content) minmax(9ch, max-content) minmax(min-content, 1fr) repeat(5, minmax(min-content, max-content)); column-gap: 4px; }
+.srv--range .srv__row { column-gap: 4px; }
+.srv--range .srv__row > span:nth-child(7) { white-space: normal; }
+/* A peak needs no bar beside it, and the range's sheet has eight columns to fit. */
+.srv--range .srv__bar { display: none; }
+.srv--range .srv__row--head { letter-spacing: .02em; }
 .srv > * { grid-column: 1 / -1; }
 .srv__row {
 	display: grid; grid-template-columns: subgrid;
@@ -763,3 +772,6 @@ tr.pick-row--on td { font-weight: 700; }
 .ops-table .bus__row--bad td:first-child { font-weight: 800; }
 .panel__mark { font-size: 10.5px; font-weight: 800; letter-spacing: .03em; color: var(--ink); border: 1px solid var(--geo-bad); border-radius: 4px; padding: 0 5px; }
 .panel__mark[hidden] { display: none; }
+
+/* Status › Apps: a server's name heads its rows. */
+.apps__server td { font-weight: 800; font-size: 11px; color: var(--ink-2); padding-top: 8px; }

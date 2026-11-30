@@ -406,7 +406,7 @@ public class AnalyticsReports {
 			"conversation.summary", "conversation.daily", "conversation.by-intent", "conversation.by-addressed",
 			"conversation.intents",
 			"health.summary", "health.coverage", "health.chains", "health.split-calls", "health.publishing",
-			"health.publishing-daily", "health.stored", "health.database", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
+			"health.publishing-daily", "health.stored", "health.database", "health.dbinfo", "platform.headroom", "platform.servers", "platform.latest", "platform.servers-hourly", "platform.heap", "platform.cpu",
 			"changes", "ops.issues", "ops.trunks", "queues.depth", "calls.list", "call.events", "call.keys", "calls.causes", "calls.peers", "metrics.summary",
 			"metrics.counters", "metrics.timings", "risk.verdicts", "risk.calibration"));
 
@@ -564,6 +564,7 @@ public class AnalyticsReports {
 			case "health.publishing-daily": return healthPublishingDaily(em, f);
 			case "health.stored": return healthStored(em, f);
 			case "health.database": return healthDatabase(em, f);
+			case "health.dbinfo": return healthDbInfo(em, f);
 			case "platform.servers": return platformServers(em, f);
 			case "platform.headroom": return platformHeadroom(em, f);
 			case "platform.latest": return platformLatest(em, f);
@@ -2039,6 +2040,78 @@ public class AnalyticsReports {
 			t.row(label(r[0]), num(r[1]), round(recent.getOrDefault(label(r[0]), 0L) / 7.0), instant(r[2]).getTime(), null);
 		}
 		return t;
+	}
+
+	/// The analytics database itself, for Status › Database: what it is
+	/// (product and version, driver), where the dashboard reaches it (data
+	/// source, address, user), the schema BLADE built in it (its newest
+	/// migration and views, from `SchemaUpgrade`'s history table), its size,
+	/// how fast it answers, and how far back its rows reach (nothing deletes
+	/// them yet, TODO 14). Nothing about what the rows say: the Bus and the
+	/// reports have that.
+	///
+	/// Metadata from the JDBC connection the persistence unit holds, read in a
+	/// transaction that is rolled back; the address loses its query string
+	/// and any credentials before it is shown.
+	private Table healthDbInfo(EntityManager em, Filter f) {
+		Table t = new Table("detail", "value");
+		em.getTransaction().begin();
+		try {
+			java.sql.Connection c = em.unwrap(java.sql.Connection.class);
+			java.sql.DatabaseMetaData md = c.getMetaData();
+			String version = String.valueOf(md.getDatabaseProductVersion()).split("\\R")[0];
+			// Oracle's version line names the product itself ("Oracle Database 23ai Enterprise Edition …")
+			t.row("database", version.startsWith(md.getDatabaseProductName()) ? version : md.getDatabaseProductName() + " " + version);
+			t.row("driver", md.getDriverName() + " " + md.getDriverVersion());
+			Object ds = factory.getProperties().get("javax.persistence.nonJtaDataSource");
+			if (ds instanceof String) {
+				t.row("data source", ds);
+			}
+			t.row("address", address(md.getURL()));
+			t.row("user", md.getUserName());
+			long start = System.nanoTime();
+			boolean ok = c.isValid(5);
+			t.row("answers in", ok ? Math.max(1, (System.nanoTime() - start) / 1_000_000) + " ms" : "NOT ANSWERING");
+		} catch (Exception e) {
+			t.row("database", "unreadable: " + e.getMessage());
+		} finally {
+			if (em.getTransaction().isActive()) {
+				em.getTransaction().rollback();
+			}
+		}
+		for (String[] q : new String[][] { { "schema", " NOT LIKE 'views-%'" }, { "views", " LIKE 'views-%'" } }) {
+			try {
+				@SuppressWarnings("unchecked")
+				List<Object[]> r = em.createNativeQuery("SELECT id, applied_at FROM " + SCHEMA_HISTORY + " WHERE id" + q[1]
+						+ " ORDER BY applied_at DESC, id DESC").setMaxResults(1).getResultList();
+				if (!r.isEmpty()) {
+					String id = String.valueOf(r.get(0)[0]);
+					t.row(q[0], ("views".equals(q[0]) ? "applied" : id) + " · " + stamp(r.get(0)[1], f));
+				}
+			} catch (RuntimeException e) {
+				// a database BLADE's upgrade never ran on has no history
+			}
+		}
+		Long bytes = tableBytes(em);
+		if (bytes != null) {
+			t.row("size", String.format("%.1f GB", bytes / 1073741824.0));
+		}
+		Date oldest = em.createQuery("SELECT MIN(e.occurredAt) FROM EventRow e", Date.class).getSingleResult();
+		t.row("retention", oldest == null ? "nothing stored" : "none · oldest row " + stamp(oldest, f));
+		return t;
+	}
+
+	/// `SchemaUpgrade`'s history table: one row per migration and views script applied.
+	static final String SCHEMA_HISTORY = "blade_schema_migrations";
+
+	/// A JDBC URL as shown: no query string, no `user:password@`, no `;password=`.
+	static String address(String url) {
+		if (url == null) {
+			return null;
+		}
+		String s = url.replaceAll("(?i)(password|pwd)=[^;&]*", "$1=…").replaceAll("//[^/@]*@", "//");
+		int q = s.indexOf('?');
+		return q < 0 ? s : s.substring(0, q);
 	}
 
 	/// Where each database keeps the analytics tables' size in bytes (tables,

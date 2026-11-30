@@ -876,6 +876,18 @@ class AnalyticsReportsTest {
 	}
 
 	@Test
+	void theDatabaseTellsWhatItIsNotWhatItHolds() {
+		AnalyticsReports.Table t = reports.run("health.dbinfo", filter(7, false, "east-1"));
+		assertEquals(Arrays.asList("detail", "value"), t.columns);
+		List<Object> names = t.rows.stream().map(r -> r.get(0)).collect(java.util.stream.Collectors.toList());
+		assertTrue(names.containsAll(Arrays.asList("database", "driver", "address", "user", "answers in", "retention")), names.toString());
+		assertTrue(String.valueOf(t.rows.get(0).get(1)).contains("HSQL"), t.rows.get(0).toString());
+		assertEquals("jdbc:oracle:thin:@db_tp", AnalyticsReports.address("jdbc:oracle:thin:@db_tp?TNS_ADMIN=/opt/wallet"));
+		assertEquals("jdbc:mysql://db.example.net:3306/blade", AnalyticsReports.address("jdbc:mysql://blade:secret@db.example.net:3306/blade"));
+		assertEquals("jdbc:sqlserver://db;databaseName=blade;password=…", AnalyticsReports.address("jdbc:sqlserver://db;databaseName=blade;password=secret"));
+	}
+
+	@Test
 	void aCallShowsTheKeysItCanBeFoundBy() {
 		AnalyticsReports.Table t = reports.run("call.keys", filter(7, false, "east-1").forCall("000000C3"));
 		assertEquals(Arrays.asList("key", "value"), t.columns);

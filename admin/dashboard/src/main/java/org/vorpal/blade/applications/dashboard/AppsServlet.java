@@ -267,7 +267,7 @@ public class AppsServlet extends HttpServlet {
 	/// Each application's configuration on each server against the file the
 	/// AdminServer holds ([ConfigDrift]), by `name|server`: `matches`,
 	/// `differs at <path>`, `does not know <path>`, `overrides, not compared` when a cluster or
-	/// server file is merged over the domain's, or `built in, no file` when the AdminServer has no
+	/// server file is merged over the domain's, or `none` when the AdminServer has no
 	/// file for it. No entry: the running configuration could not be read.
 	static Map<String, String> configs(MBeanServer dr) throws Exception {
 		Map<String, String> out = new java.util.HashMap<>();
@@ -282,7 +282,7 @@ public class AppsServlet extends HttpServlet {
 			if (!java.nio.file.Files.isRegularFile(file)) {
 				// It runs the settings built into it: nothing to compare, yet a
 				// blank cell read as unknown (tpcc on the rig, 2026-11-28).
-				out.put(name + "|" + server, "built in, no file");
+				out.put(name + "|" + server, "none");
 				continue;
 			}
 			if (java.nio.file.Files.exists(base.resolve("_servers").resolve(server).resolve(name + ".json"))

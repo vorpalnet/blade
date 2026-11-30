@@ -755,6 +755,12 @@
 				if (cr.n > 0 && !flagged[r[c('server')]]) found.push({ state: 'warn', why: r[c('server')] + ' failed and Node Manager restarted it ' + (cr.n === 1 ? 'once' : cr.n + ' times') + ' in the range' });
 			});
 		}
+		// a peak past 80% of the capacity a load test measured (once Headroom's own mark)
+		var hr = D.servers && D.servers['platform.headroom'];
+		if ((CAPACITY.cps || CAPACITY.sessions) && hr && hr.rows) hr.rows.forEach(function (r) {
+			var cps = r[2] != null && CAPACITY.cps ? r[2] / CAPACITY.cps * 100 : 0, held = r[4] != null && CAPACITY.sessions ? r[4] / CAPACITY.sessions * 100 : 0;
+			if (cps >= 80 || held >= 80) found.push({ state: 'warn', why: r[1] + ' at ' + Math.round(Math.max(cps, held)) + '% of capacity' });
+		});
 		return verdict(found, lastNodes && lastNodes.length);
 	}
 
@@ -785,8 +791,6 @@
 		window.BladeNetwork.busMembers(lastBus.bus, Date.now(), clockText).forEach(function (m) {
 			if (m.state === 'down' || m.state === 'warn') found.push({ state: m.state, why: m.label + ': ' + m.note });
 		});
-		var st = lastBus.stored;
-		if (st && st.newest && Date.now() - st.newest > BUS_STALE_MS) found.push({ state: 'down', why: 'analytics stored nothing since ' + clockText(st.newest) });
 		return verdict(found, true);
 	}
 
@@ -832,14 +836,12 @@
 		return n && n.state !== 'RUNNING' && byAdmin(n) ? name : null;
 	}
 
-	/* opsRows for the issues of running servers, then a line for the rest. */
+	/* Every issue a row: those of running servers first, then those of a
+	   server an admin stopped, whose state cell says so and is not marked
+	   (history, not trouble). They were a line under the table. */
 	function issueRows(body, items, empty, when) {
 		var past = items.filter(stoppedServer), now = items.filter(function (e) { return !stoppedServer(e); });
-		opsRows(body, now, opsWord, past.length && !now.length ? 'No issues on a running server.' : empty, when);
-		if (past.length) {
-			var more = body.appendChild(el('div', 'panel__more', past.length + ' more: on a server an admin stopped'));
-			more.title = past.map(function (e) { return stoppedServer(e) + ': ' + opsWord(e) + ' · ' + opsSummary(e); }).join('\n');
-		}
+		opsRows(body, now.concat(past), function (e) { return stoppedServer(e) ? 'server stopped' : opsWord(e); }, empty, when);
 	}
 
 	/* Outcomes: calls that failed or dropped in the range are trouble. */
@@ -893,20 +895,6 @@
 		}), true);
 	}
 
-	/* Headroom: a server whose busiest minute in the range reached 80% of what
-	   it was measured to carry is trouble. */
-	function headroomStatus() {
-		var res = D.servers && D.servers['platform.headroom'];
-		if (!CAPACITY.cps) return { state: 'none', why: 'capacity never measured, so nothing to compare against' };
-		if (!res || !res.rows) return null;
-		var found = [];
-		res.rows.forEach(function (r) {
-			var cps = r[2] != null ? r[2] / CAPACITY.cps * 100 : 0, held = r[4] != null && CAPACITY.sessions ? r[4] / CAPACITY.sessions * 100 : 0;
-			if (cps >= 80 || held >= 80) found.push({ state: 'warn', why: r[1] + ' at ' + Math.round(Math.max(cps, held)) + '% of capacity' });
-		});
-		return verdict(found, true);
-	}
-
 	/* Apps: one not ACTIVE, or an expired certificate, is down; a framework
 	   that differs from its server's usual, a configuration that differs from
 	   the AdminServer's, a certificate expiring, or a restart recommended for
@@ -927,10 +915,6 @@
 				else if (/^differs/.test(a.config || '')) found.push({ state: 'warn', why: a.app + ' on ' + s.server + ': configuration differs' });
 			});
 			if (s.restart) found.push({ state: 'warn', why: s.server + ': restart recommended (metaspace)' });
-		});
-		(lastApps.certificates || []).forEach(function (c) {
-			if (c.daysLeft != null && c.daysLeft < 0) found.push({ state: 'down', why: c.server + ' ' + c.address + ': certificate expired' });
-			else if (c.error || (c.daysLeft != null && c.daysLeft <= lastApps.certificateWarningDays)) found.push({ state: 'warn', why: c.server + ' ' + c.address + ': certificate ' + (c.error ? 'unreadable' : c.daysLeft + ' days left') });
 		});
 		return verdict(found, true);
 	}
@@ -953,20 +937,16 @@
 
 	function fitTable(body, result, opts) {
 		opts = opts || {};
-		C.table(body, result, { limit: 40, wrap: opts.wrap, rowOpen: opts.rowOpen, rowPick: opts.rowPick });
+		C.table(body, result, { limit: 500, wrap: opts.wrap, rowOpen: opts.rowOpen, rowPick: opts.rowPick });
 		var wrap = body.querySelector('.table-wrap');
 		if (!wrap) return;
-		var rows = wrap.querySelectorAll('tbody tr');
-		// The body is the table's offset parent: anything above the table (a
-		// link line) takes room too, and so does the "more" line under it.
-		var room = body.clientHeight - wrap.offsetTop - (wrap.querySelector('thead') ? wrap.querySelector('thead').offsetHeight : 0) - 28;
-		var used = 0, shown = 0;
-		for (var i = 0; i < rows.length; i++) {
-			used += rows[i].offsetHeight;
-			if (used > room) { rows[i].style.display = 'none'; } else { shown++; }
-		}
-		var total = result.rows.length;
-		if (shown < total) body.appendChild(el('div', 'panel__more', (total - shown) + ' ' + (opts.more || 'more in the full report')));
+		/* Every row the report returned is in the table, which scrolls inside
+		   the panel: rows past the panel's height were hidden behind an
+		   "N more" line. Only rows past what was fetched point to the report. */
+		var room = body.clientHeight - wrap.offsetTop - 4;
+		if (room > 60) { wrap.style.maxHeight = room + 'px'; wrap.style.overflowY = 'auto'; }
+		var total = result.rows.length, drawn = wrap.querySelectorAll('tbody tr').length;
+		if (drawn < total) body.appendChild(el('div', 'panel__more', (total - drawn) + ' more in the full report'));
 	}
 
 	/* Only the named columns of a report, in that order. */
@@ -992,8 +972,15 @@
 	function stateWord(n) {
 		if (n.drained) return 'DRAINING';
 		// out of RUNNING on an admin's request: said as the request, not the fault
-		if (byAdmin(n)) return String(n.state || '').toUpperCase() + ' (ADMIN)';
+		// an admin's stop reads as its state alone: "(ADMIN)" read as the AdminServer or a user, and cost a line;
+		// that it was planned shows in its colour class and on hover (adminStopTitle)
+		if (byAdmin(n)) return String(n.state || '').toUpperCase();
 		return String(n.state || 'UNKNOWN').toUpperCase();
+	}
+
+	/* The hover on a server an administrator stopped: planned, not a fault. */
+	function adminStopTitle(n) {
+		return byAdmin(n) ? 'Stopped by an administrator: planned, not a fault.' : '';
 	}
 
 	function stateClass(n) {
@@ -1096,6 +1083,7 @@
 			}
 			var row = el('div', 'srv__row');
 			var st = el('span', 'srv__state ' + stateClass(n)); st.appendChild(el('i')); st.appendChild(document.createTextNode(stateWord(n)));
+			if (adminStopTitle(n)) st.title = adminStopTitle(n);
 			row.appendChild(st);
 			serverName(row, n);
 			if (n.up === false) {
@@ -1206,11 +1194,23 @@
 					refused: r[col('refused')], sampled: r[col('last sample')] };
 			});
 			if (!rows.length) return C.message(body, 'empty', 'No server samples in this range.');
+			/* Each server's call peaks (platform.headroom, once its own tab):
+			   new calls a second in its busiest minute, and the most calls up at
+			   once; with a capacity set from a load test, as a share of it. */
+			var hr = D.servers && D.servers['platform.headroom'], peaks = {};
+			((hr && hr.rows) || []).forEach(function (r) { peaks[r[0] + '/' + r[1]] = r; });
+			rows.forEach(function (n) {
+				var p = peaks[n.domain + '/' + n.server];
+				n.cps = p ? p[2] : null; n.cpsAt = p ? p[3] : null; n.calls = p ? p[4] : null;
+			});
 			rows.sort(byDomainThenName);
 			var list = el('div', 'srv srv--range');
 			var head = el('div', 'srv__row srv__row--head');
 			srvHead(head, [['state', 'the last state in the range'], ['server'], ['heap', 'the highest heap reading in the range'],
-				['cpu', 'the busiest minute in the range'], ['restarts'], ['stuck', 'the most threads stuck at once']]);
+				['cpu', 'the busiest minute in the range'],
+				['calls/s', 'the most new calls a second, over the server\'s busiest minute' + (CAPACITY.cps ? '; and as a share of the ' + CAPACITY.cps + ' a second a load test measured' : '')],
+				['calls up', 'the most calls up at once (SIP application sessions)' + (CAPACITY.sessions ? '; and as a share of the ' + C.fmt(CAPACITY.sessions) + ' a load test measured' : '')],
+				['restarts', 'restarts in the range, and how many Node Manager made after a failure'], ['stuck', 'the most threads stuck at once']]);
 			list.appendChild(head);
 			var shownDomain;
 			/* A range that ends now: this domain's servers show the state they
@@ -1235,19 +1235,27 @@
 				}
 				var st = el('span', 'srv__state ' + stateClass(shown)); st.appendChild(el('i')); st.appendChild(document.createTextNode(stateWord(shown)));
 				if (why) st.title = why.charAt(0).toUpperCase() + why.slice(1);
+				if (adminStopTitle(shown)) st.title = adminStopTitle(shown) + (why ? '\n' + st.title : '');
 				row.appendChild(st);
 				serverName(row, n);
 				row.appendChild(heapCell(n.heap == null ? null : Math.round(n.heap), n.heap == null ? 'n/a' : Math.round(n.heap) + '%'));
 				row.appendChild(el('span', 'srv__n', n.cpu == null ? 'n/a' : Math.round(n.cpu) + '%'));
+				var ofCap = function (v, cap) { return cap && v != null ? Math.round(v / cap * 100) : null; };
+				var cpsShare = ofCap(n.cps, CAPACITY.cps), callShare = ofCap(n.calls, CAPACITY.sessions);
+				var cpsCell = row.appendChild(el('span', 'srv__n' + ((cpsShare || 0) >= 80 ? ' warn' : ''),
+					n.cps == null ? 'n/a' : String(Math.round(n.cps * 10) / 10) + (cpsShare == null ? '' : ' · ' + cpsShare + '%')));
+				if (n.cpsAt) cpsCell.title = 'Busiest minute ' + dayText(n.cpsAt) + ' ' + clockText(n.cpsAt);
+				row.appendChild(el('span', 'srv__n' + ((callShare || 0) >= 80 ? ' warn' : ''),
+					n.calls == null ? 'n/a' : C.fmt(n.calls) + (callShare == null ? '' : ' · ' + callShare + '%')));
 				/* Restarts said with their cause: a crash (Node Manager restarted it
 				   after a failure) is marked; one somebody chose is plain; before the
 				   dashboard watched, the cause is not on record. */
 				var cr = crashesInRange(n.server), rs = el('span', 'srv__n' + (cr.n > 0 ? ' warn' : ''),
-					!n.restarts ? 'none' : cr.n ? n.restarts + '× · ' + cr.n + ' crash' + (cr.n > 1 ? 'es' : '') : n.restarts + '×');
+					!n.restarts ? '0' : cr.n ? n.restarts + ' · ' + cr.n + ' crash' + (cr.n > 1 ? 'es' : '') : String(n.restarts));
 				rs.title = !n.restarts ? 'No restart in the range.' : cr.n ? cr.n + ' of them Node Manager made after the server failed.'
 					: cr.known ? 'Each one somebody chose: Node Manager made none of them after a failure.' : 'Before the dashboard began watching (' + (crashLog ? dayText(crashLog.since) : 'not yet') + '), so their cause is not on record.';
 				row.appendChild(rs);
-				row.appendChild(el('span', 'srv__n' + (n.stuck > 0 ? ' warn' : ''), n.stuck > 0 ? n.stuck + ' stuck' : 'none'));
+				row.appendChild(el('span', 'srv__n' + (n.stuck > 0 ? ' warn' : ''), String(n.stuck || 0)));
 				list.appendChild(row);
 			});
 			body.appendChild(list);
@@ -1272,31 +1280,23 @@
 
 	function drawJdbc(body) {
 		if (localOnly(body, 'Connection pools')) return;
+		/* Every pool on every server, one row each, as a sheet: a pool at work
+		   with nothing waiting reads as one, and trouble shows in its own cells
+		   (a state other than running, connections waiting, failures). */
 		var rows = [];
-		var fine = 0, now = Date.now();
 		lastNodes.forEach(function (n) {
 			if (state.server && n.server !== state.server) return;
-			/* Five columns fit the panel: a pool's state shows only when it is
-			   not running, and its use reads as "2 of 9". Only a pool that needs
-			   a look is listed (jdbcStatus's rules); the rest are counted. */
 			(n.jdbc || []).forEach(function (d) {
 				var st = String(d.state || '');
-				var trouble = (st && st !== 'Running') || d.waiting > 0 || d.leaked > 0 || (d.failures > 0 && d.failuresAt && now - d.failuresAt < 15 * 60000);
-				if (!trouble && !statusShowAll) { fine++; return; }
-				rows.push([n.server, d.name + (st && st !== 'Running' ? ' · ' + st.toUpperCase() : ''),
-					(d.active == null ? 'n/a' : d.active) + ' of ' + (d.capacity == null ? 'n/a' : d.capacity), d.waiting,
-					d.failures ? d.failures + (d.failuresAt ? ', last ' + R.time(d.failuresAt) : '') : 'none']);
+				rows.push([n.server, d.name, !st || st === 'Running' ? 'running' : st.toUpperCase(),
+					(d.active == null ? 'n/a' : d.active) + ' of ' + (d.capacity == null ? 'n/a' : d.capacity),
+					d.waiting == null ? 0 : d.waiting, d.failures || 0]);
 			});
 		});
-		if (!rows.length && !fine) return C.message(body, 'empty', 'No JDBC pools reported.');
-		var wrap = el('div');
-		showAllLine(wrap, fine ? (rows.length ? C.fmt(fine) + ' other pool' + (fine === 1 ? ' is' : 's are') + ' running with nothing waiting.'
-			: 'All ' + C.fmt(fine) + ' pools are running with nothing waiting.') : '');
-		body.appendChild(wrap);
-		if (!rows.length) return;
+		if (!rows.length) return C.message(body, 'empty', 'No JDBC pools reported.');
 		var tbox = el('div', 'panel__fill');
 		body.appendChild(tbox);
-		fitTable(tbox, { columns: ['server', 'pool', 'in use', 'waiting', 'failed'], rows: rows }, { rowPick: serverPick });
+		fitTable(tbox, { columns: ['server', 'pool', 'state', 'in use', 'waiting', 'failed'], rows: rows }, { rowPick: serverPick });
 	}
 
 	/* ── the bus: can the board be trusted? ──────────────────────────────── */
@@ -1314,10 +1314,10 @@
 		return Promise.all([getJson('bus'),
 			getJson('data?r=health.stored&days=1&fresh=1&tz=' + encodeURIComponent(R.zone())).catch(function () { return null; }),
 			getJson('data?r=health.publishing&days=0&tz=' + encodeURIComponent(R.zone())).catch(function () { return null; }),
-			getJson('data?r=health.database&days=1&tz=' + encodeURIComponent(R.zone())).catch(function () { return null; })
+			getJson('data?r=health.dbinfo&days=1&tz=' + encodeURIComponent(R.zone())).catch(function () { return null; })
 		]).then(function (a) {
 			lastBus = a[0];
-			lastBus.database = a[3] && a[3]['health.database'];
+			lastBus.database = a[3] && a[3]['health.dbinfo'];
 			lastBus.publishing = a[2] && a[2]['health.publishing'];
 			var st = a[1] && a[1]['health.stored'];
 			lastBus.stored = st && st.rows && st.rows[0] ? { newest: st.rows[0][0], events: st.rows[0][1] } : null;
@@ -1328,7 +1328,7 @@
 	/* Wherever the parked events show: Status › Bus, and Outcomes while it
 	   holds the problem they raised. */
 	function drawParked() {
-		if (P.cluster.current === 'bus') P.cluster.draw();
+		if (P.cluster.current === 'bus' || P.cluster.current === 'database') P.cluster.draw();
 		// Problem shows them for a chosen row and for a chosen server's issues alike.
 		if (P.outcomes.current === 'problem') P.outcomes.draw();
 		// the live parked issue takes its time from the oldest parked event
@@ -1369,51 +1369,9 @@
 		if (lastBus.error) return C.message(body, 'error', lastBus.error);
 		var box = el('div', 'bus');
 		var subs = (lastBus.bus && lastBus.bus.subscriptions) || [];
-		/* Stored recently is not current when one server's copy of the analytics
-		   subscription is stuck: the other servers' events keep arriving while
-		   that server's calls are stored nowhere. */
-		var stuckDb = subs.filter(function (s) { return s.name === 'analytics-db' && window.BladeNetwork.stalled(s); });
-		var st = lastBus.stored, stale = !st || !st.newest || Date.now() - st.newest > BUS_STALE_MS || stuckDb.length > 0;
-		/* One row per check: a state word, a short figure, the why on hover.
-		   A healthy board reads in a glance; trouble lists itself below. */
+		/* Two sheets: the checks (publishing, parked), then every subscription
+		   on every server. What the database holds is the Database tab's. */
 		var checks = [];
-		checks.push({ name: 'Stored', bad: stale,
-			state: !st ? 'unreadable' : stuckDb.length ? 'STUCK' : stale ? 'BEHIND' : 'current',
-			detail: !st ? 'database not read' : stuckDb.length ? 'nothing from ' + stuckDb.map(function (s) { return s.server; }).join(', ')
-				+ ' since ' + clockText(Math.min.apply(null, stuckDb.map(function (s) { return s.lastReceived; })))
-				: !st.newest ? 'nothing today' : 'newest ' + ago(st.newest),
-			title: stuckDb.length ? 'Analytics\' consumer on ' + stuckDb.map(function (s) { return s.server; }).join(', ') + ' is attached yet takes nothing; '
-				+ C.fmt(stuckDb.reduce(function (n, s) { return n + s.waiting; }, 0)) + ' events wait. Calls on that server are missing from every report; its analytics log says why.'
-				: 'Every panel read from the database is at most this old. Behind: nothing stored for ' + (BUS_STALE_MS / 60000)
-				+ ' minutes, while every server samples itself each minute.' + (st && st.events != null ? ' ' + C.fmt(st.events) + ' stored today.' : '') });
-		var t = el('table', 'bus__table'), head = el('tr');
-		['subscription', 'server', 'consumer', 'waiting'].forEach(function (h, i) { head.appendChild(el('th', i === 3 ? 'num' : '', h)); });
-		t.appendChild(el('thead')).appendChild(head);
-		var tb = t.appendChild(el('tbody'));
-		var leftEmpty = 0, consuming = 0;
-		subs.forEach(function (s) {
-			// in trouble: nothing consumes it, or events wait on it; an empty leftover is only counted
-			var trouble = (!s.active && !s.leftover) || s.waiting > 0;
-			if (!trouble && !statusShowAll) { if (s.leftover) leftEmpty++; else consuming++; return; }
-			var tr = tb.appendChild(el('tr', trouble ? 'bus__row--bad' : ''));
-			tr.appendChild(el('td', '', s.name));
-			tr.appendChild(el('td', '', s.server));
-			var stuck = window.BladeNetwork.stalled(s);
-			tr.appendChild(el('td', '', stuck ? 'STUCK since ' + clockText(s.lastReceived) : s.active ? 'attached' : 'NONE'));
-			tr.appendChild(el('td', 'num', C.fmt(s.waiting)));
-			tr.title = !s.active ? (s.leftover ? 'A leftover copy no application owns: the JMS server restored it when it started.' : 'No application is consuming this subscription: its events pile up on the broker.')
-				: stuck ? 'A consumer is attached yet has taken nothing since ' + clockText(s.lastReceived) + ' while events wait: it is stuck, not slow.'
-				: s.waiting > 0 ? 'Events waiting for this subscriber: it is falling behind.' : 'Keeping up.';
-			var bon = state.bus === s.name;
-			C.pickRow(tr, bon, bon ? 'every issue in Operations again' : s.name + '\'s copies on every server, in Operations',
-				function () { if (!bon) P.ops.select('issues'); choose({ bus: bon ? null : s.name }); });
-		});
-		var waiting = subs.reduce(function (n, s) { return n + (s.waiting || 0); }, 0), troubled = tb.children.length && !statusShowAll;
-		checks.push({ name: 'Subscriptions', bad: !!troubled, state: troubled ? tb.children.length + ' in trouble' : subs.length + ' consuming',
-			detail: C.fmt(waiting) + ' waiting', title: 'Each subscriber\'s copy on each server. Trouble: no consumer, or events waiting.' });
-		if (leftEmpty) checks.push({ name: 'Leftovers', bad: false, state: leftEmpty + ' empty', detail: 'nothing lost',
-			title: 'Restored by a JMS server at its start beside the one its application made again. Each collects what it takes until it is deleted.' });
-
 		/* Publishing over the last hour: what every application handed the bus,
 		   what the bus refused, and how long a send held the thread. Only the
 		   applications with a refusal or a slow send are listed. */
@@ -1438,7 +1396,7 @@
 			});
 			checks.push({ name: 'Publishing', bad: !!(refused || slow.length),
 				state: refused ? C.fmt(refused) + ' REFUSED' : slow.length ? slow.length + ' SLOW' : 'keeps up',
-				detail: C.fmt(total) + ' this hour' + usualSaid(steady),
+				detail: C.fmt(total) + ' this hour', detail2: usualSaid(steady).replace(/^ · /, ''),
 				title: 'A send holds the publishing thread, for a call event the SIP container\'s, until the JMS store has written the event.'
 					+ ' Slow: twice the application\'s usual time (its last 7 days; 1 ms with no week on record), over 20 sends or more.'
 					+ ' Just after a start the first sends read slow; slow sends that last are the broker falling behind. A refused event is lost.' });
@@ -1463,52 +1421,86 @@
 			}
 		}
 
-		/* The database itself: how much it holds, how fast it grows, how far
-		   back it reaches. Nothing deletes old rows yet (TODO 14). */
-		var db = lastBus.database;
-		// how the database grows is to read, not to fix: listed under "show all"
-		if (db && db.rows && db.rows.length && statusShowAll) {
-			var all = db.rows[0];
-			var dl = el('p', 'bus__line');
-			dl.appendChild(el('span', 'bus__word', 'DATABASE'));
-			var gb = all[4] != null ? (all[4] / 1073741824).toFixed(1) + ' GB, ' : '';
-			var days = all[3] ? Math.round((Date.now() - all[3]) / 86400000) : null;
-			dl.appendChild(document.createTextNode(gb + C.fmt(all[1]) + ' events, about ' + C.fmt(Math.round(all[2])) + ' more a day'
-				+ (days != null ? '; the oldest from ' + dayText(all[3]) + ', ' + days + ' days back' : '') + '.'));
-			dl.title = 'Every report reads these rows. The kinds that grow fastest are listed; old rows are not deleted yet, so the database grows until retention is set (TODO 14).';
-			box.appendChild(dl);
-			var dt = el('table', 'bus__table'), dh = el('tr');
-			['event', 'rows', 'a day'].forEach(function (h, i) { dh.appendChild(el('th', i ? 'num' : '', h)); });
-			dt.appendChild(el('thead')).appendChild(dh);
-			var dbody = dt.appendChild(el('tbody'));
-			db.rows.slice(1, 7).forEach(function (r) {
-				var tr = dbody.appendChild(el('tr'));
-				tr.appendChild(el('td', '', r[0]));
-				tr.appendChild(el('td', 'num', C.fmt(r[1])));
-				tr.appendChild(el('td', 'num', C.fmt(Math.round(r[2]))));
-			});
-			box.appendChild(dt);
-		}
-
 		var parkedN = Math.max(lastBus.parkedTotal || 0, (lastBus.parked || []).length);
 		checks.push({ name: 'Parked', bad: parkedN > 0 && parkedRecent(), state: parkedN ? C.fmt(parkedN) + ' PARKED' : 'none',
 			detail: parkedN && lastBus.parkedSummary && lastBus.parkedSummary.newest ? 'newest ' + ago(lastBus.parkedSummary.newest) : '',
 			title: 'Events a subscriber failed: they reached no report.' });
-		if (parkedN || statusShowAll) parkedSection(box);
-		/* The checks first, a table read at a glance. */
 		var ct = el('table', 'bus__table bus__checks'), cb = ct.appendChild(el('tbody'));
 		checks.forEach(function (c) {
 			var tr = cb.appendChild(el('tr', c.bad ? 'bus__row--bad' : ''));
 			tr.appendChild(el('td', '', c.name));
 			tr.appendChild(el('td', '', c.state));
 			tr.appendChild(el('td', 'bus__muted', c.detail || ''));
+			tr.appendChild(el('td', 'bus__muted', c.detail2 || ''));
 			tr.title = c.title;
 		});
 		box.insertBefore(ct, box.firstChild);
-		var top = el('div');
-		showAllLine(top, '');
-		if (top.firstChild) box.appendChild(top.firstChild);
+		/* Every subscription on every server: its consumer and what waits. */
+		var t = el('table', 'bus__table'), head = el('tr');
+		['subscription', 'server', 'consumer', 'waiting'].forEach(function (h, i) { head.appendChild(el('th', i === 3 ? 'num' : '', h)); });
+		t.appendChild(el('thead')).appendChild(head);
+		var tb = t.appendChild(el('tbody'));
+		subs.forEach(function (s) {
+			var stuck = window.BladeNetwork.stalled(s);
+			var trouble = (!s.active && !s.leftover) || s.waiting > 0 || stuck;
+			var tr = tb.appendChild(el('tr', trouble ? 'bus__row--bad' : ''));
+			tr.appendChild(el('td', '', s.name));
+			tr.appendChild(el('td', '', s.server));
+			tr.appendChild(el('td', '', stuck ? 'STUCK since ' + clockText(s.lastReceived) : s.active ? 'attached' : s.leftover ? 'leftover' : 'NONE'));
+			tr.appendChild(el('td', 'num', C.fmt(s.waiting)));
+			tr.title = !s.active ? (s.leftover ? 'A leftover copy no application owns: the JMS server restored it when it started.' : 'No application is consuming this subscription: its events pile up on the broker.')
+				: stuck ? 'A consumer is attached yet has taken nothing since ' + clockText(s.lastReceived) + ' while events wait: it is stuck, not slow.'
+				: s.waiting > 0 ? 'Events waiting for this subscriber: it is falling behind.' : 'Keeping up.';
+			var bon = state.bus === s.name;
+			C.pickRow(tr, bon, bon ? 'every issue in Operations again' : s.name + '\'s copies on every server, in Operations',
+				function () { if (!bon) P.ops.select('issues'); choose({ bus: bon ? null : s.name }); });
+		});
+		if (tb.children.length) box.appendChild(t);
+		if (parkedN) parkedSection(box);
 		body.appendChild(box);
+	}
+
+	/* Status › Database: the analytics database every report reads, as a
+	   sheet of what it is, not what it holds: whether it is current (its
+	   newest event: a server's copy of the analytics subscription that is
+	   stuck leaves that server's calls out), then the health.dbinfo report:
+	   product, driver, data source, address, user, schema, views, size,
+	   how fast it answers, retention. */
+	function drawDatabase(body) {
+		if (localOnly(body, 'The analytics database')) return;
+		if (!lastBus) { C.message(body, 'empty', 'Loading…'); loadBus().catch(function () {}); return; }
+		if (lastBus.error) return C.message(body, 'error', lastBus.error);
+		var subs = (lastBus.bus && lastBus.bus.subscriptions) || [];
+		var stuckDb = subs.filter(function (s) { return s.name === 'analytics-db' && window.BladeNetwork.stalled(s); });
+		var st = lastBus.stored, stale = !st || !st.newest || Date.now() - st.newest > BUS_STALE_MS;
+		var rows = [['newest event', !st ? 'not read' : stuckDb.length ? 'STUCK on ' + stuckDb.map(function (s) { return s.server; }).join(', ')
+			: !st.newest ? 'none today' : (stale ? 'BEHIND · ' : '') + ago(st.newest), stale || stuckDb.length > 0]];
+		var info = lastBus.database;
+		((info && info.rows) || []).forEach(function (r) {
+			rows.push([r[0], r[1], /^(unreadable|NOT ANSWERING)/.test(String(r[1]))]);
+		});
+		var box = el('div', 'bus');
+		var kt = el('table', 'bus__table bus__checks'), kb = kt.appendChild(el('tbody'));
+		rows.forEach(function (r) {
+			var tr = kb.appendChild(el('tr', r[2] ? 'bus__row--bad' : ''));
+			tr.appendChild(el('td', 'bus__nowrap', r[0]));
+			// a report stamp ("2026-11-24 06:31:49") reads as the board's "11/24 6:31 AM"
+			var v = tr.appendChild(el('td', '', String(r[1]).replace(/\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?/, function (m) { return stampText(m); })));
+			v.title = String(r[1]);
+		});
+		box.appendChild(kt);
+		body.appendChild(box);
+	}
+
+	/* Database: stale or stuck storage is trouble (it was the Bus tab's). */
+	function databaseStatus() {
+		if (!lastBus || lastBus.error) return null;
+		var found = [], st = lastBus.stored;
+		var subs = (lastBus.bus && lastBus.bus.subscriptions) || [];
+		subs.filter(function (s) { return s.name === 'analytics-db' && window.BladeNetwork.stalled(s); })
+			.forEach(function (s) { found.push({ state: 'down', why: 'analytics stuck on ' + s.server }); });
+		if (st && st.newest && Date.now() - st.newest > BUS_STALE_MS) found.push({ state: 'down', why: 'analytics stored nothing since ' + clockText(st.newest) });
+		return verdict(found, true);
 	}
 
 	/* Whether anything was parked in the last hour: something failing now, not
@@ -1600,57 +1592,9 @@
 	/* The rail and the account menu are the shared frame's (the portal's
 	   brand/shell.js), fed from this board's own settings and cards. */
 
-	/* ── headroom ──────────────────────────────────────────────────────── */
-
 	/* What one engine was measured to carry (dashboard settings, from a load
-	   test); zero until measured. */
+	   test); zero until measured. Servers shows each peak as a share of it. */
 	var CAPACITY = { cps: 0, sessions: 0 };
-
-	/* Status › Headroom: each server's busiest minute in the range, set
-	   against what it was measured to carry. Past 80% of it is marked. */
-	function drawHeadroom(body) {
-		if (!RIGHTS.platform) return C.message(body, 'empty', 'Headroom is not in your grant.');
-		guard(D.servers && D.servers['platform.headroom'], body, function (res) {
-			var rows = res.rows.filter(function (r) { return !state.server || r[1] === state.server; });
-			if (!rows.length) return C.message(body, 'empty', 'No server sampled in this range.');
-			var box = el('div', 'bus');
-			if (!CAPACITY.cps && !CAPACITY.sessions && statusShowAll) {
-				var cap = box.appendChild(el('p', 'bus__note', 'Capacity not measured.'));
-				cap.title = 'The busiest minutes below stand alone until a load test sets capacityCallsPerSecond and capacitySessions in the dashboard settings.';
-			}
-			var t = el('table', 'bus__table'), head = el('tr');
-			['server', 'peak calls/s', 'of capacity', 'most calls held', 'of capacity', 'heap', 'cpu'].forEach(function (h, i) { head.appendChild(el('th', i ? 'num' : '', h)); });
-			t.appendChild(el('thead')).appendChild(head);
-			var tb = t.appendChild(el('tbody'));
-			var roomy = 0;
-			var share = function (v, cap) { return cap && v != null ? Math.round(v / cap * 100) : null; };
-			rows.forEach(function (r) {
-				var cpsShare = share(r[2], CAPACITY.cps), sesShare = share(r[4], CAPACITY.sessions);
-				var near = (cpsShare || 0) >= 80 || (sesShare || 0) >= 80;
-				// only a server near what it can carry is listed; the rest are counted
-				if (!near && !statusShowAll) { roomy++; return; }
-				var tr = tb.appendChild(el('tr', near ? 'bus__row--bad' : ''));
-				tr.appendChild(el('td', 'bus__nowrap', r[1] + (near ? ' · NEAR CAPACITY' : '')));
-				tr.appendChild(el('td', 'num bus__nowrap', r[2] == null ? 'n/a' : String(r[2])));
-				tr.appendChild(el('td', 'num bus__nowrap', cpsShare == null ? 'n/a' : cpsShare + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[4] == null ? 'n/a' : C.fmt(r[4])));
-				tr.appendChild(el('td', 'num bus__nowrap', sesShare == null ? 'n/a' : sesShare + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[5] == null ? 'n/a' : r[5] + '%'));
-				tr.appendChild(el('td', 'num bus__nowrap', r[6] == null ? 'n/a' : r[6] + '%'));
-				tr.title = (r[3] ? 'Busiest minute ' + dayText(r[3]) + ' ' + clockText(r[3]) + '. ' : '')
-					+ (CAPACITY.cps ? 'Measured to carry ' + CAPACITY.cps + ' new calls a second and ' + C.fmt(CAPACITY.sessions) + ' at once.' : 'Capacity not measured.');
-				var p = serverPick([r[1]]);
-				C.pickRow(tr, p.on, p.title, p.pick);
-			});
-			if (tb.children.length) box.appendChild(t);
-			var top = el('div');
-			showAllLine(top, roomy ? (CAPACITY.cps || CAPACITY.sessions ? (tb.children.length ? roomy + ' others' : 'All ' + roomy) + ' under 80% of capacity.'
-				: 'Capacity not measured.') : '');
-			if (roomy && !CAPACITY.cps && !CAPACITY.sessions) top.firstChild.title = 'A load test sets capacityCallsPerSecond and capacitySessions in the dashboard settings; until then each server\'s busiest minute has nothing to be judged against.';
-			box.insertBefore(top.firstChild, box.firstChild);
-			body.appendChild(box);
-		});
-	}
 
 	/* ── apps: deployment health ───────────────────────────────────────── */
 
@@ -1665,7 +1609,7 @@
 		if (!RIGHTS.platform || remoteScope()) return Promise.resolve();
 		return getJson('apps').then(function (a) {
 			lastApps = a;
-			if (P.cluster.current === 'apps') P.cluster.draw();
+			if (P.cluster.current === 'apps' || P.cluster.current === 'certs') P.cluster.draw();
 			// Causes names the applications not running where calls were routed past them
 			if (P.apps && P.apps.current === 'causes') P.apps.draw();
 		});
@@ -1677,113 +1621,126 @@
 		if (localOnly(body, 'Applications')) return;
 		if (!lastApps) { C.message(body, 'empty', 'Loading…'); loadApps().catch(function () {}); return; }
 		if (lastApps.error) return C.message(body, 'error', lastApps.error);
-		var box = el('div', 'bus'), summary = [];
+		/* One sheet: every application on every server, a row each. Trouble
+		   says itself in its cell (a state other than ACTIVE, a framework build
+		   other than most on its server, a configuration that differs) and its
+		   rows come first on each server. A server whose metaspace grew past
+		   the line gets one line above the sheet: a restart would free it. */
+		var box = el('div', 'bus');
+		var t = el('table', 'bus__table'), head = el('tr');
+		// the server heads its own rows, as the Servers tab heads a domain's: five columns do not fit a third of the board
+		['application', 'state', 'framework', 'config'].forEach(function (h) { head.appendChild(el('th', '', h)); });
+		t.appendChild(el('thead')).appendChild(head);
+		var tb = t.appendChild(el('tbody'));
 		(lastApps.servers || []).forEach(function (s) {
 			if (state.server && s.server !== state.server) return;
+			if (s.restart) {
+				var grew = s.metaspaceFirstSeen ? Math.round((s.metaspace / s.metaspaceFirstSeen - 1) * 100) : 0;
+				var line = box.appendChild(el('p', 'bus__line bus__line--bad'));
+				line.appendChild(el('span', 'bus__word', 'RESTART RECOMMENDED'));
+				line.appendChild(document.createTextNode(s.server + ' · metaspace ' + mb(s.metaspace) + (grew > 0 ? ', up ' + grew + '%' : '')));
+				line.title = 'Every redeploy loads an application\'s classes again; copies an old deployment still holds are freed only by a restart.';
+			}
 			var apps = (lastApps.apps || []).filter(function (a) { return a.server === s.server; });
 			// The framework most applications on this server were built with; an
 			// application too old to say is a build of its own.
 			var OLD = 'older, unreported', count = {}, usual = null;
 			apps.forEach(function (a) { a.fw = a.framework || OLD; if (!a.framework) return; var r = fwRelease(a.fw); count[r] = (count[r] || 0) + 1; });
 			Object.keys(count).forEach(function (f) { if (!usual || count[f] > count[usual]) usual = f; });
-
-			var line = el('p', 'bus__line' + (s.restart ? ' bus__line--bad' : ''));
-			// a server's own line only when a restart would pay, unless everything is asked for
-			var lineShown = s.restart || statusShowAll;
-			if (!lineShown) line.style.display = 'none';
-			line.appendChild(el('span', 'bus__word', s.restart ? 'RESTART RECOMMENDED' : s.server.toUpperCase()));
-			var grew = s.metaspaceFirstSeen ? Math.round((s.metaspace / s.metaspaceFirstSeen - 1) * 100) : 0;
-			line.appendChild(document.createTextNode((s.restart ? s.server + ' · ' : '')
-				+ (s.metaspace != null ? 'metaspace ' + mb(s.metaspace) + (s.metaspaceMax ? ' (' + Math.round(s.metaspace * 100 / s.metaspaceMax) + '% of ceiling)' : '')
-					+ (grew > 0 ? ', up ' + grew + '%' : '') : '')
-				+ (s.startedAt ? ' · up since ' + dayText(s.startedAt) : '')));
-			line.title = (s.metaspace != null ? 'Metaspace ' + mb(s.metaspace) + (s.metaspaceMax ? ' of a ' + mb(s.metaspaceMax) + ' ceiling' : ', no ceiling set')
-					+ (grew > 0 ? ', up ' + grew + '% from ' + mb(s.metaspaceFirstSeen) : '') + '; ' : '')
-				+ (s.classesLoaded != null ? C.fmt(s.classesLoaded) + ' classes loaded; ' : '')
-				+ (s.startedAt ? 'up since ' + dayText(s.startedAt) + ' ' + clockText(s.startedAt) + '.\n' : '')
-				+ 'Every redeploy loads an application\'s classes again; copies an old deployment still holds are freed only by a restart. Restart recommended past '
-				+ lastApps.growthPercent + '% growth (dashboard settings: metaspaceGrowthPercent)'
-				+ (s.metaspaceMax ? ', or past ' + lastApps.ceilingPercent + '% of the ceiling, where the server stops loading classes (metaspaceCeilingPercent).' : '.');
-			box.appendChild(line);
-			/* The certificate each TLS listener on the server presents. */
-			(lastApps.certificates || []).filter(function (c) { return c.server === s.server; }).forEach(function (c) {
-				var soon = c.daysLeft != null && c.daysLeft <= lastApps.certificateWarningDays;
-				if (!soon && !c.error && !statusShowAll) return;
-				var cl = el('p', 'bus__line' + (soon || c.error ? ' bus__line--bad' : ''));
-				cl.appendChild(el('span', 'bus__word', c.error ? 'UNREADABLE' : c.daysLeft < 0 ? 'EXPIRED' : soon ? 'EXPIRING' : String(c.protocol).toUpperCase()));
-				var cn = /CN=([^,]+)/.exec(c.subject || '');
-				cl.appendChild(document.createTextNode((soon || c.error ? String(c.protocol).toUpperCase() + ' ' : '') + c.address + ' · '
-					+ (c.error ? c.error : (c.daysLeft < 0 ? 'expired ' + -c.daysLeft + ' days ago' : c.daysLeft + ' days left')
-						+ ' (' + (cn ? cn[1] : c.subject) + ')')));
-				cl.title = c.error ? 'The handshake failed; the certificate could not be read.'
-					: 'Subject: ' + c.subject + '\nIssuer: ' + c.issuer + '\nExpires: ' + dayText(c.notAfter)
-					+ '\nRead from the handshake once an hour; raised under Issues at ' + lastApps.certificateWarningDays + ' days.';
-				box.appendChild(cl);
-			});
-			if (!apps.length) return;
-			var t = el('table', 'bus__table'), head = el('tr');
-			['application', 'state', 'framework', 'configuration'].forEach(function (h) { head.appendChild(el('th', '', h)); });
-			t.appendChild(el('thead')).appendChild(head);
-			var tb = t.appendChild(el('tbody'));
-			apps.sort(function (a, b) {
-				var drift = function (x) { return /^differs/.test(x.config || ''); };
-				var ba = a.state !== 'ACTIVE' || a.fw !== usual || drift(a), bb = b.state !== 'ACTIVE' || b.fw !== usual || drift(b);
-				return ba !== bb ? (ba ? -1 : 1) : a.app < b.app ? -1 : 1;
-			});
-			/* Only what needs a look is listed: an application not running as
-			   intended, built differently, or running another configuration.
-			   One stopped on purpose is said on a line of its own; the rest are
-			   counted, and "show all" lists them. */
-			var meant = [], quiet = 0;
+			var look = function (a) {
+				var odd = !!a.framework && fwRelease(a.fw) !== usual, drifted = /^differs/.test(a.config || '');
+				var onPurpose = a.state !== 'ACTIVE' && a.intended && a.intended !== 'ACTIVE';
+				return { odd: odd, drifted: drifted, onPurpose: onPurpose, bad: (a.state !== 'ACTIVE' && !onPurpose) || odd || drifted };
+			};
+			apps.sort(function (a, b) { var x = look(a).bad, y = look(b).bad; return x !== y ? (x ? -1 : 1) : a.app < b.app ? -1 : 1; });
+			if (apps.length) {
+				var sh = tb.appendChild(el('tr', 'apps__server'));
+				var sc = sh.appendChild(el('td', '', s.server));
+				sc.colSpan = 4;
+				var hp = serverPick([s.server]);
+				C.pickRow(sh, hp.on, hp.title, hp.pick);
+			}
 			apps.forEach(function (a) {
-				// a build too old to report its framework cannot be judged, so it is not called different
-				var odd = !!a.framework && fwRelease(a.fw) !== usual, bad = a.state !== 'ACTIVE', drifted = /^differs/.test(a.config || '');
-				if (bad && a.intended && a.intended !== 'ACTIVE') { meant.push(a.app); return; }
-				if (!bad && !odd && !drifted && !statusShowAll) { quiet++; return; }
-				var tr = tb.appendChild(el('tr', bad || odd || drifted ? 'bus__row--bad' : ''));
-				tr.appendChild(el('td', '', a.app));
-				tr.appendChild(el('td', 'bus__nowrap', a.state));
-				tr.appendChild(el('td', 'bus__nowrap', fwShort(a.fw) + (odd ? ' · NOT ' + usual : '')));
-				var unused = /^does not know /.test(a.config || '');
-				tr.appendChild(el('td', 'bus__nowrap', drifted ? 'DIFFERS' : unused ? '1 unused setting' : (a.config || 'n/a')));
-				tr.title = bad ? 'WebLogic has this application ' + a.state + ' here, not ACTIVE: it takes no calls.'
-					: odd ? 'Built with framework ' + fwRelease(a.fw) + ', while most applications on ' + s.server + ' run ' + usual
+				var k = look(a), unused = /^does not know /.test(a.config || '');
+				var tr = tb.appendChild(el('tr', k.bad ? 'bus__row--bad' : ''));
+				// the name stays whole; a long state or framework wraps instead
+				tr.appendChild(el('td', 'bus__nowrap', a.app));
+				tr.appendChild(el('td', '', a.state + (k.onPurpose ? ' · on purpose' : '')));
+				tr.appendChild(el('td', '', fwShort(a.fw) + (k.odd ? ' · NOT ' + usual : '')));
+				tr.appendChild(el('td', 'bus__nowrap', k.drifted ? 'DIFFERS' : unused ? '1 unused setting' : (a.config || 'n/a')));
+				tr.title = k.onPurpose ? 'Stopped on purpose: an admin left it ' + a.state + '. It takes no calls here.'
+					: a.state !== 'ACTIVE' ? 'WebLogic has this application ' + a.state + ' here, not ACTIVE: it takes no calls.'
+					: k.odd ? 'Built with framework ' + fwRelease(a.fw) + ', while most applications on ' + s.server + ' run ' + usual
 						+ ': left out of the last rollout. Rebuild and redeploy it, or undeploy it if unused.'
-					: drifted ? 'It runs another value than the AdminServer\'s file, ' + a.config.replace(/^differs /, '')
+					: k.drifted ? 'It runs another value than the AdminServer\'s file, ' + a.config.replace(/^differs /, '')
 						+ ': a push that failed, a file edited by hand, or no reload. Save the file again in the Configurator.'
-					: unused ? 'The file sets ' + a.config.replace(/^does not know /, '') + ', which this build has no setting for, so it is ignored:'
-						+ ' renamed, removed, or newer than the build. Harmless; delete it from the file to clear this.'
-					: 'Framework ' + a.fw + '. Configuration: ' + (a.config || 'not compared') + '.';
+					: unused ? 'The file sets ' + a.config.replace(/^does not know /, '') + ', which this build has no setting for, so it is ignored.'
+					: 'Framework ' + a.fw + '.';
 				var on = state.app === a.app && state.server === s.server;
 				C.pickRow(tr, on, on ? 'every application again' : a.app + ' on ' + s.server + ': its traffic, issues and calls',
 					function () { choose(on ? { app: null } : { app: a.app, server: s.server }); });
 			});
-			// with its own line hidden, the server's name heads what is listed for it
-			if (!lineShown && tb.children.length) box.appendChild(el('p', 'busd__head', s.server));
-			if (tb.children.length) box.appendChild(t);
-			summary.push({ server: s.server, running: quiet, listed: tb.children.length, stopped: meant });
 		});
-		/* One row a server: what runs as intended, what is stopped on purpose.
-		   Anything that needs a look is listed under it. */
-		if (!statusShowAll && summary.length) {
-			var sumT = el('table', 'bus__table bus__checks'), sh2 = el('tr');
-			['server', 'running', 'stopped on purpose'].forEach(function (h) { sh2.appendChild(el('th', '', h)); });
-			sumT.appendChild(el('thead')).appendChild(sh2);
-			var sb2 = sumT.appendChild(el('tbody'));
-			summary.forEach(function (r) {
-				var tr = sb2.appendChild(el('tr', r.listed ? 'bus__row--bad' : ''));
-				tr.appendChild(el('td', '', r.server));
-				tr.appendChild(el('td', '', C.fmt(r.running) + (r.listed ? ' · ' + r.listed + ' NEED A LOOK' : '')));
-				tr.appendChild(el('td', 'bus__muted', r.stopped.join(', ')));
-				tr.title = C.fmt(r.running) + ' applications ACTIVE, on the usual framework, running the AdminServer\'s configuration.';
-			});
-			box.insertBefore(sumT, box.firstChild);
-		}
-		var top = el('div');
-		showAllLine(top, '');
-		box.appendChild(top.firstChild);
+		if (tb.children.length) box.appendChild(t);
+		else box.appendChild(el('p', 'busd__line', 'No applications reported.'));
 		body.appendChild(box);
 	}
+
+	/* Status › Certificates: a row per server and certificate it presents:
+	   server, certificate (the name it was issued to), issuer, days left.
+	   Read from each TLS listener's handshake once an hour; a server whose
+	   listeners share one certificate is one row. Expired, unreadable, or
+	   inside the warning days is marked; the expiry date is on hover. */
+	function drawCertificates(body) {
+		if (localOnly(body, 'Certificates')) return;
+		if (!lastApps) { C.message(body, 'empty', 'Loading…'); loadApps().catch(function () {}); return; }
+		if (lastApps.error) return C.message(body, 'error', lastApps.error);
+		var rows = [], seen = {};
+		(lastApps.certificates || []).forEach(function (c) {
+			if (state.server && c.server !== state.server) return;
+			var key = c.server + '|' + (c.certificate || (c.error ? 'unreadable:' + c.protocol : c.subject + c.notAfter));
+			if (seen[key]) return;
+			seen[key] = true;
+			rows.push(c);
+		});
+		if (!rows.length) return C.message(body, 'empty', 'No TLS listener found.');
+		rows.sort(function (a, b) {
+			var x = a.daysLeft == null ? -1e9 : a.daysLeft, y = b.daysLeft == null ? -1e9 : b.daysLeft;
+			return x !== y ? x - y : a.server < b.server ? -1 : 1;
+		});
+		var box = el('div', 'bus');
+		var t = el('table', 'bus__table'), head = el('tr');
+		['server', 'certificate', 'issuer', 'days left'].forEach(function (h, i) { head.appendChild(el('th', i === 3 ? 'num' : '', h)); });
+		t.appendChild(el('thead')).appendChild(head);
+		var tb = t.appendChild(el('tbody'));
+		rows.forEach(function (c) {
+			var soon = c.daysLeft != null && c.daysLeft <= lastApps.certificateWarningDays;
+			var cn = /CN=([^,]+)/.exec(c.subject || ''), org = /O=([^,]+)/.exec(c.issuer || ''), icn = /CN=([^,]+)/.exec(c.issuer || '');
+			var tr = tb.appendChild(el('tr', soon || c.error ? 'bus__row--bad' : ''));
+			tr.appendChild(el('td', 'bus__nowrap', c.server));
+			tr.appendChild(el('td', '', c.error ? 'UNREADABLE' : c.name || (cn ? cn[1] : c.subject)));
+			tr.appendChild(el('td', '', c.error ? '' : org ? org[1] : icn ? icn[1] : c.issuer));
+			tr.appendChild(el('td', 'num', c.error ? 'n/a' : c.daysLeft < 0 ? 'EXPIRED' : String(c.daysLeft)));
+			tr.title = c.error ? 'The handshake failed: ' + c.error
+				: 'Expires ' + dayText(c.notAfter) + '\nSubject: ' + c.subject + '\nIssuer: ' + c.issuer;
+			var p = serverPick([c.server]);
+			C.pickRow(tr, p.on, p.title, p.pick);
+		});
+		box.appendChild(t);
+		body.appendChild(box);
+	}
+
+	function certificatesStatus() {
+		if (!lastApps || lastApps.error) return null;
+		var found = [];
+		(lastApps.certificates || []).forEach(function (c) {
+			var what = c.server + ': ' + (c.name || 'certificate');
+			if (c.daysLeft != null && c.daysLeft < 0) found.push({ state: 'down', why: what + ' expired' });
+			else if (c.error || (c.daysLeft != null && c.daysLeft <= lastApps.certificateWarningDays)) found.push({ state: 'warn', why: what + (c.error ? ' unreadable' : ', ' + c.daysLeft + ' days left') });
+		});
+		return verdict(found, true);
+	}
+
 	/* A framework build's release, without when it was built: "3.1.0 dev,
 	   built 2026-11-22T18:51:28Z" is release "3.1.0 dev". Applications rebuilt
 	   one at a time differ in build time and nothing else; a different release
@@ -1801,20 +1758,6 @@
 	function fwShort(f) {
 		var m = /, built (\d{4})-(\d\d)-(\d\d)/.exec(String(f));
 		return fwRelease(f) + (m ? ' · ' + (+m[2]) + '/' + (+m[3]) : '');
-	}
-
-	/* The Status tabs list everything, not only what needs a look: page state,
-	   one switch for every tab. */
-	var statusShowAll = false;
-
-	/* The line that switches a Status tab between what needs a look and
-	   everything; `quiet` says what is fine and not listed. */
-	function showAllLine(box, quiet) {
-		var p = el('p', 'bus__note');
-		if (quiet && !statusShowAll) p.appendChild(document.createTextNode(quiet + ' '));
-		p.appendChild(chooser(statusShowAll ? 'show only what needs a look' : 'show all', statusShowAll ? 'only what needs a look' : 'everything, working or not',
-			function () { statusShowAll = !statusShowAll; P.cluster.draw(); }));
-		box.appendChild(p);
 	}
 
 	/* ── operations ────────────────────────────────────────────────────── */
@@ -2638,7 +2581,7 @@
 			   rig, 2026-11-28: flowroute-east-va read "up" two days after its
 			   style became digest, and engine0's trunks read "up" while
 			   engine0 was shut down. With the range ending now, both are said. */
-			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {}, past = [], quiet = [];
+			var endsNow = rangeEnd() >= Date.now() - 120000, styles = res.styles || {};
 			res.rows.forEach(function (r) {
 				// Registering again with no failure is the gateway restarting, not a flap.
 				var tstate = r[col('state')], failed = r[col('failed')], flapping = failed > 1 || (failed > 0 && r[col('registered')] > 0);
@@ -2659,21 +2602,11 @@
 					note = ' · its style is ' + style + ', which sends no REGISTER'
 						+ (tstate === 'registered' ? '; the last state published was up, and nothing de-registered it' : '');
 				}
-				/* Removed from the settings, or on a server an admin stopped (a crashed one stays): history,
-				   not trouble. Healthy says nothing, so it leaves the table for a
-				   line under it, with each one on hover. */
-				if (word === 'removed' || (off && live && byAdmin(live))) {
-					past.push(r[col('trunk')] + ' on ' + r[col('server')] + ': ' + note.replace(/^ · /, ''));
-					return;
-				}
-				/* A style that sends no REGISTER is a choice, not trouble: the rig's
-				   Flowroute trunks went to digest on 2026-11-26 and filled the
-				   table with four "not registering" rows. A failure before the
-				   change still shows. */
-				if (word === 'not registering' && !flapping) {
-					quiet.push(r[col('trunk')] + ' on ' + r[col('server')] + ': ' + note.replace(/^ · /, ''));
-					return;
-				}
+				/* Every trunk is a row. Removed from the settings, on a server an
+				   admin stopped, or on a style that sends no REGISTER (the rig's
+				   Flowroute trunks since 2026-11-26) is a choice, not trouble: it
+				   says so in its state cell and is not marked. */
+				if (word === 'not registering' && style) word = 'no REGISTER (' + style + ')';
 				/* A trunk opens in Outcomes as its issue does: its facts, the
 				   server's log at its last change, and the gateway's settings. */
 				var ev = { type: 'org.vorpal.blade.trunk.failed', time: r[col('since')], node: r[col('server')], application: 'gateway',
@@ -2695,16 +2628,7 @@
 				tbody.appendChild(row);
 			});
 			if (tbody.children.length) body.appendChild(box);
-			else if (!quiet.length) body.appendChild(el('p', 'busd__line', 'No trunk in use.'));
-			else body.appendChild(el('p', 'busd__line', 'Nothing failing.'));
-			// One line: the panel's "more" line sits on its bottom edge, so two would overprint.
-			var why = [];
-			if (quiet.length) why.push(quiet.length + ' send no REGISTER, by style');
-			if (past.length) why.push(past.length + ' removed, or on a stopped server');
-			if (why.length) {
-				var more = body.appendChild(el('div', 'panel__more', (quiet.length + past.length) + ' more: ' + why.join(' · ')));
-				more.title = quiet.concat(past).join('\n');
-			}
+			else body.appendChild(el('p', 'busd__line', 'No trunk in use.'));
 		});
 	}
 
@@ -2747,63 +2671,35 @@
 				crashed: change === 'server restarted' ? crashAt(server, at) : null });
 		});
 		order.reverse();
-		var out = {
-			columns: [byMinute ? 'time' : 'day', 'what changed'],
-			rows: order.map(function (d) {
-				var parts = [];
-				Object.keys(d.servers).forEach(function (srv) {
-					var n = d.servers[srv], k = d.crashes[srv] || 0;
-					parts.push(k === n ? srv + ' failed, and Node Manager restarted it' + (n > 1 ? ' ' + n + ' times' : '')
-						: srv + ' restarted' + (n > 1 ? ' ' + n + ' times' : '') + (k ? ', ' + k + ' after a failure' : ''));
-				});
-				Object.keys(d.apps).forEach(function (srv) {
-					var apps = d.apps[srv], names = apps.filter(function (a, i) { return apps.indexOf(a) === i; });
-					var times = function (a) { var n = apps.filter(function (b) { return b === a; }).length; return n > 1 ? a + ' ×' + n : a; };
-					parts.push(names.length <= 4 ? names.map(times).join(', ') + ' restarted on ' + srv
-						: apps.length + ' restarts of ' + names.length + ' applications on ' + srv);
-				});
-				if (byMinute) return [dayText(+d.day) + ' ' + clockText(+d.day), parts.concat(d.configs).join(' · ')];
+		/* A row per change: when, what, where, how many times; never several
+		   changes joined in one cell. A day's changes of one kind on one
+		   server (blade-dashboard restarted 32 times) are one row. */
+		var rows = [], details = [], titles = [];
+		order.forEach(function (d) {
+			var when;
+			if (byMinute) when = dayText(+d.day) + ' ' + clockText(+d.day);
+			else {
 				var p = d.day.split('-'), date = new Date(+p[0], +p[1] - 1, +p[2]);
-				return [date.toLocaleDateString([], { weekday: 'short' }) + ' ' + p[1] + '/' + p[2], parts.concat(d.configs).join(' · ')];
-			}),
-			titles: order.map(function (d) {
-				var shown = d.lines.slice(0, 20);
-				return (d.lines.length === 1 ? '1 change' : d.lines.length + ' changes') + ':\n' + shown.join('\n')
-					+ (d.lines.length > shown.length ? '\n… ' + (d.lines.length - shown.length) + ' more' : '');
-			})
-		};
-		// what a row's click shows in Outcomes: its label and every change in it
-		out.details = out.rows.map(function (r, i) { return { label: r[0], entries: order[i].entries }; });
-		return out;
-	}
-
-	/* The onset: when the range's calls began going wrong (the earliest cause
-	   Applications › Causes found), and the change just before it, within the
-	   hour. What did we do?, answered before anyone opens a log. */
-	function onsetLine(body, res) {
-		var causes = D.apps && D.apps['calls.causes'];
-		if (!causes || !causes.rows || !causes.rows.length) return;
-		var first = null, cause = null;
-		causes.rows.forEach(function (r) { if (first == null || r[7] < first) { first = r[7]; cause = r[0]; } });
-		var col = function (n) { return res.columns.indexOf(n); }, before = null;
-		res.rows.forEach(function (r) {
-			var at = r[col('at')];
-			if (at <= first && first - at <= 3600000 && (!before || at > before[col('at')])) before = r;
+				when = date.toLocaleDateString([], { weekday: 'short' }) + ' ' + p[1] + '/' + p[2];
+			}
+			var groups = {}, keys = [];
+			d.entries.forEach(function (en, i) {
+				var what = en.server && en.text.indexOf(en.server + ' ') === 0 ? en.text.slice(en.server.length + 1)
+					: en.server && / on [^ ]+$/.test(en.text) ? en.text.replace(/ on [^ ]+$/, '') : en.text;
+				var k = what + '|' + (en.server || '');
+				if (!groups[k]) { groups[k] = { what: what, server: en.server || '', entries: [], lines: [] }; keys.push(k); }
+				groups[k].entries.push(en);
+				groups[k].lines.push(d.lines[i]);
+			});
+			keys.forEach(function (k) {
+				var g = groups[k];
+				rows.push([when, g.what, g.server, g.entries.length]);
+				details.push({ label: when + ' · ' + g.what + (g.server ? ' on ' + g.server : ''), entries: g.entries });
+				var shown = g.lines.slice(0, 20);
+				titles.push(shown.join('\n') + (g.lines.length > shown.length ? '\n… ' + (g.lines.length - shown.length) + ' more' : ''));
+			});
 		});
-		var p = el('p', 'bus__line' + (before ? ' bus__line--bad' : ''));
-		p.appendChild(el('span', 'bus__word', 'ONSET'));
-		var change = before ? (function (r) {
-			var c = r[col('change')], srv = r[col('server')], what = r[col('what')], file = r[col('file')];
-			return c === 'server restarted' ? (crashAt(srv, r[col('at')]) ? srv + ' failed, and Node Manager restarted it' : srv + ' restarted') : c === 'application restarted' ? what + ' restarted on ' + srv
-				: c === 'config pushed' ? file + ' pushed' : file + ' ' + String(what).split(' · ').reverse().join(' by ');
-		})(before) : null;
-		// A day other than today is said: "9:31 AM" alone, over a month, could be any of thirty.
-		var on = dayText(first) === dayText(Date.now()) ? '' : dayText(first) + ' ';
-		p.appendChild(document.createTextNode('Calls began going wrong at ' + on + clockText(first) + ' (' + causeText(cause) + '). '
-			+ (before ? 'Just before: ' + change + ', ' + Math.round((first - before[col('at')]) / 60000) + ' min earlier.'
-				: 'Nothing changed in the hour before.')));
-		p.title = 'The earliest cause in Applications › Causes, and the newest change at or before it, within an hour.';
-		body.appendChild(p);
+		return { columns: [byMinute ? 'time' : 'day', 'change', 'server', 'times'], rows: rows, titles: titles, details: details };
 	}
 
 	function drawChanges(body) {
@@ -2814,11 +2710,10 @@
 			var span = s && s.from ? s.until - s.from : (s ? 3600000 : rangeEnd() - rangeStart());
 			var t = changeDays(res, span <= 86400000 + 60000);
 			if (!t.rows.length) return C.message(body, 'empty', 'Nothing restarted and no configuration changed in this range.');
-			onsetLine(body, res);
 			// The table draws into a box of its own: it clears what it draws into.
 			var box = el('div', 'panel__fill');
 			body.appendChild(box);
-			fitTable(box, t, { wrap: true, more: span <= 86400000 + 60000 ? 'more' : 'more days', rowPick: function (row) {
+			fitTable(box, t, { wrap: true, rowPick: function (row) {
 				var d = t.details[t.rows.indexOf(row)], on = !!state.change && state.change.label === d.label;
 				return { on: on, title: on ? 'Outcomes again' : 'each change in Outcomes, with its server\'s log', pick: function () { pickChange(on ? null : d); } };
 			} });
@@ -3192,15 +3087,18 @@
 				sub: function () { return isLive() ? 'click one to narrow' : 'peaks in the range'; }, tip: 'Click a server to narrow Traffic and Operations to it',
 				draw: drawServers, status: serversStatus },
 			{ key: 'jdbc', label: 'JDBC', live: true, sub: 'connection pools', draw: drawJdbc, status: jdbcStatus },
-			{ key: 'bus', label: 'Bus', live: true, sub: 'is the data arriving',
-				tip: 'Whether the board can be trusted: how fresh the stored events are, each subscription\'s backlog, and the events the bus parked',
+			{ key: 'bus', label: 'Bus', live: true, sub: 'publishing and subscriptions',
+				tip: 'What the applications publish, each subscription\'s consumer and backlog on each server, and the events the bus parked',
 				draw: drawBus, status: busStatus, fetch: function () { loadBus().catch(function () {}); } },
-			{ key: 'headroom', label: 'Headroom', sub: 'busiest minute against capacity',
-				tip: 'Each server\'s busiest minute in the range (new calls a second, calls held at once, heap, CPU) against what it was measured to carry',
-				draw: drawHeadroom, status: headroomStatus },
+			{ key: 'database', label: 'Database', live: true, sub: 'the analytics database',
+				tip: 'The database every report reads: how fresh, how big, how fast it grows, and by which events',
+				draw: drawDatabase, status: databaseStatus, fetch: function () { loadBus().catch(function () {}); } },
 			{ key: 'apps', label: 'Apps', live: true, sub: 'deployed and current',
-				tip: 'Each application\'s WebLogic state and framework build on each server, and each server\'s metaspace: when a restart would free what redeploys left behind',
-				draw: drawApps, status: appsStatus, fetch: function () { loadApps().catch(function () {}); } }
+				tip: 'Every application on every server: its WebLogic state, framework build and configuration; and a server whose metaspace a restart would free',
+				draw: drawApps, status: appsStatus, fetch: function () { loadApps().catch(function () {}); } },
+			{ key: 'certs', label: 'Certificates', live: true, sub: 'TLS certificates',
+				tip: 'Each certificate the servers present: who issued it, when it expires, and which servers use it',
+				draw: drawCertificates, status: certificatesStatus, fetch: function () { loadApps().catch(function () {}); } }
 		]);
 		P.cluster.showRange = function () {
 			Panel.prototype.showRange.call(this);
@@ -3338,7 +3236,16 @@
 			} },
 			{ key: 'gaps', label: 'Gaps', sub: 'events never sent', tip: 'Lifecycle events each application never sends, over the calls shown', status: gapsStatus, draw: function (body) {
 				guard(D.apps && D.apps['health.coverage'], body, function (res) {
-					fitTable(body, pick(res, ['application', 'calls', 'gaps']), { rowPick: appPick });
+					/* A column per lifecycle event, not the gaps in one cell: its
+					   count, or NEVER where it is owed and never sent (a router owes
+					   no start or answer; a call no one answered owes no answer). */
+					var c = function (k) { return res.columns.indexOf(k); };
+					var cell = function (r, ev) {
+						return new RegExp('never sends ' + (ev === 'ended' ? 'an end' : ev)).test(r[c('gaps')] || '') ? 'NEVER' : r[c(ev)];
+					};
+					fitTable(body, { columns: ['application', 'calls', 'started', 'answered', 'ended'],
+						rows: res.rows.map(function (r) { return [r[c('application')], r[c('calls')], cell(r, 'started'), cell(r, 'answered'), cell(r, 'ended')]; }) },
+						{ rowPick: appPick });
 				});
 			} }
 		]);
@@ -3442,16 +3349,16 @@
 						var shown = rate.rows.filter(function (r) { return +r[1]; });
 						if (!shown.length) return C.message(body, 'empty', 'No call was assessed in this range.');
 						guard(D.calls['highrisk.by-application'], body, function (apps) {
-							var usual = rate.rows[0][5];
-							body.appendChild(el('p', 'busd__line', usual == null ? 'Too few calls per ' + rate.columns[0] + ' for a usual share.' : 'Usual share: ' + usual + '%.'));
-							// a few applications, drawn whole; the hours below take the rest of the room
+							// the applications, drawn whole; the hours below take the rest of the room
 							C.table(body.appendChild(el('div')), { columns: ['application', 'calls', 'watched', 'share %', 'raised most by'],
 								rows: apps.rows.map(function (r) { return [r[0], r[1], r[2], r[3], r[4] || '']; }) }, { rowPick: function (row) {
 									return { on: state.app === row[0], title: 'Calls narrowed to ' + row[0], pick: function () { choose({ app: state.app === row[0] ? null : row[0] }); } };
-								}, limit: 6 });
+								} });
 							var col = rate.columns[0];
-							fitTable(body.appendChild(el('div', 'panel__fill')), { columns: [col, 'calls', 'share %', 'jump'],
-								rows: shown.slice().reverse().map(function (r) { return [stampText(r[0]), r[1], r[4], r[6] === 'yes' ? 'jump, usual ' + r[5] + '%' : '']; }) });
+							/* The usual share is a column, not a sentence above the sheet
+							   (n/a with too few calls to say); a jump is said in its share. */
+							fitTable(body.appendChild(el('div', 'panel__fill')), { columns: [col, 'calls', 'share %', 'usual %'],
+								rows: shown.slice().reverse().map(function (r) { return [stampText(r[0]), r[1], r[6] === 'yes' ? r[4] + ' · JUMP' : r[4], r[5] == null ? 'n/a' : r[5]]; }) });
 						});
 					});
 				} }
@@ -3572,7 +3479,7 @@
 				var word = w.toLowerCase().replace(/_/g, ' ').replace(/^shutdown/, 'shut down');
 				(byState[word] = byState[word] || []).push(n.server);
 				/* Shut down is a choice, and so is anything an admin asked for
-				   (stateWord says "(ADMIN)"); anything else not running is not. */
+				   (byAdmin); anything else not running is not. */
 				if (w !== 'SHUTDOWN' && !byAdmin(n)) trouble = true;
 			}
 		});
@@ -3740,11 +3647,11 @@
 	var live = function () {
 		loadHealth().catch(function () {}); loadOps().catch(function () {}); loadNow().catch(function () {});
 		if (P.traffic.current === 'network') loadNetwork().catch(function () {});
-		if (P.cluster.current === 'bus') loadBus().catch(function () {});
-		if (P.cluster.current === 'apps') loadApps().catch(function () {});
+		if (P.cluster.current === 'bus' || P.cluster.current === 'database') loadBus().catch(function () {});
+		if (P.cluster.current === 'apps' || P.cluster.current === 'certs') loadApps().catch(function () {});
 		// the other tabs' marks: read twice a minute whatever tab is showing
-		if (P.cluster.current !== 'bus' && Date.now() - statusReadAt.bus > 30000) { statusReadAt.bus = Date.now(); loadBus().then(function () { P.cluster.markTabs(); }, function () {}); }
-		if (P.cluster.current !== 'apps' && Date.now() - statusReadAt.apps > 30000) { statusReadAt.apps = Date.now(); loadApps().then(function () { P.cluster.markTabs(); }, function () {}); }
+		if (P.cluster.current !== 'bus' && P.cluster.current !== 'database' && Date.now() - statusReadAt.bus > 30000) { statusReadAt.bus = Date.now(); loadBus().then(function () { P.cluster.markTabs(); }, function () {}); }
+		if (P.cluster.current !== 'apps' && P.cluster.current !== 'certs' && Date.now() - statusReadAt.apps > 30000) { statusReadAt.apps = Date.now(); loadApps().then(function () { P.cluster.markTabs(); }, function () {}); }
 		if (P.traffic.current !== 'network' && Date.now() - statusReadAt.network > 30000) { statusReadAt.network = Date.now(); loadNetwork().then(function () { P.traffic.markTabs(); }, function () {}); }
 	};
 	getJson('settings').catch(function () { return null; }).then(function (cfg) {
