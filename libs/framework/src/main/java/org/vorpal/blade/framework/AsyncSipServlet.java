@@ -1279,6 +1279,10 @@ public abstract class AsyncSipServlet extends SipServlet
 				}
 				appSession.addIndexKey(rr.key);
 
+				// Kept on the call as well, so its callStarted event carries every
+				// key its selectors found ([Analytics#recordSessionKey]).
+				Analytics.recordSessionKey(appSession, selector.getId(), rr.key);
+
 				// Publish the index key so the call can be found afterwards by
 				// something other than its Vorpal-ID. Naturally idempotent on a
 				// retransmission: the correlator, the selector id and the matched

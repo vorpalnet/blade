@@ -141,6 +141,18 @@ public final class AnalyticsEventMapper {
 	public static CloudEvent callEvent(String source, String eventName, Long vorpalId, Date created, Date occurredAt,
 			String appName, String domain, String server, Date appStarted,
 			java.util.Map<String, String> attributes) {
+		return callEvent(source, eventName, vorpalId, created, occurredAt, appName, domain, server, appStarted,
+				attributes, null);
+	}
+
+	/// [#callEvent], with the call's session keys as one `keys` object beside
+	/// the attributes (`"keys": {"caller": "demo"}`): what the application's
+	/// session selectors found, the values the call can be found by. Apart, so
+	/// an attribute and a key of the same name both reach the wire. Absent when
+	/// there are none.
+	public static CloudEvent callEvent(String source, String eventName, Long vorpalId, Date created, Date occurredAt,
+			String appName, String domain, String server, Date appStarted,
+			java.util.Map<String, String> attributes, java.util.Map<String, String> keys) {
 
 		String type = BladeEventTypes.forEventName(eventName);
 		ObjectNode fields = MAPPER.createObjectNode();
@@ -151,6 +163,14 @@ public final class AnalyticsEventMapper {
 			for (java.util.Map.Entry<String, String> entry : attributes.entrySet()) {
 				if (entry.getKey() != null) {
 					fields.put(entry.getKey(), entry.getValue());
+				}
+			}
+		}
+		if (keys != null && !keys.isEmpty()) {
+			ObjectNode k = fields.putObject("keys");
+			for (java.util.Map.Entry<String, String> entry : keys.entrySet()) {
+				if (entry.getKey() != null) {
+					k.put(entry.getKey(), entry.getValue());
 				}
 			}
 		}

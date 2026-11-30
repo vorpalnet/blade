@@ -43,6 +43,13 @@ public class AnalyticsEvent implements Serializable {
 	/// selectors matched them — origin first, then destination. A consumer must
 	/// not depend on that, but a human reading a log line benefits from it.
 	private final Map<String, String> attributes = new LinkedHashMap<>();
+
+	/// The call's session keys, by selector id: what the application's
+	/// `session.sessionSelectors` found on the initial request. Apart from the
+	/// attributes, so an index key and an event attribute of the same name
+	/// (the sample's `caller`) never shadow each other. Only a `callStarted`
+	/// carries them.
+	private final Map<String, String> keys = new LinkedHashMap<>();
 	private CallScope scope = CallScope.NONE;
 
 	/// @param name          the analytics event name, e.g. `callStarted`
@@ -88,6 +95,20 @@ public class AnalyticsEvent implements Serializable {
 		return this;
 	}
 
+	/// Attach one of the call's session keys (see [#getKeys]).
+	public AnalyticsEvent addKey(String name, String value) {
+		if (name != null && value != null) {
+			keys.put(name, value);
+		}
+		return this;
+	}
+
+	/// The call's session keys, by selector id; empty for every event but a
+	/// `callStarted` whose application has selectors that matched.
+	public Map<String, String> getKeys() {
+		return Collections.unmodifiableMap(keys);
+	}
+
 	/// The analytics event name — `callStarted`, or whatever an operator named it
 	/// in `analytics.events`.
 	public String getName() {
@@ -127,7 +148,7 @@ public class AnalyticsEvent implements Serializable {
 	/// name in the payload.
 	public CloudEvent toCloudEvent(String source, String appName, String domain, String server, Date appStartedAt) {
 		return AnalyticsEventMapper.scoped(AnalyticsEventMapper.callEvent(source, name, vorpalId, callStartedAt,
-				occurredAt, appName, domain, server, appStartedAt, attributes), scope);
+				occurredAt, appName, domain, server, appStartedAt, attributes, keys), scope);
 	}
 
 	/// The call's tenant and department when the event was created; stamped on

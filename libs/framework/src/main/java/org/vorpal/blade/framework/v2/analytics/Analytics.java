@@ -93,7 +93,50 @@ public class Analytics implements Serializable {
 		AnalyticsEvent event = new AnalyticsEvent(eventName, getVorpalId(appSession), getCallStartedAt(appSession));
 		event.setScope(CallScope.of(appSession));
 		applyOrigin(event, selectorsFor(eventName), message);
+		if (CALL_STARTED.equals(eventName)) {
+			addSessionKeys(event, appSession);
+		}
 		return event;
+	}
+
+	private static final String CALL_STARTED = "callStarted";
+
+	/// The application-session attribute holding the call's session keys, by
+	/// selector id, in the order its selectors found them.
+	public static final String SESSION_KEYS = "blade.sessionKeys";
+
+	/// Keep a session key on the call: what one of the application's
+	/// `session.sessionSelectors` found on the initial request, named by the
+	/// selector's id. [#createEvent] adds them to the call's `callStarted` (its
+	/// `keys` object), so
+	/// the first event of a call names everything it can be found by. The map
+	/// is set again after each change, so the container replicates it.
+	@SuppressWarnings("unchecked")
+	public static void recordSessionKey(SipApplicationSession appSession, String name, String value) {
+		if (appSession == null || name == null || value == null) {
+			return;
+		}
+		Object held = appSession.getAttribute(SESSION_KEYS);
+		java.util.LinkedHashMap<String, String> keys = held instanceof java.util.LinkedHashMap
+				? (java.util.LinkedHashMap<String, String>) held
+				: new java.util.LinkedHashMap<>();
+		keys.put(name, value);
+		appSession.setAttribute(SESSION_KEYS, keys);
+	}
+
+	/// The call's session keys on its `callStarted`, in their own `keys`
+	/// object ([AnalyticsEvent#addKey]): apart from the attributes, so the
+	/// sample's `callStarted` attribute `caller` and a selector named `caller`
+	/// both arrive (rig 2026-11-30: the attribute had shadowed the key).
+	@SuppressWarnings("unchecked")
+	private static void addSessionKeys(AnalyticsEvent event, SipApplicationSession appSession) {
+		Object held = appSession == null ? null : appSession.getAttribute(SESSION_KEYS);
+		if (!(held instanceof Map)) {
+			return;
+		}
+		for (Map.Entry<String, String> key : ((Map<String, String>) held).entrySet()) {
+			event.addKey(key.getKey(), key.getValue());
+		}
 	}
 
 	public AnalyticsEvent createEvent(String eventName, SipServletContextEvent context) {

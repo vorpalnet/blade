@@ -36,7 +36,6 @@ import java.util.List;
 
 import org.vorpal.blade.framework.AsyncSipServlet;
 import org.vorpal.blade.framework.v2.analytics.Analytics;
-import org.vorpal.blade.framework.v2.analytics.AnalyticsB2buaSample;
 import org.vorpal.blade.framework.Callflow;
 import org.vorpal.blade.framework.v2.logging.LogParameters;
 import org.vorpal.blade.framework.v2.logging.LogParametersDefault;
@@ -452,7 +451,13 @@ public class Settings<T> implements SettingsMXBean {
 			lp = (lp != null) ? lp : new LogParametersDefault();
 			SettingsManager.setLogParameters(lp);
 
-			an = (an != null) ? an : new AnalyticsB2buaSample();
+			// No analytics section, no attributes: the same default the start gives
+			// (SettingsManager), so an application publishes what its configuration
+			// names whether it last started or last reloaded. This default was the
+			// B2BUA sample, so gateway's callStarted carried caller, callee, ani,
+			// did and requestUri after a configuration push and nothing after a
+			// redeploy (rig, 2026-11-30).
+			an = (an != null) ? an : new Analytics();
 			SettingsManager.setAnalytics(an);
 
 			// The events block was the one member of this set that reload did
