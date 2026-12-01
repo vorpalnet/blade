@@ -75,7 +75,7 @@ Everything below is how the installer delivers those five properties.
     and the apply aborts. **Patching requires JDK 21** — `install.sh` runs `opatch`
     under the runtime JDK for exactly this reason.
   - **Build JDK** — **23 or newer** (25 is fine). BLADE source uses Java 23+
-    Markdown Javadoc, so `./build.sh` needs it. Bytecode still targets Java 11.
+    Markdown Javadoc, so `./build.sh` needs it. Bytecode targets the OCCAS runtime's Java.
 
   `install.sh` fetches and links both (`<java.dir>/current` = runtime,
   `<java.dir>/build` = build), so you rarely set `JAVA_HOME` by hand.

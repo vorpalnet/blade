@@ -24,10 +24,12 @@
 	<properties>
 		<revision>3.1.0</revision>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-		<blade.java.version>11</blade.java.version>
+		<!-- No blade.java.version default: the bytecode target follows the installed
+		     OCCAS. build.sh reads it from build-profiles/platforms/occas-<ver>.conf
+		     (8.1 -> 11, 8.3 -> 21) and passes -Dblade.java.version. A bare mvn run
+		     must pass it too; the enforcer rule below fails the build without it. -->
 		<blade.weblogic.version>14.1.1</blade.weblogic.version>
 		<blade.occas.version>8.1</blade.occas.version>
-		<maven.compiler.release>${blade.java.version}</maven.compiler.release>
 		<build.number>0</build.number>
 		<!-- ==================================================================
 		     DEV vs PROD app versioning.
@@ -596,6 +598,27 @@
 			</plugins>
 		</pluginManagement>
 		<plugins>
+			<!-- No Java target, no build: without blade.java.version the compiler
+			     plugin drops <release> and quietly emits Java 8 bytecode. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<version>3.5.0</version>
+				<executions>
+					<execution>
+						<id>require-java-target</id>
+						<goals><goal>enforce</goal></goals>
+						<configuration>
+							<rules>
+								<requireProperty>
+									<property>blade.java.version</property>
+									<message>No Java target. Build with ./build.sh (it reads the target for the OCCAS at $MW_HOME), or pass -Dblade.java.version=11 (OCCAS 8.1) / 21 (OCCAS 8.3).</message>
+								</requireProperty>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>flatten-maven-plugin</artifactId>

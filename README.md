@@ -227,32 +227,32 @@ A build is the **whole shippable set** — no module to pick, just a mode:
 ./build.sh                # dev build → flat dist/  (--prod → dist/<rev>-<build>/)
 ```
 
-To iterate on one module, run Maven directly (`./mvnw -pl services/hold package`).
+To iterate on one module, run Maven directly (`./mvnw -pl services/hold package -Dblade.java.version=11`).
 See **[Building](#building)** below. (Clean only: `./build.sh clean`.)
 
 ### Building Individual Modules
 
-To build a single module without rebuilding the entire project, use `./mvnw -pl <module-path> package`. If the module depends on the framework library, install it first:
+To build a single module without rebuilding the entire project, use `./mvnw -pl <module-path> package -Dblade.java.version=<target>` (11 for OCCAS 8.1, 21 for 8.3). If the module depends on the framework library, install it first:
 
 ```bash
 # install framework JAR to local Maven repo (needed if framework code has changed)
-./mvnw -pl libs/framework install
+./mvnw -pl libs/framework install -Dblade.java.version=11
 
 # then build the individual module
-./mvnw -pl admin/configurator package
-./mvnw -pl services/irouter package
-./mvnw -pl test/test-b2bua package
+./mvnw -pl admin/configurator package -Dblade.java.version=11
+./mvnw -pl services/irouter package -Dblade.java.version=11
+./mvnw -pl test/test-b2bua package -Dblade.java.version=11
 ```
 
 If the framework hasn't changed since your last full build, you can skip the install step and just build the module directly.
 
 Two things `./mvnw -pl` does **not** do, because it bypasses `build.sh` entirely:
 
-- **It doesn't read the platform profile.** The bytecode target falls back to the parent POM's
-  `blade.java.version` default of `11` (`pom.xml`), whatever `$MW_HOME` points at. Java 11
-  classes run fine on a newer JRE, so this is harmless by itself — but it leaves `target/`
-  holding a mix of targets, and the next non-clean `./build.sh` ships that mix as-is. To match a
-  platform, pass it: `./mvnw -pl admin/flow package -Dblade.java.version=21`.
+- **It doesn't read the platform profile.** The parent POM has no default bytecode target,
+  because the target depends on the OCCAS installed, so a bare `-pl` build fails until you pass
+  one: `./mvnw -pl admin/flow package -Dblade.java.version=11` (OCCAS 8.1) or `=21` (8.3).
+  Passing a different target than the last `./build.sh` leaves `target/` holding a mix, and the
+  next non-clean `./build.sh` ships that mix as-is.
 - **It doesn't update `dist/`.** Only `./build.sh` copies artifacts there and regenerates
   `DEPLOYMENT.txt`. Deploy scripts read `dist/`, so a `-pl` build is for compiling and testing,
   not for producing something to deploy.
@@ -422,7 +422,7 @@ unzip -p /tmp/f.war WEB-INF/classes/org/vorpal/blade/applications/console/mxgrap
 Javadocs are generated **automatically** whenever the build JDK is **23 or newer** — BLADE's
 source uses Java 23+ Markdown `///` doc comments ([JEP 467](https://openjdk.org/jeps/467)), so
 the javadoc tool has to come from a JDK that understands them. This is independent of the
-bytecode target: docs generate on JDK 23+ while `--release` still compiles to Java 11.
+bytecode target: docs generate on JDK 23+ while `--release` still compiles to the platform's Java.
 
 **Javadoc keys off the mode.** It is the slow part (the javadoc WAR is ~150 MB), so a
 `--prod` release builds it and a `dev` build **skips** it — no `--no-javadoc` flag, just

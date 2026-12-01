@@ -102,7 +102,7 @@
 #   module has generated its apidocs, a prod build does it in a final pass (see the
 #   JAVADOC_ON block), so the WAR is complete regardless of reactor order. BLADE's
 #   ///-Markdown doc comments (JEP 467) need the javadoc tool from a JDK >= 23; on
-#   an older build JDK the docs are dropped with a warning (bytecode still Java 11).
+#   an older build JDK the docs are dropped with a warning (the bytecode is unaffected).
 #
 # ============================================================================
 
@@ -1292,7 +1292,7 @@ print_build_info() {
     echo "Platform:      ${PLATFORM} (${PLATFORM_SOURCE})"
     echo "Build number:  ${BUILD_NUM}"
     echo "Build JDK:     ${BUILD_JDK_VERSION:-unknown} (${BUILD_JDK_SOURCE})"
-    echo "Target:        Java ${JAVA_VERSION:-11} bytecode (--release ${JAVA_VERSION:-11})"
+    echo "Target:        Java ${JAVA_VERSION} bytecode (--release ${JAVA_VERSION})"
     echo "Javadocs:      ${JAVADOC_STATUS}"
     echo "WebLogic:      ${WL_VERSION:-14.1.1 (default)}"
     echo "OCCAS:         ${OCCAS_VERSION:-8.1 (default)}"
@@ -1312,7 +1312,7 @@ fi
 if [ "$JAVADOC_OLD_JDK" = true ]; then
     echo "WARNING: skipping Javadoc generation — the javadoc tool needs a JDK ${JAVADOC_MIN_JDK}+"
     echo "         for BLADE's Markdown '///' doc comments (JEP 467); build JDK is ${BUILD_JDK_MAJOR:-unknown}."
-    echo "         This affects the docs only — bytecode still targets Java ${JAVA_VERSION:-11} (--release ${JAVA_VERSION:-11})."
+    echo "         This affects the docs only — bytecode still targets Java ${JAVA_VERSION} (--release ${JAVA_VERSION})."
     echo "         Point JAVA_HOME at a JDK ${JAVADOC_MIN_JDK}+ to build docs, or use a profile without javadoc."
 fi
 echo "Modules: ${INCLUDED_COUNT} of ${TOTAL_COUNT}"

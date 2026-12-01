@@ -22,7 +22,7 @@ blade tag and runs exactly this); `--apps=a,b` and `--no-ears` trim a dev
 loop; `--edit` opens a checkbox tree that writes `./build.conf` (gitignored,
 personal — picked up automatically by later builds; a team can check in a named
 file and pass `--conf=`). To iterate on a single module, run Maven directly
-(`./mvnw -pl services/hold package`).
+(`./mvnw -pl services/hold package -Dblade.java.version=11`, 21 for OCCAS 8.3).
 
 ---
 
@@ -30,7 +30,8 @@ file and pass `--conf=`). To iterate on a single module, run Maven directly
 
 - **Build JDK 23 or newer.** BLADE's Javadoc uses Java 23+ `///` Markdown doc
   comments (JEP 467), so the javadoc tool needs 23+ (25 works). Bytecode targets
-  Java 11 — a build JDK newer than the runtime target is expected.
+  the OCCAS platform's Java (11 for 8.1, 21 for 8.3), so a build JDK newer than
+  the runtime target is expected.
 - **The OCCAS JARs in your local Maven repo.** `./bootstrap.sh <occas-home>`
   installs them into `~/.m2`; `build.sh` runs it for you from `$MW_HOME` when they
   are missing.
@@ -132,7 +133,7 @@ in the admin EAR. It is the slow part, so it is **built for a `--prod` release**
 **skipped in `dev`** for a fast loop. Because it must run after every module has
 generated its apidocs, a prod build does it in a final pass, so the docs are
 complete regardless of reactor order. On a build JDK older than 23 the docs are
-dropped with a warning (bytecode still targets Java 11).
+dropped with a warning (the bytecode is unaffected).
 
 ---
 
@@ -152,8 +153,9 @@ So **any platform switch requires `clean`**:
 
 The header's `Target: Java 11 bytecode` describes what the run *compiles*, not
 necessarily every class the WARs *ship*. And `./mvnw -pl <module>` bypasses
-`build.sh` entirely — it reads no platform conf (so it uses the parent POM's
-default target), updates no `dist/`, and never cleans. Build through `build.sh`.
+`build.sh` entirely: it reads no platform conf, so it fails unless you pass
+`-Dblade.java.version`, and it updates no `dist/` and never cleans. Build through
+`build.sh`.
 
 ---
 
