@@ -22,8 +22,8 @@ class JdbcConnectorQueryTest {
 	@Test
 	void barePlaceholdersBindInOrder() {
 		PreparedQuery q = PreparedQuery.compile(
-				"SELECT 'block' AS listed FROM spam WHERE tn = ${ani} AND expires_at > ${now:yyyy-MM-dd}");
-		assertEquals("SELECT 'block' AS listed FROM spam WHERE tn = ? AND expires_at > ?", q.sql);
+				"SELECT 'block' AS listed FROM spam WHERE tn = ${ani} AND expires > ${now:yyyy-MM-dd}");
+		assertEquals("SELECT 'block' AS listed FROM spam WHERE tn = ? AND expires > ?", q.sql);
 		assertEquals(Arrays.asList("ani", "now:yyyy-MM-dd"), q.placeholders);
 	}
 
@@ -53,7 +53,7 @@ class JdbcConnectorQueryTest {
 	@Test
 	void placeholderInACommentIsNotBound() {
 		PreparedQuery q = PreparedQuery.compile("-- ${ani} is bound as a parameter\n"
-				+ "SELECT 'block' AS listed FROM spam_numbers WHERE tn = ${ani} AND expires_at > CURRENT_TIMESTAMP");
+				+ "SELECT 'block' AS listed FROM spam_numbers WHERE tn = ${ani} AND expires > CURRENT_TIMESTAMP");
 		assertEquals(Arrays.asList("ani"), q.placeholders);
 	}
 

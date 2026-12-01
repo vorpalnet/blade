@@ -27,6 +27,42 @@ router) is listed at the end. See [UPGRADING.md](UPGRADING.md).
 - **`update.sh` is now `patch.sh`** (and `UPDATING.md` is `PATCHING.md`): it patches the
   OCCAS binaries, and "update" beside "upgrade" said the same thing twice.
 
+### Call Blocking: block-list API, allowed numbers, one lookup
+
+The block list has one writer, `BlockList` (framework, `v3.block`), shared by the agent
+console, Fraud Detection and a new REST API in proxy-block.
+
+- **REST API** at `/proxy-block/api/v1/{numbers|sources|allowed}[/{key}]`: list, read, add or
+  replace (`PUT`), remove (`DELETE`). HTTP Basic, `Admin` or `Operator`, reads included. Each
+  change is marked `api:<user>` and published as `blockListChanged` on the event bus.
+- **Allowed numbers in the database:** `allowed_numbers` (migration 009), checked before any block.
+- **Permanent entries:** `expires` may be empty (migration 010, which also renames the block
+  tables' `expires_at` and `marked_at` to `expires` and `marked`, as the schema names its other
+  times). The agent console and Fraud
+  Detection still always set an expiry.
+- **One query per call:** `_templates/block-list.sql` reads all three tables, allowed first. A
+  domain that already has `spam-numbers.sql` or `blocked-sources.sql` keeps its old copies,
+  which name the old columns and fail after migration 010 (the circuit breaker then passes
+  calls unscreened); copy the new ones over.
+- The agent console now writes expiry times in UTC, as the tables keep them; it used the
+  server's own zone.
+
+### Call Blocking: signed indicator feeds, outbound toll-fraud screening
+
+- **Feeds:** a new `feed` pipeline connector matches the source address, caller, dialed number
+  and User-Agent against signed indicator packs in `_templates/feeds/`, in memory, and writes
+  `${feed}` (the category), `${feed.confidence}`, `${feed.kind}`, `${feed.value}` and
+  `${feed.pack}`. Packs are signed with ECDSA P-256 and load only from keys in `trustedKeys`.
+  The format, verifier and matcher are in the framework (`v3.block`).
+- **FeedTool** (framework JAR): `keygen`, `sign`, `verify`, and `fetch`, which verifies a pack
+  over HTTPS, refuses an older version, and writes it for the template push.
+- **Sample:** the feed runs in shadow (`feedBlocking` false), tagging matches
+  `X-Call-Screen: watch;reason=feed-<category>`. Switched on, it declines a dialed toll-fraud
+  destination and tarpits or challenges other matches by confidence. The sample also reads
+  `${source}`, `${userAgent}`, and `${caller}` and `${dialed}` in international form.
+- **REST:** `GET /proxy-block/api/v1/check` says why a call is blocked; `GET .../feeds` lists
+  the packs in use, refused ones with the reason, and the calls each matched.
+
 ### Admin sign-in: the session cookie is JSESSIONID
 
 The admin applications keep their shared sign-in in WebLogic's `JSESSIONID` cookie (path `/`),

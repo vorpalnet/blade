@@ -15,4 +15,15 @@
 		<wls:url-rewriting-enabled>false</wls:url-rewriting-enabled>
 	</wls:session-descriptor>
 
+	<!-- The block-list API's roles map to realm groups of the same name, as every
+	     admin app does. Without these the role names match nothing and the
+	     constraint rejects everyone. -->
+	<wls:security-role-assignment>
+		<wls:role-name>Admin</wls:role-name>
+		<wls:externally-defined/>
+	</wls:security-role-assignment>
+	<wls:security-role-assignment>
+		<wls:role-name>Operator</wls:role-name>
+		<wls:externally-defined/>
+	</wls:security-role-assignment>
 </wls:weblogic-web-app>

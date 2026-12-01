@@ -4,8 +4,10 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -14,6 +16,8 @@ import java.util.logging.Logger;
 import javax.naming.InitialContext;
 import javax.sql.DataSource;
 
+import org.vorpal.blade.framework.v3.block.BlockEntry;
+import org.vorpal.blade.framework.v3.block.BlockList;
 import org.vorpal.blade.framework.v3.jdbc.Dialect;
 
 /// Read/write access to the BLADE call catalog for the console.
@@ -322,45 +326,24 @@ public final class Catalog {
 	}
 
 	/// Add a number to the block list proxy-block reads, with a treatment and an
-	/// expiry (numbers rotate, so blocks expire). The table is the analytics
-	/// schema's `spam_numbers` (migration `004-block-list`), which proxy-block
-	/// reads. A number already on the list is updated instead: the
-	/// newer treatment and reason win and the expiry restarts, so a second agent
-	/// blocking the same caller extends the block rather than bouncing off the
-	/// primary key. Returns true when a row was written, false (logged) on any
-	/// failure.
+	/// expiry (numbers rotate, so blocks expire), through the framework's
+	/// [BlockList]. A number already on the list is overwritten: the newer
+	/// treatment and reason win and the expiry restarts, so a second agent
+	/// blocking the same caller extends the block. Returns true when a row was
+	/// written, false (logged) on any failure.
 	public boolean blockNumber(String tn, String treatment, String reason, String markedBy, int expiryDays) {
-		if (!enabled() || tn == null || tn.isBlank()) {
+		BlockList list = new BlockList(BlockList.Kind.NUMBER, spamTable);
+		String key = list.key(tn);
+		if (!enabled() || key == null) {
 			return false;
 		}
-		String insert = "INSERT INTO " + spamTable + " (tn, treatment, reason, marked_by, expires_at) "
-				+ "VALUES (?, ?, ?, ?, ?)";
-		String update = "UPDATE " + spamTable + " SET treatment = ?, reason = ?, marked_by = ?, expires_at = ?"
-				+ " WHERE tn = ?";
 		try {
 			DataSource ds = (DataSource) new InitialContext().lookup(dataSource);
-			Timestamp expiry = new Timestamp(
-					System.currentTimeMillis() + (long) Math.max(1, expiryDays) * 86_400_000L);
+			Instant now = Instant.now();
 			try (Connection c = ds.getConnection()) {
-				try (PreparedStatement ps = c.prepareStatement(update)) {
-					ps.setString(1, treatment);
-					ps.setString(2, reason);
-					ps.setString(3, markedBy);
-					ps.setTimestamp(4, expiry);
-					ps.setString(5, tn);
-					if (ps.executeUpdate() > 0) {
-						return true;
-					}
-				}
-				try (PreparedStatement ps = c.prepareStatement(insert)) {
-					ps.setString(1, tn);
-					ps.setString(2, treatment);
-					ps.setString(3, reason);
-					ps.setString(4, markedBy);
-					ps.setTimestamp(5, expiry);
-					ps.executeUpdate();
-					return true;
-				}
+				list.put(c, new BlockEntry(key, treatment, reason, null, markedBy, now,
+						now.plus(Math.max(1, expiryDays), ChronoUnit.DAYS)));
+				return true;
 			}
 		} catch (Exception e) {
 			AgentConsoleRegistry.log("agent: could not block " + tn + ": " + e

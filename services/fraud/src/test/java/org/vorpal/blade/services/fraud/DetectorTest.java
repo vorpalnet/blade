@@ -41,8 +41,8 @@ class DetectorTest {
 			// As services/analytics/sql/migrations/008-blocked-sources.MySQL.sql.
 			s.execute("CREATE TABLE blocked_sources (address VARCHAR(45) NOT NULL PRIMARY KEY,"
 					+ " treatment VARCHAR(16) DEFAULT 'decline' NOT NULL, reason VARCHAR(64), detail VARCHAR(256),"
-					+ " marked_by VARCHAR(64), marked_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,"
-					+ " expires_at TIMESTAMP(3) NOT NULL)");
+					+ " marked_by VARCHAR(64), marked TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP NOT NULL,"
+					+ " expires TIMESTAMP(3) NOT NULL)");
 			s.execute("INSERT INTO applications VALUES (1, 'honeypot')");
 			s.execute("INSERT INTO applications VALUES (2, 'gateway')");
 		}
@@ -65,7 +65,7 @@ class DetectorTest {
 			ps.setLong(1, app);
 			ps.setLong(2, session);
 			ps.setString(3, type);
-			ps.setTimestamp(4, BlockList.utc(at));
+			ps.setTimestamp(4, utc(at));
 			ps.setString(5, payload);
 			ps.executeUpdate();
 		}
@@ -87,9 +87,9 @@ class DetectorTest {
 
 	private String treatmentOf(String address) throws Exception {
 		try (Connection c = ds.getConnection(); PreparedStatement ps = c.prepareStatement(
-				"SELECT treatment, reason FROM blocked_sources WHERE address = ? AND expires_at > ?")) {
+				"SELECT treatment, reason FROM blocked_sources WHERE address = ? AND expires > ?")) {
 			ps.setString(1, address);
-			ps.setTimestamp(2, BlockList.utc(NOW));
+			ps.setTimestamp(2, utc(NOW));
 			try (ResultSet rs = ps.executeQuery()) {
 				return rs.next() ? rs.getString(1) + " " + rs.getString(2) : null;
 			}
@@ -116,7 +116,7 @@ class DetectorTest {
 	void anExpiredEntryIsTakenOverAndAnnouncedAgain() throws Exception {
 		probe(1, "203.0.113.51", 30);
 		try (Connection c = ds.getConnection(); Statement s = c.createStatement()) {
-			s.execute("INSERT INTO blocked_sources (address, treatment, reason, marked_by, expires_at)"
+			s.execute("INSERT INTO blocked_sources (address, treatment, reason, marked_by, expires)"
 					+ " VALUES ('203.0.113.51', 'tarpit', 'old', 'agent', TIMESTAMP '2026-11-01 00:00:00')");
 		}
 		assertEquals(1, detector().pass(settings(), ds, NOW).size());
@@ -151,5 +151,9 @@ class DetectorTest {
 		assertEquals(null, treatmentOf("203.0.113.54"));
 		assertTrue(d.pass(report, ds, NOW.plusSeconds(300)).isEmpty()); // reported once
 		assertFalse(announced.isEmpty());
+	}
+
+	private static java.sql.Timestamp utc(Instant instant) {
+		return java.sql.Timestamp.valueOf(instant.atOffset(java.time.ZoneOffset.UTC).toLocalDateTime());
 	}
 }

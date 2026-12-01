@@ -4,13 +4,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyPair;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.vorpal.blade.framework.v3.block.FeedPack;
+import org.vorpal.blade.framework.v3.block.Feeds;
 import org.vorpal.blade.framework.v3.configuration.MemoryContext;
 import org.vorpal.blade.framework.v3.configuration.connectors.Connector;
+import org.vorpal.blade.framework.v3.configuration.connectors.FeedConnector;
 import org.vorpal.blade.framework.v3.configuration.connectors.SipConnector;
 import org.vorpal.blade.framework.v3.configuration.routing.ConditionalHeader;
 import org.vorpal.blade.framework.v3.configuration.routing.Route;
@@ -227,6 +235,87 @@ class CallBlockingConfigSampleTest {
 		fresh.put("Identity", passport("A", System.currentTimeMillis() / 1000));
 		assertEquals("clear", screen(decide(on, fresh), run(on, fresh)));
 		assertEquals("A", wireHeaders(decide(on, fresh), run(on, fresh)).get("X-Call-Screen-Attest"));
+	}
+
+	// ----- feeds -----
+
+	private static final KeyPair PUBLISHER = keyPair();
+
+	private static KeyPair keyPair() {
+		try {
+			return FeedPack.newKeyPair();
+		} catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/// The sample reading one signed pack: a scanner's User-Agent and a monitor
+	/// number attackers dial to test a stolen route.
+	private static IRouterConfig withFeed(boolean blocking, Path dir) throws Exception {
+		String pack = "{\"name\":\"honeypot\",\"version\":3,\"entries\":["
+				+ "{\"kind\":\"userAgent\",\"value\":\"friendly-scanner\",\"category\":\"scanner\",\"confidence\":99},"
+				+ "{\"kind\":\"userAgent\",\"value\":\"curious-dialer\",\"category\":\"probe\",\"confidence\":70},"
+				+ "{\"kind\":\"dialed\",\"value\":\"972505550100\",\"category\":\"monitor\",\"confidence\":95}]}";
+		Files.write(dir.resolve("honeypot.json"), FeedPack.sign(pack, PUBLISHER.getPrivate(), PUBLISHER.getPublic())
+				.getBytes(StandardCharsets.UTF_8));
+		IRouterConfig config = new CallBlockingConfigSample();
+		for (Connector c : config.getPipeline()) {
+			if (c instanceof FeedConnector) {
+				((FeedConnector) c).useFeeds(new Feeds(dir, Collections.singletonList(PUBLISHER.getPublic())));
+			}
+		}
+		if (blocking) {
+			for (Selector s : config.getPipeline().get(0).getSelectors()) {
+				if ("feedBlocking".equals(s.getId())) ((RegexSelector) s).setExpression("true");
+			}
+		}
+		return config;
+	}
+
+	private static Map<String, String> scanner(String from, String userAgent) {
+		Map<String, String> h = invite(from);
+		h.put("User-Agent", userAgent);
+		return h;
+	}
+
+	@Test
+	void aFeedOnlyTagsUntilItsSwitchIsOn(@TempDir Path dir) throws Exception {
+		IRouterConfig config = withFeed(false, dir);
+		Map<String, String> h = scanner("<sip:+16125550100@carrier.example.com>;tag=1", "friendly-scanner");
+		Route r = decide(config, h);
+		assertNull(r.getStatusCode());
+		assertNull(r.getRequestUri());
+		MemoryContext ctx = run(config, h);
+		assertEquals("watch;reason=feed-scanner", ctx.resolve(screen(r, ctx)));
+		assertEquals("honeypot@3;kind=userAgent;confidence=99", ctx.resolve(wireHeaders(r, ctx).get("X-Call-Screen-Feed")));
+	}
+
+	@Test
+	void aFeedActsByConfidenceOnceOn(@TempDir Path dir) throws Exception {
+		IRouterConfig config = withFeed(true, dir);
+		Route sure = decide(config, scanner("<sip:+16125550100@carrier.example.com>;tag=1", "friendly-scanner"));
+		assertEquals(CallBlockingConfigSample.TARPIT_URI, sure.getRequestUri());
+		assertEquals("tarpit;reason=feed-${feed}", sure.getHeaders().get("X-Call-Screen"));
+
+		Route unsure = decide(config, scanner("<sip:+16125550101@carrier.example.com>;tag=1", "curious-dialer"));
+		assertEquals(CallBlockingConfigSample.CHALLENGE_URI, unsure.getRequestUri());
+	}
+
+	@Test
+	void aFeedStopsTollFraudOnTheWayOut(@TempDir Path dir) throws Exception {
+		IRouterConfig config = withFeed(true, dir);
+		Map<String, String> h = invite("<sip:+16125550100@pbx.example.com>;tag=1");
+		h.put("requestURI", "sip:+972505550100@carrier.example.com;user=phone");
+		Route r = decide(config, h);
+		assertEquals(603, r.getStatusCode());
+		assertEquals("block;reason=feed-monitor", run(config, h).resolve(r.getHeaders().get("X-Call-Screen")));
+	}
+
+	@Test
+	void theAllowListBeatsAFeed(@TempDir Path dir) throws Exception {
+		IRouterConfig config = withFeed(true, dir);
+		Route r = decide(config, scanner("<sip:+18165550100@carrier.example.com>;tag=1", "friendly-scanner"));
+		assertEquals("allow;reason=allow-list", r.getHeaders().get("X-Call-Screen"));
 	}
 
 	@Test

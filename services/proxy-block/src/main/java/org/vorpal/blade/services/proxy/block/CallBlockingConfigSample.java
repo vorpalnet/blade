@@ -6,6 +6,7 @@ import org.vorpal.blade.framework.v2.analytics.Analytics;
 import org.vorpal.blade.framework.v2.analytics.EventSelector;
 import org.vorpal.blade.framework.v2.config.SessionParametersDefault;
 import org.vorpal.blade.framework.v3.configuration.MatchStrategy;
+import org.vorpal.blade.framework.v3.configuration.connectors.FeedConnector;
 import org.vorpal.blade.framework.v3.configuration.connectors.RateConnector;
 import org.vorpal.blade.framework.v3.configuration.connectors.SipConnector;
 import org.vorpal.blade.framework.v3.configuration.connectors.TableConnector;
@@ -25,15 +26,23 @@ import org.vorpal.blade.framework.v3.irouter.IRouterInvite;
 ///    from P-Asserted-Identity when the carrier sends one, since the network
 ///    asserts PAI and the caller writes From. It also reads the dialed number,
 ///    the carrier's `verstat`, an anonymous From, and the STIR/SHAKEN PASSporT
-///    (`${stir}`, `${stir.age}`, ...). A number outside the North American
-///    Numbering Plan leaves `${ani}` unset, so no rule below fires on it.
+///    (`${stir}`, `${stir.age}`, ...), the source address and the User-Agent,
+///    and both numbers in any form (`${caller}`, `${dialed}`) for the feed.
+///    A number outside the North American Numbering Plan leaves `${ani}`
+///    unset, so no number rule below fires on it. It also sets
+///    `${feedBlocking}`, the feed switch, to `false`.
 /// 2. **rate** counts this caller's calls over the last minute on this node
 ///    into `${callRate}`.
-/// 3. **lists** looks `${ani}` up in the allow list, then the block list, then
+/// 3. **feed** matches the source address, caller, dialed number and
+///    User-Agent against the signed indicator packs in `_templates/feeds/`,
+///    in memory, and sets `${feed}` to the category of the strongest match
+///    (see [org.vorpal.blade.framework.v3.configuration.connectors.FeedConnector]).
+///    No pack is trusted until its public key is added to `trustedKeys`.
+/// 4. **lists** looks `${ani}` up in the allow list, then the block list, then
 ///    blocked prefixes, and sets `${listed}` to `allow` or `block`. First match
 ///    wins, so a number on both lists is allowed. A block entry also sets
 ///    `${treatment}`, what happens to that caller (see below).
-/// 4. **ownNumbers** sets `${ownNumber}` when the caller ID is one of the
+/// 5. **ownNumbers** sets `${ownNumber}` when the caller ID is one of the
 ///    customer's own numbers. Those numbers never call in, so this rule has
 ///    almost no false positives. The table is prefix-matched so a DID block is
 ///    one row.
@@ -46,12 +55,15 @@ import org.vorpal.blade.framework.v3.irouter.IRouterInvite;
 /// | block list, treatment `review` | forward to the review mailbox |
 /// | block list, treatment `tarpit` | forward to the tarpit |
 /// | block list, any other treatment | `603 Decline` |
+/// | feed: dialed number, confidence 80+ (feed switch on) | `603 Decline`, stopping toll fraud |
+/// | feed: confidence 90+ (feed switch on) | forward to the tarpit |
+/// | feed: confidence 60+ (feed switch on) | challenge IVR |
 /// | caller ID is our own number | forward to the tarpit |
 /// | caller ID is not a valid NANP number | `603 Decline` |
 /// | carrier verification failed (STIR/SHAKEN on) | challenge IVR |
 /// | more than 10 calls a minute from this number, on this node | challenge IVR |
 /// | caller ID equals the dialed number | challenge IVR |
-/// | otherwise | pass, `X-Call-Screen: clear`, or `watch` when anonymous; with STIR/SHAKEN on, also attestation C or a PASSporT older than 60 s |
+/// | otherwise | pass, `X-Call-Screen: clear`, or `watch` when anonymous or on a feed; with STIR/SHAKEN on, also attestation C or a PASSporT older than 60 s |
 ///
 /// Every outcome carries `X-Call-Screen: <verdict>;reason=<rule>` so the IVR,
 /// the agent desktop, and call records see why. The challenge route carries
@@ -76,6 +88,16 @@ import org.vorpal.blade.framework.v3.irouter.IRouterInvite;
 /// - `decline`, or no treatment, answers `603 Decline`: final, no reason given,
 ///   and a code a dialer should not retry.
 ///
+/// ## Feeds run in shadow
+///
+/// Every feed clause also requires `${feedBlocking} == true`, so with the
+/// switch at `false` a feed match blocks nothing: the call passes tagged
+/// `X-Call-Screen: watch;reason=feed-<category>`, with `X-Call-Screen-Feed`
+/// naming the pack, version and kind. Run a new pack that way, count what it
+/// would have blocked, then set the `feedBlocking` selector's expression to
+/// `true`. The allow list is checked first either way, so a customer on it
+/// is never blocked by a feed.
+///
 /// ## STIR/SHAKEN is off
 ///
 /// Every rule that reads `verstat` or the PASSporT also requires
@@ -99,6 +121,10 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 	/// Ten-digit NANP number from a sip:, sips: or tel: URI, with or without +1.
 	public static final String NANP_USER = ".*?(?:sips?|tel):\\+?1?(?<tn>\\d{10})(?:[@;>].*)?";
 
+	/// The user part of a sip:, sips: or tel: URI when it is a number in any
+	/// form, international included: what the feed matches.
+	public static final String NUMBER_USER = ".*?(?:sips?|tel):(?<number>\\+?[0-9().-]{3,24})(?:[@;>].*)?";
+
 	/// The `verstat` URI parameter a verifying carrier adds (ATIS-1000074).
 	public static final String VERSTAT = ".*;verstat=(?<verstat>[A-Za-z-]+).*";
 
@@ -113,6 +139,12 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 
 	/// An endpoint that rings and never answers.
 	public static final String TARPIT_URI = "sip:tarpit@media.example.com";
+
+	/// Guard prepended to every feed condition.
+	private static final String FEED_ON = "${feedBlocking} == true && ${feed} != '' && ";
+
+	/// Which pack, version and entry matched, for whoever reviews the call.
+	static final String FEED_DETAIL = "${feed.pack};kind=${feed.kind};confidence=${feed.confidence}";
 
 	/// Guard prepended to every STIR/SHAKEN condition.
 	private static final String STIR_ON = "${stirShaken} == true && ";
@@ -134,10 +166,17 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 		sip.addSelector(new RegexSelector("ani", "P-Asserted-Identity", NANP_USER, "${tn}"));
 		sip.addSelector(new RegexSelector("dnis", "requestURI", NANP_USER, "${tn}"));
 		sip.addSelector(new RegexSelector("requestUri", "requestURI", ".*", "${0}"));
+		sip.addSelector(new RegexSelector("caller", "From", NUMBER_USER, "${number}"));
+		sip.addSelector(new RegexSelector("caller", "P-Asserted-Identity", NUMBER_USER, "${number}"));
+		sip.addSelector(new RegexSelector("dialed", "requestURI", NUMBER_USER, "${number}"));
 		sip.addSelector(new RegexSelector("verstat", "From", VERSTAT, "${verstat}"));
 		sip.addSelector(new RegexSelector("verstat", "P-Asserted-Identity", VERSTAT, "${verstat}"));
 		sip.addSelector(new RegexSelector("anonymous", "From", "(?i).*anonymous.*", "true"));
 		sip.addSelector(new IdentitySelector("stir"));
+		sip.addSelector(new RegexSelector("source", "originIP", ".*", "${0}"));
+		sip.addSelector(new RegexSelector("userAgent", "User-Agent", ".*", "${0}"));
+		// The feed switch: false runs every pack in shadow.
+		sip.addSelector(new RegexSelector("feedBlocking", "requestURI", ".*", "false"));
 
 		// ----- 2. How often this number is calling -----
 		RateConnector rate = new RateConnector();
@@ -146,7 +185,16 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 		rate.setKeyExpression("${ani}");
 		rate.setWindowSeconds(60);
 
-		// ----- 3. Allow and block lists -----
+		// ----- 3. Signed indicator packs -----
+		FeedConnector feed = new FeedConnector();
+		feed.setId("feed");
+		feed.setDescription("Source address, caller, dialed number and User-Agent against the signed packs in"
+				+ " _templates/feeds/; add the publisher's public key to trustedKeys");
+		// Numbers in any form, so an international destination is matched too.
+		feed.setCaller("${caller}");
+		feed.setDialed("${dialed}");
+
+		// ----- 4. Allow and block lists -----
 		TableConnector lists = new TableConnector();
 		lists.setId("lists");
 		lists.setDescription("Allow list, then block list, then blocked prefixes; first match wins."
@@ -173,7 +221,7 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 		blockPrefix.createTranslation("30355501").put("listed", "block").put("treatment", "tarpit");
 		lists.addTable(blockPrefix);
 
-		// ----- 4. The customer's own numbers -----
+		// ----- 5. The customer's own numbers -----
 		TableConnector own = new TableConnector();
 		own.setId("ownNumbers");
 		own.setDescription("Our own numbers never place inbound calls; a match is spoofed caller ID");
@@ -189,6 +237,7 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 		this.setPipeline(new LinkedList<>());
 		this.getPipeline().add(sip);
 		this.getPipeline().add(rate);
+		this.getPipeline().add(feed);
 		this.getPipeline().add(lists);
 		this.getPipeline().add(own);
 
@@ -209,6 +258,15 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 
 		routing.addClause("${listed} == block",
 				new Route(603, "Decline").addHeader("X-Call-Screen", "block;reason=block-list"));
+
+		// Feeds: dormant until the feedBlocking switch is true. A dialed-number
+		// match is a toll-fraud destination, so only decline applies to it.
+		routing.addClause(FEED_ON + "${feed.kind} == dialed && ${feed.confidence} >= 80",
+				feed(new Route(603, "Decline"), "block"));
+		routing.addClause(FEED_ON + "${feed.kind} != dialed && ${feed.confidence} >= 90",
+				feed(new Route(TARPIT_URI), "tarpit"));
+		routing.addClause(FEED_ON + "${feed.kind} != dialed && ${feed.confidence} >= 60",
+				feed(new Route(CHALLENGE_URI).addHeader("X-Original-Request-URI", "${requestUri}"), "challenge"));
 
 		routing.addClause("${ownNumber} == true",
 				tarpit("own-number"));
@@ -231,6 +289,8 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 				.addConditionalHeader("X-Call-Screen", "watch;reason=attestation-c", STIR_ON + "${stir} == C")
 				.addConditionalHeader("X-Call-Screen", "watch;reason=stale-passport",
 						STIR_ON + "${stir} != '' && ${stir.age} > 60")
+				.addConditionalHeader("X-Call-Screen", "watch;reason=feed-${feed}", "${feed} != ''")
+				.addConditionalHeader("X-Call-Screen-Feed", FEED_DETAIL, "${feed} != ''")
 				.addConditionalHeader("X-Call-Screen-Attest", "${stir}", STIR_ON + "${stir} != ''")
 				.addConditionalHeader("X-Call-Screen-Verstat", "${verstat}", STIR_ON + "${verstat} != ''")
 				// Carry this number's per-node call rate downstream so a media-tier
@@ -252,12 +312,17 @@ public class CallBlockingConfigSample extends CallBlockingConfig {
 		}
 		this.setAnalytics(analytics);
 
-		this.setNotes("STIR/SHAKEN rules are off. To turn them on, set the expression of the"
-				+ " stirShaken selector in the sip connector to true.");
+		this.setNotes("STIR/SHAKEN rules are off, and feeds only tag calls. To turn either on, set the"
+				+ " expression of the stirShaken or feedBlocking selector in the sip connector to true.");
 	}
 
 	private static Route tarpit(String reason) {
 		return new Route(TARPIT_URI).addHeader("X-Call-Screen", "tarpit;reason=" + reason);
+	}
+
+	private static Route feed(Route route, String verdict) {
+		return route.addHeader("X-Call-Screen", verdict + ";reason=feed-${feed}")
+				.addHeader("X-Call-Screen-Feed", FEED_DETAIL);
 	}
 
 	private static Route challenge(String reason) {

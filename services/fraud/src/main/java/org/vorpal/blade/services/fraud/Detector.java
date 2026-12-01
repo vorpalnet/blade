@@ -20,6 +20,8 @@ import javax.naming.InitialContext;
 import javax.sql.DataSource;
 
 import org.vorpal.blade.framework.v2.config.SettingsManager;
+import org.vorpal.blade.framework.v3.block.BlockEntry;
+import org.vorpal.blade.framework.v3.block.BlockList;
 import org.vorpal.blade.framework.v3.events.Events;
 
 import inet.ipaddr.IPAddress;
@@ -43,6 +45,9 @@ final class Detector implements Runnable {
 	static final String SOURCE_FLAGGED = "org.vorpal.blade.services.fraud.sourceFlagged";
 	static final int SOURCE_FLAGGED_VERSION = 1;
 
+	/// Who a block entry says listed the source.
+	static final String MARKED_BY = "fraud";
+
 	private static final Logger fallback = Logger.getLogger(Detector.class.getName());
 
 	/// How the detector announces a source; [Events#publish] on the bus, a list in tests.
@@ -52,7 +57,7 @@ final class Detector implements Runnable {
 
 	private final Supplier<FraudSettings> settings;
 	private final CallReader reader = new CallReader();
-	private final BlockList blockList = new BlockList();
+	private final BlockList blockList = new BlockList(BlockList.Kind.SOURCE);
 	private final Announcer announcer;
 	/// Report-only mode: when each source was last reported from this engine.
 	private final Map<String, Instant> reported = new ConcurrentHashMap<>();
@@ -135,7 +140,8 @@ final class Detector implements Runnable {
 			for (Finding finding : s.probeRule().evaluate(considered)) {
 				boolean announce;
 				if (s.blocking()) {
-					announce = blockList.flag(c, finding, treatment, s.days(), now);
+					announce = blockList.flag(c, new BlockEntry(finding.source, treatment, finding.reason,
+							finding.detail(256), MARKED_BY, now, expires));
 				} else {
 					Instant last = reported.get(finding.source);
 					announce = last == null || last.isBefore(now.minus(s.days(), ChronoUnit.DAYS));

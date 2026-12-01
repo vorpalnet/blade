@@ -343,7 +343,7 @@
 <span class="b">SELECT</span> <span class="s">'block'</span> <span class="b">AS</span> listed, treatment
 <span class="b">FROM</span> spam_numbers
 <span class="b">WHERE</span> tn = <span class="n">${ani}</span>
-  <span class="b">AND</span> expires_at &gt; CURRENT_TIMESTAMP</pre>
+  <span class="b">AND</span> expires &gt; CURRENT_TIMESTAMP</pre>
       <figcaption>${ani} is bound as a query parameter, never pasted into the SQL.</figcaption>
     </figure>
     <ul class="facts">

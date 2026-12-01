@@ -1,0 +1,52 @@
+{
+  "types": [
+    {
+      "type": "org.vorpal.blade.services.proxy.block.blockListChanged",
+      "title": "Block List Changed",
+      "description": "Someone added, replaced or removed an entry through the block-list API. One per change. The subject is the number or address. Fraud Detection's own listings are announced as org.vorpal.blade.services.fraud.sourceFlagged instead.",
+      "owner": "proxy-block",
+      "version": 1,
+      "fields": [
+        {
+          "name": "list",
+          "type": "STRING",
+          "required": true,
+          "description": "numbers, sources or allowed."
+        },
+        {
+          "name": "key",
+          "type": "STRING",
+          "required": true,
+          "description": "The number or address, as the list files it."
+        },
+        {
+          "name": "action",
+          "type": "STRING",
+          "required": true,
+          "description": "put (added or replaced) or removed."
+        },
+        {
+          "name": "markedBy",
+          "type": "STRING",
+          "required": true,
+          "description": "Who made the change: api:<user>."
+        },
+        {
+          "name": "treatment",
+          "type": "STRING",
+          "description": "The entry's treatment: review, tarpit or decline. Absent on a removal and on an allowed number."
+        },
+        {
+          "name": "reason",
+          "type": "STRING",
+          "description": "The reason the request gave."
+        },
+        {
+          "name": "expiresAt",
+          "type": "INSTANT",
+          "description": "When the entry lapses. Absent on a removal and on a permanent entry."
+        }
+      ]
+    }
+  ]
+}

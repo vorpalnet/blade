@@ -71,7 +71,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = JdbcConnector.class, name = "jdbc"),
 		@JsonSubTypes.Type(value = LdapConnector.class, name = "ldap"),
 		@JsonSubTypes.Type(value = TableConnector.class, name = "table"),
-		@JsonSubTypes.Type(value = RateConnector.class, name = "rate")
+		@JsonSubTypes.Type(value = RateConnector.class, name = "rate"),
+		@JsonSubTypes.Type(value = FeedConnector.class, name = "feed")
 })
 @JsonPropertyOrder({ "type", "id", "description", "selectors" })
 public abstract class Connector implements Serializable {

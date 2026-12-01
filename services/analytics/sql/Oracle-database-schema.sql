@@ -249,30 +249,45 @@ CREATE INDEX BLADE_LABEL_LABEL ON BLADE_LABEL (LABEL);
 -- The block list (services/proxy-block, written by proto/agent)
 -- ─────────────────────────────────────────────────────────────────────────
 -- Numbers an agent marked. proxy-block's spam connector refuses or tarpits
--- them until expires_at passes; treatment is tarpit, review or decline.
+-- them until the expiry passes, or for good when it is empty; treatment is
+-- tarpit, review or decline.
 CREATE TABLE spam_numbers (
    tn         VARCHAR(15) NOT NULL PRIMARY KEY,
    treatment  VARCHAR(16) DEFAULT 'tarpit' NOT NULL,
    reason     VARCHAR2(64 CHAR),
    marked_by  VARCHAR2(64 CHAR),
-   marked_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-   expires_at TIMESTAMP NOT NULL
+   marked     TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+   expires    TIMESTAMP
 );
-CREATE INDEX spam_numbers_expires ON spam_numbers (expires_at);
+CREATE INDEX spam_numbers_expires ON spam_numbers (expires);
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- Source addresses Fraud Detection found probing or flooding. proxy-block's
--- blocked-sources connector refuses them until expires_at passes.
+-- blocked-sources connector refuses them until the expiry passes, or for good
+-- when it is empty.
 CREATE TABLE blocked_sources (
    address    VARCHAR(45) NOT NULL PRIMARY KEY,
    treatment  VARCHAR(16) DEFAULT 'decline' NOT NULL,
    reason     VARCHAR2(64 CHAR),
    detail     VARCHAR2(256 CHAR),
    marked_by  VARCHAR2(64 CHAR),
-   marked_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-   expires_at TIMESTAMP NOT NULL
+   marked     TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+   expires    TIMESTAMP
 );
-CREATE INDEX blocked_sources_expires ON blocked_sources (expires_at);
+CREATE INDEX blocked_sources_expires ON blocked_sources (expires);
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- Numbers that are never blocked: customers, partners, the company's own
+-- callers. proxy-block's block-list lookup checks them first, so a spoofed
+-- or mistyped block entry never stops them. Until the expiry, or for good
+-- when it is empty.
+CREATE TABLE allowed_numbers (
+   tn         VARCHAR(15) NOT NULL PRIMARY KEY,
+   reason     VARCHAR2(64 CHAR),
+   marked_by  VARCHAR2(64 CHAR),
+   marked     TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+   expires    TIMESTAMP
+);
 
 
 -- ─────────────────────────────────────────────────────────────────────────

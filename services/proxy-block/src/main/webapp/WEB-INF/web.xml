@@ -4,4 +4,56 @@
 	xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee http://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
 	version="4.0">
 	<display-name>block</display-name>
+
+	<!--
+	  The block-list API, every method. Reads are held to the same roles as
+	  writes: an entry is a caller's number or address and why it was blocked.
+	  A constraint with no <http-method> covers every verb, so one nobody
+	  thought of falls under it rather than under nothing.
+	-->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>Block list API</web-resource-name>
+			<url-pattern>/api/*</url-pattern>
+		</web-resource-collection>
+		<auth-constraint>
+			<role-name>Admin</role-name>
+			<role-name>Operator</role-name>
+		</auth-constraint>
+	</security-constraint>
+
+	<!--
+	  The container's default JAX-RS base, denied to everyone, so a resource
+	  that ever loses its @ApplicationPath answers 403 instead of the world.
+	-->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>Default JAX-RS base - not the API</web-resource-name>
+			<url-pattern>/resources/*</url-pattern>
+		</web-resource-collection>
+		<auth-constraint/>
+	</security-constraint>
+
+	<!--
+	  A browser's CORS preflight carries no credentials; without this the
+	  container answers it 401 before the framework's CORS filter can.
+	-->
+	<security-constraint>
+		<web-resource-collection>
+			<web-resource-name>CORS preflight</web-resource-name>
+			<url-pattern>/api/*</url-pattern>
+			<http-method>OPTIONS</http-method>
+		</web-resource-collection>
+	</security-constraint>
+
+	<login-config>
+		<auth-method>BASIC</auth-method>
+		<realm-name>default</realm-name>
+	</login-config>
+	<security-role>
+		<role-name>Admin</role-name>
+	</security-role>
+	<security-role>
+		<role-name>Operator</role-name>
+	</security-role>
 </web-app>
