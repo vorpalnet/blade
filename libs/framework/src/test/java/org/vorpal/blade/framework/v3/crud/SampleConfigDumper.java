@@ -4,7 +4,7 @@ import java.io.File;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/// Generates `services/crud/config/crud.SAMPLE` from [CrudConfigurationSample].
+/// Generates `retired/crud/config/crud.SAMPLE` from [CrudConfigurationSample].
 /// Run after editing the sample to keep the checked-in config file in sync
 /// with the Java source. Unlike [ExamplesSmokeTest] this writes to disk;
 /// it's not a test.

@@ -55,9 +55,8 @@ replays a sample SIP message through a chosen rule set and returns the transform
 message, the ids of the rules that fired, and the final session-variable snapshot. It loads the **live** CRUD configuration (`config/custom/vorpal/crud.json`) on
 every request, so edits published elsewhere land without a redeploy; when no config exists
 yet it falls back to the framework's built-in sample. The preview engine itself is the
-framework's `v3.crud` machinery — the same code that runs in the
-[CRUD service](../../services/crud/README.md), so what you preview is what production
-does.
+framework's `v3.crud` machinery — the same code every v3 application runs
+on the messages it sends, so what you preview is what production does.
 
 ## Tests
 
@@ -87,7 +86,7 @@ Unlike most admin apps (four roles), the CRUD Editor admits only **Admin** and
 
 ## Related modules
 
-- [services/crud](../../services/crud/README.md) — the engine-tier service these rules drive
+- [retired/crud](../../retired/crud/README.md) — the retired CRUD service, whose `crud.json` the editor still opens until the last deployment of it is gone
 - [admin/configurator](../configurator/README.md) — publishes the config the preview reads
 - [Framework v3 API](../../libs/framework/src/main/java/org/vorpal/blade/framework/v3/README.md) — home of the rule engine (`v3.crud`)
 - [BLADE](../../README.md) — project home

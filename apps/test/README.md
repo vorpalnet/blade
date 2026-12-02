@@ -13,7 +13,6 @@ of the EAR cleanly.
 
 Services: [analytics](../../services/analytics/README.md) ·
 [context](../../services/context/README.md) ·
-[crud](../../services/crud/README.md) ·
 [hold](../../services/hold/README.md) ·
 [irouter](../../services/irouter/README.md) ·
 [options](../../services/options/README.md) ·

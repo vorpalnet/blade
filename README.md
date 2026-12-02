@@ -90,7 +90,6 @@ Deployed to the OCCAS cluster as individual WARs — one per service — and als
 | --- | --- |
 | [Analytics](services/analytics/README.md) | Per-call records and metrics, written to a relational database off the event bus |
 | [Context](services/context/README.md) | Captures raw inbound SIP headers; REST lookup and mutation per call |
-| [CRUD](services/crud/README.md) | Rule-based SIP message rewriting — headers and bodies (XML/JSON/SDP), no code |
 | [Events](services/events/README.md) | The BLADE CloudEvents bus — one pipeline for analytics and integrations |
 | [Gateway](services/gateway/README.md) | SIP trunk gateway — registration and routing to carrier trunks |
 | [Hold](services/hold/README.md) | Call parking — answers with RFC 3264 inactive SDP until the far end resumes the dialog |
@@ -155,7 +154,7 @@ admin/          Admin tools (deployed to AdminServer)
   logs/  metrics/  api/  callflow/  phone/  analytics-console/
   events-console/  javadoc/
 services/       Services (one WAR each, deployed to the cluster)
-  analytics/  context/  crud/  events/  gateway/  hold/  irouter/  options/
+  analytics/  context/  events/  gateway/  hold/  irouter/  options/
   presence/  proxy-balancer/  proxy-block/  proxy-registrar/  queue/  tpcc/
   transfer/
 apps/           EAR packaging

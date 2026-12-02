@@ -31,7 +31,7 @@
 #   ./build.sh                              # full shippable set, dev mode
 #   ./build.sh --prod                       # release build: full set → dist/<rev>-<build>/
 #   ./build.sh --libs                       # publish parent POM + framework JAR to ~/.m2 (consumers)
-#   ./build.sh --apps=framework,crud --no-ears   # fast partial dev loop
+#   ./build.sh --apps=framework,transfer --no-ears   # fast partial dev loop
 #   ./build.sh --edit                       # checkbox tree → ./build.conf; enter builds, s saves & exits
 #   ./build.sh occas-8.2                    # full set, OCCAS 8.2 platform
 #   ./build.sh clean package                # explicit Maven goals

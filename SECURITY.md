@@ -549,7 +549,7 @@ Locally verifiable (CI / build box):
   they serve (see **[IAM.md](IAM.md)** §2), and the check does not read filters.
 
   Fixed and passing: `services/context`, `services/proxy-block` (both now
-  declare an `@ApplicationPath` and constrain it), and `services/crud`,
+  declare an `@ApplicationPath` and constrain it), and `services/crud` (since retired),
   `services/analytics`, `services/hold`, whose copied constraints guarded
   nothing because those apps have no REST API at all. All five also now carry a
   deny-all guard over `/resources/*` — an empty `<auth-constraint>` grants no

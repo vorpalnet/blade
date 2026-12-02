@@ -916,11 +916,6 @@ fi
 			<modules><module>services/transfer</module></modules>
 		</profile>
 		<profile>
-			<id>crud</id>
-			<activation><property><name>!skip.crud</name></property></activation>
-			<modules><module>services/crud</module></modules>
-		</profile>
-		<profile>
 			<id>test-b2bua</id>
 			<activation><property><name>!skip.test-b2bua</name></property></activation>
 			<modules><module>test/test-b2bua</module></modules>

@@ -1,4 +1,10 @@
-# CRUD Service
+# CRUD Service (retired)
+
+**Retired 2026-12-02.** Every v3 application runs the same rules from a `crud` section of its own
+configuration, on each message it sends, so no CRUD service is chained in FSMAR any more. Author
+those sections with the [CRUD editor](../../admin/crud-editor/README.md). The rule engine, its
+config model and `CrudSettings` live on in the framework (`v3.crud`). Kept for reference; not
+built (build by hand: `./mvnw -f retired/crud/pom.xml package`).
 
 Javadocs: `/blade/javadoc/crud/` on the Admin Portal
 

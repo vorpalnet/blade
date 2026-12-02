@@ -2,6 +2,23 @@
 
 ## Unreleased (branch analytics2)
 
+### The CRUD service is retired
+
+`services/crud` moved to `retired/crud` and is no longer built or bundled in the services EAR.
+Every v3 application runs the same rules from a `crud` section of its own configuration, on each
+message it sends, so a CRUD service chained between two applications in FSMAR is no longer
+needed. Author those sections in the CRUD editor (`/blade/crud-editor`, *Rules for* picker).
+
+- **Before undeploying `crud` from a domain**, move its rules into the `crud` section of the
+  application that sends the message, and point the FSMAR transitions that led to `crud` at
+  the next application. The rule engine and `crud.json` format are unchanged, so the rules
+  copy over as they are.
+- Applications whose callflows still extend the v2 `Callflow` (player, test-uac, conference,
+  meetings) do not run the section on what they send; a rule for those hops has to live in
+  the application on the other side.
+- The editor still opens `crud.json` while a deployed CRUD service reads it.
+- Optum's own `crud` service is a separate application and is not affected.
+
 ### The framework ships in the shared library: `blade-shared-3`
 
 Application WARs no longer carry `vorpal-blade-library-framework.jar`. The framework now ships
