@@ -19,6 +19,9 @@ needed. Author those sections in the CRUD editor (`/blade/crud-editor`, *Rules f
 - The CRUD editor edits only an application's `crud` section now. Its `crud.json` mode,
   `CrudConfigServlet` and the preview's `/ruleSets` endpoint are gone, and the preview runs
   on the unsaved draft alone. Opened with no `?app=`, it goes to the application last edited.
+- The editor's preview now has the pasted message's Request-URI. The AdminServer has no SIP
+  container, so the URI came back null and every rule reading `requestURI` failed in the preview,
+  though it ran on live calls.
 - Optum's own `crud` service is a separate application and is not affected.
 
 ### The framework ships in the shared library: `blade-shared-3`

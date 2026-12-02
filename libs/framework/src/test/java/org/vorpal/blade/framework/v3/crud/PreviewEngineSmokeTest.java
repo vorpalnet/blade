@@ -39,6 +39,7 @@ public final class PreviewEngineSmokeTest {
 		testPreviewMalformedMessage();
 		testPreviewRulesFiredList();
 		testPreviewCapturesVariables();
+		testPreviewReadsRequestUriWithoutSipFactory();
 		testPreviewInitialVariablesUsed();
 		testPreviewInitialVariableOverriddenByRead();
 		testPreviewRealSiprecInvite();
@@ -945,6 +946,30 @@ public final class PreviewEngineSmokeTest {
 		check("preview.vars.user-captured", "alice".equals(result.variables.get("callerUser")));
 		check("preview.vars.host-captured", "vorpal.net".equals(result.variables.get("callerHost")));
 		check("preview.vars.no-extras", result.variables.size() == 2);
+	}
+
+	/// The editor previews on the AdminServer, which has no SIP container.
+	/// The Request-URI must still be there for a rule to read: it once came
+	/// back null and every `read requestURI` rule failed in the preview only.
+	private static void testPreviewReadsRequestUriWithoutSipFactory() throws Exception {
+		Rule r = new Rule();
+		r.setId("capture-host");
+		r.getOperations().add(new ReadOperation("requestURI", "^sips?:[^@;>]+@(?<demoHost>[^;:>]+)"));
+
+		RuleSet rs = new RuleSet();
+		rs.setId("ruri-demo");
+		rs.add(r);
+
+		CrudConfiguration cfg = new CrudConfiguration();
+		cfg.getRuleSets().put(rs.getId(), rs);
+
+		String wire = "INVITE sip:alice@es.crud;demo=crud SIP/2.0\r\n"
+				+ "From: <sip:+12095550100@vorpal.net>;tag=1\r\n"
+				+ "To: <sip:alice@es.crud>\r\n"
+				+ "\r\n";
+		PreviewEngine.PreviewResult result = PreviewEngine.preview(cfg, "ruri-demo", wire, null);
+		check("preview.ruri.read", "es.crud".equals(result.variables.get("demoHost")));
+		check("preview.ruri.kept", result.rulesUndone.isEmpty() && result.output != null && result.output.startsWith("INVITE sip:alice@es.crud;demo=crud SIP/2.0"));
 	}
 
 	// ---------------------------------------------------------------------

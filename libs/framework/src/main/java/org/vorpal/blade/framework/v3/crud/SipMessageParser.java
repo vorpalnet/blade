@@ -113,12 +113,17 @@ public class SipMessageParser implements Serializable {
 		// no SipFactory is available (AdminServer-side, no SIP container).
 		req.setAttribute(ATTR_RAW_URI, requestUri);
 
-		// Best-effort typed Request-URI: try the SipFactory if available.
+		// The typed Request-URI, from the container's SipFactory where there is
+		// one. On the AdminServer, where the CRUD editor previews, there is no
+		// SIP container; without the fallback the URI stayed null and every
+		// rule reading requestURI failed in the preview only.
+		URI uri;
 		try {
-			URI uri = AsyncSipServlet.getSipFactory().createURI(requestUri);
-			req.setRequestURI(uri);
-		} catch (Throwable ignore) {
+			uri = AsyncSipServlet.getSipFactory().createURI(requestUri);
+		} catch (Throwable noContainer) {
+			uri = new org.vorpal.blade.framework.sip.DetachedSipURI(requestUri);
 		}
+		req.setRequestURI(uri);
 
 		return req;
 	}
