@@ -33,12 +33,11 @@
 		<build.number>0</build.number>
 		<!-- The version of the shared library every WAR references (libs/shared,
 		     named blade-shared-3 there): the BLADE framework plus the third-party
-		     JARs. It is the library's Specification-Version and
-		     Implementation-Version, and it is PEGGED: not the project revision.
-		     Bump it by hand only when the framework or a bundled JAR changes. The
-		     build compares a digest of the contents against
-		     libs/shared/released.digest and fails a prod build whose contents
-		     changed while this stayed the same.
+		     JARs. It is the library's Specification-Version, the floor apps state,
+		     and it is NOT the project revision: bump it by hand only when apps need
+		     something a newer framework added. The Implementation-Version adds the
+		     UTC build time (3.1.0.20261202125012), so every build is its own
+		     version and deploys beside the others; see libs/shared.
 
 		     An app's weblogic.xml names the library and its floor: library-name
 		     blade-shared-3, specification-version = the oldest library it runs on,

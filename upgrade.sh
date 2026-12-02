@@ -243,9 +243,8 @@ in_build() {   # the path of this artifact in the build, or nothing
 
 # --- 5. shared library -------------------------------------------------------
 step "5. Shared library (blade-shared-3)"
-# Named for its compatibility line (blade-shared-3), so found by pattern. The
-# version is the library's own, pegged, not the build's: a build that did not
-# change the framework or a bundled JAR carries the version already deployed.
+# Named for its compatibility line (blade-shared-3), so found by pattern. Each
+# build is its own version, <blade.shared.version>.<UTC build time>.
 LIB_WAR="$(find "$DIST_DIR" -maxdepth 2 -type f -name 'blade-shared-*.war' 2>/dev/null | head -1)"
 if [ -z "$LIB_WAR" ]; then
     warn "this build has no blade-shared-*.war; the deployed library is left as it is."
@@ -255,13 +254,15 @@ else
     # Targets: this library's, else the older blade-shared's, else the default.
     LIB_TGT="$(deployed | awk -v n="$LIB_NAME" '$1 == "library" && index($2, n "#") == 1 { print $3; exit }')"
     [ -n "$LIB_TGT" ] || LIB_TGT="$(deployed | awk '$1 == "library" && $2 ~ /^blade-shared/ { print $3; exit }')"
-    if deployed | awk -v n="$LIB_NAME" -v v="$LIB_VER" '$1 == "library" && index($2, n "#") == 1 && substr($2, length($2) - length(v)) == "@" v { found=1 } END { exit !found }'; then
-        ok "${LIB_NAME} ${LIB_VER} is already deployed"
+    # Every build is its own version (<spec>.<UTC build time>); deploy-wls.sh skips
+    # one whose contents a deployed version already holds (LIBRARY_UNCHANGED).
+    LIB_OUT="$("${SCRIPT_DIR}/deploy.sh" "$ENV_NAME" "$LIB_WAR" "${LIB_TGT:-AdminServer,BEA_ENGINE_TIER_CLUST}" --library ${DRYFLAG:+"$DRYFLAG"} 2>&1)" \
+        || { printf '%s\n' "$LIB_OUT" | tail -25 | sed 's/^/    /'; die "${LIB_NAME} ${LIB_VER} could not be deployed (above)."; }
+    if printf '%s\n' "$LIB_OUT" | grep -q 'LIBRARY_UNCHANGED'; then
+        ok "${LIB_NAME}: these contents are already deployed ($(printf '%s\n' "$LIB_OUT" | sed -n 's/.*LIBRARY_UNCHANGED \([^ ]*\).*/\1/p' | head -1))"
     else
-        quiet_deploy "$ENV_NAME" "$LIB_WAR" "${LIB_TGT:-AdminServer,BEA_ENGINE_TIER_CLUST}" --library ${DRYFLAG:+"$DRYFLAG"} \
-            || die "${LIB_NAME} ${LIB_VER} could not be deployed (above)."
         ok "${LIB_NAME} ${LIB_VER} deployed"
-        CHANGED+=("${LIB_NAME} ${LIB_VER} deployed beside the earlier version, which stays until you undeploy it")
+        CHANGED+=("${LIB_NAME} ${LIB_VER} deployed beside the earlier versions; the newest two are kept for rollback")
         # The framework lives in the library, so a framework fix changes no WAR and
         # step 7 redeploys nothing for it. A running application keeps the library
         # version it bound to until it is restarted or redeployed.

@@ -61,11 +61,12 @@ esac
 lib="false"; [ "$WLS_LIBRARY" = "true" ] && lib="true"
 
 # For a library deploy, derive the to-deploy identity (Name#Spec@Impl) from the
-# WAR manifest. WebLogic names a deployed library exactly that way, so WLST can
-# compare and SKIP an unchanged redeploy — saving the work, and dodging the
-# "can't undeploy a referenced library" error entirely.
+# WAR manifest, the way WebLogic names a deployed library, and the contents
+# digest the build wrote. WLST skips a version already deployed, and a build
+# whose contents a deployed version already holds.
 WLS_LIB_ID=""
-if [ "$WLS_LIBRARY" = "true" ] && [ "$WLS_ACTION" = "deploy" ] && [ -f "$WLS_SOURCE" ] && command -v unzip >/dev/null 2>&1; then
+WLS_LIB_DIGEST=""
+if [ "$WLS_LIBRARY" = "true" ] && { [ "$WLS_ACTION" = "deploy" ] || [ "$WLS_ACTION" = "undeploy" ]; } && [ -f "$WLS_SOURCE" ] && command -v unzip >/dev/null 2>&1; then
     _mf="$(unzip -p "$WLS_SOURCE" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r')"
     _ext="$(printf  '%s' "$_mf" | sed -n 's/^Extension-Name:[[:space:]]*//p'        | head -1)"
     _spec="$(printf '%s' "$_mf" | sed -n 's/^Specification-Version:[[:space:]]*//p'  | head -1)"
@@ -73,6 +74,8 @@ if [ "$WLS_LIBRARY" = "true" ] && [ "$WLS_ACTION" = "deploy" ] && [ -f "$WLS_SOU
     WLS_LIB_ID="$_ext"
     [ -n "$_spec" ] && WLS_LIB_ID="${WLS_LIB_ID}#${_spec}"
     [ -n "$_impl" ] && WLS_LIB_ID="${WLS_LIB_ID}@${_impl}"
+    # The contents digest the build wrote (libs/shared), if any: hex only.
+    WLS_LIB_DIGEST="$(unzip -p "$WLS_SOURCE" META-INF/blade-shared.digest 2>/dev/null | tr -cd '0-9a-f')"
 fi
 
 PY="$(mktemp /tmp/blade-deploy.XXXXXX.py)"
@@ -84,6 +87,45 @@ cat > "$PY" <<EOF
 def base(n): return n.split('#')[0]
 def app_map(): return dict((base(a.getName()), a.getName()) for a in cmo.getAppDeployments())
 def lib_map(): return dict((base(l.getName()), l.getName()) for l in cmo.getLibraries())
+def noted_digest(l):
+    # The contents digest recorded on a library at deploy (its Notes), or ''.
+    try:
+        n = l.getNotes() or ''
+    except:
+        n = ''
+    if n.startswith('digest='):
+        return n[len('digest='):]
+    return ''
+def rank(l):
+    # A library's Implementation-Version as numbers, for "newest first".
+    impl = l.getName().split('@')[-1] if '@' in l.getName() else '0'
+    out = []
+    for p in impl.split('.'):
+        try:
+            out.append(long(p))
+        except:
+            out.append(0L)
+    return out
+def newest_first(libs):
+    libs = list(libs)
+    libs.sort(lambda a, b: cmp(rank(b), rank(a)))
+    return libs
+def note_digest(lib_id, digest):
+    # Records the contents digest on the library's configuration, so a later
+    # deploy of the same contents under a newer build time is skipped.
+    edit()
+    startEdit()
+    try:
+        getMBean('/Libraries/' + lib_id).setNotes('digest=' + digest)
+        save()
+        activate(block='true')
+    except Exception, ne:
+        try:
+            cancelEdit('y')
+        except:
+            pass
+        print('NOTE_FAILED ' + lib_id + ': ' + str(ne))
+    serverConfig()
 # Connect on its own: a connect failure means the AdminServer is unreachable, so
 # EVERY app in a batch would fail identically. Exit with a distinct code (3) so
 # the caller aborts the whole run instead of retrying a fresh WLST per app.
@@ -102,7 +144,7 @@ try:
         for l in cmo.getLibraries():       print('  [lib] ' + l.getName())
         for a in cmo.getAppDeployments():
             # Append the app's targets (server/cluster names) so a caller can tell
-            # WHERE each app runs — a context-root collision is per-target, so the
+            # WHERE each app runs: a context-root collision is per-target, so the
             # deploy.sh pre-deploy collision guard needs this to scope its check.
             try:    tg = ','.join([t.getName() for t in a.getTargets()])
             except: tg = ''
@@ -121,6 +163,12 @@ try:
         print('DEPLOY_OK')
     elif action == 'undeploy':
         m = lib_map() if isLib else app_map()
+        # A library has a version per build: undeploy the one this WAR names, never
+        # whichever version the name happens to map to.
+        if isLib and '${WLS_LIB_ID}':
+            m = {}
+            if '${WLS_LIB_ID}' in [l.getName() for l in cmo.getLibraries()]:
+                m[name] = '${WLS_LIB_ID}'
         if name in m:
             if isLib: undeploy(m[name], block='true', libraryModule='true')
             else:     undeploy(m[name], block='true')
@@ -131,43 +179,50 @@ try:
     else:
         if isLib:
             target_id = '${WLS_LIB_ID}'
+            digest = '${WLS_LIB_DIGEST}'
             versions = [l for l in cmo.getLibraries() if base(l.getName()) == name]
-            if target_id in [l.getName() for l in versions]:
-                # Same Name#Spec@Impl already deployed - nothing to do.
-                print('LIBRARY_UNCHANGED ' + target_id + ' (same version; not redeploying)')
-            elif versions:
-                # A new version goes in BESIDE the deployed ones: a referenced library
-                # can't be replaced in place, and WebLogic keeps each Name#Spec@Impl
-                # separately. Each app binds to the newest version on its servers when
-                # it is next deployed; running apps keep theirs until then. Without a
-                # target it takes the newest deployed version's targets.
-                tg = '${WLS_TARGETS}' or ','.join([t.getName() for t in versions[-1].getTargets()])
-                print('deploy library ' + name + ' (' + target_id + ') beside '
-                      + ', '.join([l.getName() for l in versions]) + ' -> ' + tg + ' ...')
+            same_id = [l for l in versions if l.getName() == target_id]
+            same_contents = [l.getName() for l in versions if digest and noted_digest(l) == digest]
+            if same_id:
+                held = noted_digest(same_id[0])
+                if digest and held and held != digest:
+                    # Two builds stamped the same second with different contents.
+                    print('LIBRARY_CONFLICT ' + target_id + ' is deployed with different contents; rebuild and deploy again')
+                    refused = 1
+                else:
+                    print('LIBRARY_UNCHANGED ' + target_id + ' (already deployed)')
+            elif same_contents:
+                # A rebuild of unchanged contents: the version already deployed serves.
+                print('LIBRARY_UNCHANGED ' + same_contents[0] + ' holds the same contents as ' + target_id + ' (not deploying)')
+            else:
+                # Each build is its own version (<spec>.<UTC build time>), so a new one
+                # goes in BESIDE the deployed ones: a referenced library can't be
+                # replaced in place. Each app binds to the newest version at or above
+                # its floor when it is next deployed. Without a target it takes the
+                # newest deployed version's targets.
+                tg = '${WLS_TARGETS}'
+                if not tg and versions:
+                    tg = ','.join([t.getName() for t in newest_first(versions)[0].getTargets()])
+                print('deploy library ' + name + ' (' + target_id + ')'
+                      + (versions and ' beside ' + ', '.join([l.getName() for l in versions]) or '') + ' -> ' + tg + ' ...')
                 deploy(name, '${WLS_SOURCE}', targets=tg, upload='true', block='true', libraryModule='true')
                 print('DEPLOYED_LIBRARY ' + target_id + ' (apps bind to it when next deployed)')
-                # A dev build of blade-shared-3 whose contents differ from the release
-                # is versioned <version>.<build> (four or more parts). Drop the dev
-                # versions this one supersedes, after a dev deploy AND after a release:
-                # 3.1.0.1115 ranks above 3.1.0 (a longer version is higher), so a
-                # leftover dev build would capture every app deployed after the release.
-                # WebLogic refuses to undeploy one an app still references, which is
-                # the guard: those stay until the app moves on. Released versions
-                # (three parts) are never touched, so a rollback is always there.
-                for l in versions:
+                if digest:
+                    note_digest(target_id, digest)
+                # Keep the newest KEEP versions for rollback; undeploy the older ones
+                # no application references. WebLogic refuses to undeploy a referenced
+                # one, which is the guard: it stays until its applications move on.
+                KEEP = 2
+                now = newest_first([l for l in cmo.getLibraries() if base(l.getName()) == name])
+                for l in now[KEEP:]:
                     old = l.getName()
-                    if old == target_id or len(old.split('@')[-1].split('.')) < 4:
+                    if old == target_id:
                         continue
                     try:
                         undeploy(old, block='true', libraryModule='true')
                         print('PRUNED_LIBRARY ' + old)
                     except Exception, pe:
-                        print('KEPT_LIBRARY ' + old + ' (still referenced; apps deployed now bind to it'
-                              + ' if it outranks ' + target_id + ': undeploy its apps first)')
-            else:
-                print('deploy library ' + name + ' (' + target_id + ') -> ${WLS_TARGETS} ...')
-                deploy(name, '${WLS_SOURCE}', targets='${WLS_TARGETS}', upload='true', block='true', libraryModule='true')
-                print('DEPLOYED_LIBRARY ' + name)
+                        print('KEPT_LIBRARY ' + old + ' (still referenced)')
         else:
             m = app_map()
             if name in m:

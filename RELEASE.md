@@ -39,16 +39,16 @@ application needs a rebuild to get it.
   `blade-shared-3` with `specification-version` `3.1.0` and `exact-match` false. WebLogic
   binds it to the newest deployed version at or above the floor, and refuses to deploy it
   when none is, so a missing framework shows up at deploy time and not in the middle of a call.
-- **The library's version is pegged.** `blade.shared.version` in the parent pom moves only
-  when the framework or a bundled JAR changes. A BLADE release that changed neither keeps the
-  library version already deployed, so there is nothing new to deploy or restart.
-- **A forgotten bump fails the build.** The build fingerprints the library's contents (every
-  entry of every bundled JAR, not timestamps) and compares them with
-  `libs/shared/released.digest`. A `--prod` build whose contents changed under an unbumped
-  version stops with "bump blade.shared.version"; the first `--prod` build of a new version
-  writes the record, which is committed with the release. A dev build that differs from the
-  release is versioned `<version>.<build>`, so it deploys beside the release, and
-  `deploy.sh` removes older dev versions that nothing references.
+- **Every library build is its own version.** `blade.shared.version` in the parent pom is the
+  `Specification-Version`, the floor applications state; it moves only when applications need
+  something a newer framework added. The `Implementation-Version` adds the UTC build time
+  (`3.1.0.20261202125012`), so a library deploy never collides with one already deployed: it
+  goes in beside it, and each application binds to the newest version when next deployed.
+- **Unchanged contents are not deployed twice.** The build fingerprints the library's contents
+  (every entry of every bundled JAR, not timestamps) into `META-INF/blade-shared.digest`.
+  `deploy.sh` records the digest on each library it deploys, skips a build whose contents are
+  already deployed, and after a deploy keeps the newest two versions for rollback, undeploying
+  older ones that no application references.
 - **`upgrade.sh`** deploys the new library version beside the old one and lists the
   applications as waiting for a restart: a framework fix changes no WAR, so step 7 has
   nothing to redeploy for it.

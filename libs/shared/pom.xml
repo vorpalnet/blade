@@ -251,28 +251,28 @@ fi
 							</arguments>
 						</configuration>
 					</execution>
-					<!-- Step 3b: Fingerprint the contents and settle the version.
+					<!-- Step 3b: stamp the library's identity and fingerprint.
+					     Implementation-Version = blade.shared.version + "." + the UTC build
+					     time, yyyymmddHHMMSS: 3.1.0.20261202125012. Every build is its own
+					     version, so a library deploy never collides with one already
+					     deployed: it goes in beside it, and each application binds to the
+					     newest version at or above its floor (Specification-Version, which
+					     stays pegged) when it is next deployed. A timestamp rather than a
+					     build counter because WebLogic ranks versions numerically: counters
+					     from two build machines can't be compared, and a counter restarted
+					     from a tag repeats. The version stays a Dewey decimal (digits and
+					     dots), which is what WebLogic compares.
+
 					     The digest covers what the library carries, not when it was
 					     built: the name, CRC-32 and size of every entry in every JAR
 					     in the WAR, sorted, without the JAR file names (they carry the
 					     project revision) and without META-INF/MANIFEST.MF and
-					     META-INF/maven/ (build dates and versions). It is written into
-					     the WAR as META-INF/blade-shared.digest and compared with
-					     released.digest, the "<version> <digest>" of the last release:
-
-					       same version, same digest  Implementation-Version = version
-					       same version, new digest   prod: FAIL, the version was not bumped
-					                                  dev:  version.<build>, with a warning
-					       version not yet recorded   prod: record it (commit released.digest)
-					                                  dev:  version.<build>
-
-					     A dev build that differs from the release gets its own identity,
-					     so deploy-wls.sh deploys it beside the release instead of
-					     skipping it as unchanged. The suffix keeps the version a Dewey
-					     decimal (digits and dots), which is what WebLogic compares
-					     numerically: 3.1.0.257 is above 3.1.0 and below 3.1.1. -->
+					     META-INF/maven/ (build dates and versions). It goes into the WAR
+					     as META-INF/blade-shared.digest; deploy-wls.sh skips a library
+					     whose digest is already deployed under another version, so a
+					     rebuild of unchanged contents adds nothing to the domain. -->
 					<execution>
-						<id>check-digest</id>
+						<id>stamp-version</id>
 						<phase>package</phase>
 						<goals><goal>exec</goal></goals>
 						<configuration>
@@ -283,11 +283,8 @@ fi
 set -e;
 NAME="${project.build.finalName}";
 VERSION="${blade.shared.version}";
-MODE="${blade.mode}";
-BUILD="${build.number}";
 WARFILE="${project.build.directory}/${project.build.finalName}.war";
 EXPLODED="${project.build.directory}/${project.build.finalName}";
-RECORD="${project.basedir}/released.digest";
 TMP="${project.build.directory}/shared-digest-tmp";
 if command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then HASH="sha256sum"; else HASH="shasum -a 256"; fi;
 rm -rf "$TMP"; mkdir -p "$TMP/META-INF" "$TMP/jars";
@@ -296,34 +293,10 @@ for jar in $(unzip -Z1 "$WARFILE" 'WEB-INF/lib/*.jar' | LC_ALL=C sort); do
   unzip -v "$TMP/jars/one.jar" | awk '$7 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$/ &amp;&amp; NF &gt;= 8 { n = $8; for (i = 9; i &lt;= NF; i++) n = n " " $i; print n " " $7 " " $1 }';
 done | grep -v -e '^META-INF/MANIFEST.MF ' -e '^META-INF/maven/' | LC_ALL=C sort &gt; "$TMP/entries.txt";
 DIGEST=$($HASH &lt; "$TMP/entries.txt" | cut -d' ' -f1);
-REC_VERSION=""; REC_DIGEST="";
-if [ -f "$RECORD" ]; then read -r REC_VERSION REC_DIGEST &lt; "$RECORD" || true; fi;
-SUFFIX="$BUILD";
-[ "$SUFFIX" -gt 0 ] 2&gt;/dev/null || SUFFIX=$(date +%s);
-IMPL="$VERSION";
-if [ "$REC_VERSION" = "$VERSION" ]; then
-  if [ "$REC_DIGEST" != "$DIGEST" ]; then
-    if [ "$MODE" = "prod" ]; then
-      echo "ERROR: $NAME $VERSION was released with different contents. The framework or a bundled JAR changed: bump blade.shared.version in the parent pom." &gt;&amp;2;
-      exit 1;
-    fi;
-    IMPL="$VERSION.$SUFFIX";
-    echo "WARNING: $NAME contents differ from released $VERSION; this dev build identifies as $IMPL";
-  fi;
-else
-  if [ "$MODE" = "prod" ]; then
-    printf '%s %s\n' "$VERSION" "$DIGEST" &gt; "$RECORD";
-    echo "Recorded $NAME $VERSION in $RECORD; commit it with the release";
-  else
-    IMPL="$VERSION.$SUFFIX";
-    echo "$NAME $VERSION is not released yet; this dev build identifies as $IMPL";
-  fi;
-fi;
+IMPL="$VERSION.$(date -u +%Y%m%d%H%M%S)";
 printf '%s\n' "$DIGEST" &gt; "$TMP/META-INF/blade-shared.digest";
 cd "$TMP";
-if [ "$IMPL" != "$VERSION" ]; then
-  unzip -p "$WARFILE" META-INF/MANIFEST.MF | sed "s/^\(Implementation-Version: \)[0-9.]*/\1$IMPL/" &gt; META-INF/MANIFEST.MF;
-fi;
+unzip -p "$WARFILE" META-INF/MANIFEST.MF | sed "s/^\(Implementation-Version: \)[0-9.]*/\1$IMPL/" &gt; META-INF/MANIFEST.MF;
 zip -q "$WARFILE" META-INF/*;
 if [ -d "$EXPLODED" ]; then mkdir -p "$EXPLODED/META-INF"; cp META-INF/* "$EXPLODED/META-INF/"; fi;
 rm -rf "$TMP";
@@ -355,9 +328,9 @@ echo "$NAME Implementation-Version $IMPL, digest $DIGEST"
 						     WebLogic-Application-Version attribute. -->
 						<manifestEntries combine.self="override">
 							<Specification-Title>vorpal-blade-library-shared</Specification-Title>
-							<!-- Both versions are the pegged blade.shared.version (parent
-							     pom), not the project revision. The check-digest step below
-							     may rewrite Implementation-Version for a dev build. -->
+							<!-- Both start as the pegged blade.shared.version (parent pom),
+							     not the project revision; the stamp-version step above adds
+							     the build time to Implementation-Version. -->
 							<Specification-Version>${blade.shared.version}</Specification-Version>
 							<Specification-Vendor>VORPAL.ORG</Specification-Vendor>
 							<Implementation-Title>${project.build.finalName}.war</Implementation-Title>

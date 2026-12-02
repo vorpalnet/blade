@@ -26,7 +26,7 @@ loads.
 |---|---|---|
 | `Extension-Name` | `blade-shared-3` | The compatibility line. A change that breaks 3.x applications gets a new name, `blade-shared-4`, so no application binds to it by accident. |
 | `Specification-Version` | `blade.shared.version`, e.g. `3.1.0` | The library's version. Applications state their floor against it. |
-| `Implementation-Version` | the same, or `3.1.0.<build>` for a dev build | Which build of that version. |
+| `Implementation-Version` | `3.1.0.<UTC build time>`, e.g. `3.1.0.20261202125012` | Which build: every build is its own version. |
 
 An application's `specification-version` is its floor: the oldest library it runs on. With
 `exact-match` false, WebLogic binds it to the newest deployed version at or above the floor, and
@@ -37,33 +37,28 @@ Versions are digits and dots only. WebLogic compares them number by number, and 
 any other character (`3.1.0-b256`) can't be ranked, so "newest" stops resolving once two
 versions are deployed.
 
-### The version is pegged
+### Every build is its own version
 
-`blade.shared.version` in the parent POM is **not** the project revision. It changes only when
-the framework or a bundled JAR changes. A BLADE release that touched neither keeps the library
-version already deployed, so there is nothing new to deploy or restart.
+The `Specification-Version`, `blade.shared.version` in the parent POM, is **not** the project
+revision. It is the floor applications state, and it changes only when applications need
+something a newer framework added.
 
-To keep that honest, the build fingerprints the library's contents and writes the digest into
-the WAR as `META-INF/blade-shared.digest`. The digest covers the name, CRC-32 and size of every
-entry in every bundled JAR, and leaves out build dates and JAR file names, so two builds of the
-same code agree. It is compared with `released.digest` in this directory, the version and digest
-of the last release:
+The `Implementation-Version` adds the UTC build time, `yyyymmddHHMMSS`. Every build therefore
+has its own identity, so a library deploy never collides with one already deployed: it goes in
+beside it, and each application binds to the newest version when it is next deployed. A
+timestamp, not a build counter, because WebLogic ranks versions numerically: counters from two
+build machines can't be compared, and a counter that restarts from a tag repeats.
 
-| Build | Contents match the release | Contents differ | Version not yet released |
-|---|---|---|---|
-| `--prod` | version as is | **fails:** bump `blade.shared.version` | writes `released.digest`; commit it with the release |
-| dev | version as is | `<version>.<build>`, with a warning | `<version>.<build>` |
+The build also fingerprints the library's contents and writes the digest into the WAR as
+`META-INF/blade-shared.digest`. The digest covers the name, CRC-32 and size of every entry in
+every bundled JAR, and leaves out build dates and JAR file names, so two builds of the same code
+agree. `deploy.sh` records it on each library it deploys and uses it two ways:
 
-A dev build that differs from the release gets its own identity, so `deploy.sh` deploys it
-beside the release instead of skipping it as already deployed, and removes older dev versions
-that no application references. Released versions are never removed by the tooling, so a
-rollback is always available.
-
-### Releasing a library change
-
-1. Bump `blade.shared.version` in the parent `pom.xml`.
-2. `./build.sh --prod` records the new version in `released.digest`.
-3. Commit `released.digest` with the release.
+- **A rebuild of unchanged contents is skipped** (`LIBRARY_UNCHANGED`): the version already
+  deployed serves, so redeploying a build adds nothing to the domain.
+- **Old versions are pruned.** After a deploy it keeps the newest two versions for rollback and
+  undeploys older ones no application references. WebLogic refuses to undeploy a version an
+  application still references, so those stay until their applications move on.
 
 ## What's inside
 
