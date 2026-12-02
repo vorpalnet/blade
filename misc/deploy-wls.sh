@@ -147,21 +147,23 @@ try:
                 deploy(name, '${WLS_SOURCE}', targets=tg, upload='true', block='true', libraryModule='true')
                 print('DEPLOYED_LIBRARY ' + target_id + ' (apps bind to it when next deployed)')
                 # A dev build of blade-shared-3 whose contents differ from the release
-                # is versioned <version>.<build> (four or more parts). Each one would
-                # otherwise pile up beside the last, so drop the older dev versions.
+                # is versioned <version>.<build> (four or more parts). Drop the dev
+                # versions this one supersedes, after a dev deploy AND after a release:
+                # 3.1.0.1115 ranks above 3.1.0 (a longer version is higher), so a
+                # leftover dev build would capture every app deployed after the release.
                 # WebLogic refuses to undeploy one an app still references, which is
                 # the guard: those stay until the app moves on. Released versions
                 # (three parts) are never touched, so a rollback is always there.
-                if len(target_id.split('@')[-1].split('.')) >= 4:
-                    for l in versions:
-                        old = l.getName()
-                        if old == target_id or len(old.split('@')[-1].split('.')) < 4:
-                            continue
-                        try:
-                            undeploy(old, block='true', libraryModule='true')
-                            print('PRUNED_LIBRARY ' + old)
-                        except Exception, pe:
-                            print('KEPT_LIBRARY ' + old + ' (still referenced)')
+                for l in versions:
+                    old = l.getName()
+                    if old == target_id or len(old.split('@')[-1].split('.')) < 4:
+                        continue
+                    try:
+                        undeploy(old, block='true', libraryModule='true')
+                        print('PRUNED_LIBRARY ' + old)
+                    except Exception, pe:
+                        print('KEPT_LIBRARY ' + old + ' (still referenced; apps deployed now bind to it'
+                              + ' if it outranks ' + target_id + ': undeploy its apps first)')
             else:
                 print('deploy library ' + name + ' (' + target_id + ') -> ${WLS_TARGETS} ...')
                 deploy(name, '${WLS_SOURCE}', targets='${WLS_TARGETS}', upload='true', block='true', libraryModule='true')
