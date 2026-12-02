@@ -2,6 +2,14 @@
 
 ## Unreleased (branch analytics2)
 
+### deploy.sh refuses a versioned/unversioned swap
+
+A dev build carries no application version; a `--prod` or customer build carries `<rev>-<build>`
+(`WebLogic-Application-Version`). WebLogic cannot redeploy an unversioned application from a
+versioned archive, or the reverse. `deploy.sh` (WLST engine) now checks the archive against the
+running application and stops with `VERSION_MISMATCH`, naming both, before WebLogic is asked;
+nothing changes. Keep each domain to one kind of build.
+
 ### The CRUD service is retired
 
 `services/crud` moved to `retired/crud` and is no longer built or bundled in the services EAR.

@@ -210,6 +210,7 @@ The JARs can be updated in place and re-activated by a rolling engine-tier resta
 | `REFUSING: <env>.conf is not gitignored` | A conf inside the repo is tracked by git | Move it to `~/.blade/`, or gitignore it |
 | `--all` aborts: "the AdminServer is unreachable" | Can't connect — server down, or the t3s trust store missing | Start the AdminServer; for t3s, ensure `~/.blade/<env>/blade-trust.p12` and `tls.trust.passphrase` are present |
 | FSMAR config changes ignored | Engine tier not restarted | Rolling restart of the engine tier |
+| `VERSION_MISMATCH … is deployed without an application version` (or *with*) | A dev build carries no application version; a `--prod` or customer build carries `<rev>-<build>`. WebLogic cannot replace one kind with the other, so `deploy.sh` refuses before trying | Deploy a build of the same kind as the one running, or undeploy the app first (its calls end), then deploy. Keep each domain to one kind. |
 
 ## Appendix: artifact-to-target map
 

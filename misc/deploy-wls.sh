@@ -78,6 +78,16 @@ if [ "$WLS_LIBRARY" = "true" ] && { [ "$WLS_ACTION" = "deploy" ] || [ "$WLS_ACTI
     WLS_LIB_DIGEST="$(unzip -p "$WLS_SOURCE" META-INF/blade-shared.digest 2>/dev/null | tr -cd '0-9a-f')"
 fi
 
+# For an application deploy, the archive's application version (empty when it
+# carries none, as a dev build does). WebLogic cannot redeploy an unversioned
+# application from a versioned archive, or the reverse; the WLST below refuses
+# that before WebLogic is asked.
+WLS_APP_VER=""
+if [ "$WLS_LIBRARY" != "true" ] && [ "$WLS_ACTION" = "deploy" ] && [ -f "$WLS_SOURCE" ] && command -v unzip >/dev/null 2>&1; then
+    WLS_APP_VER="$(unzip -p "$WLS_SOURCE" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' \
+        | sed -n 's/^WebLogic-Application-Version:[[:space:]]*//p' | head -1 | tr -cd 'A-Za-z0-9._-')"
+fi
+
 PY="$(mktemp /tmp/blade-deploy.XXXXXX.py)"
 trap 'rm -f "$PY"' EXIT
 
@@ -225,7 +235,20 @@ try:
                         print('KEPT_LIBRARY ' + old + ' (still referenced)')
         else:
             m = app_map()
-            if name in m:
+            archive_ver = '${WLS_APP_VER}'
+            deployed_ver = (name in m and '#' in m[name]) and m[name].split('#', 1)[1] or ''
+            if name in m and (archive_ver == '') != (deployed_ver == ''):
+                # WebLogic refuses to swap an unversioned application for a versioned
+                # one, or the reverse. Say which is which, and change nothing.
+                if deployed_ver:
+                    print('VERSION_MISMATCH ' + m[name] + ' is deployed with application version ' + deployed_ver
+                          + ', but ${WLS_SOURCE} carries none (a dev build).')
+                else:
+                    print('VERSION_MISMATCH ' + m[name] + ' is deployed without an application version, but'
+                          + ' ${WLS_SOURCE} carries ' + archive_ver + ' (a --prod or customer build).')
+                print('  Deploy a build of the same kind, or undeploy ' + name + ' first (its calls end).')
+                refused = 1
+            elif name in m:
                 # redeploy()'s 2nd positional is planPath (a deployment-plan XML),
                 # NOT the archive. Passing the .war there makes WLST parse the ZIP
                 # as XML: "Malformed UTF-8 char -- is an XML encoding declaration
