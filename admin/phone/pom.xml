@@ -22,10 +22,10 @@
 		claim — across to a gateway on another host.</description>
 
 	<dependencies>
-		<!-- The framework JAR (SettingsManager, Configuration, JwtIssuer) is the
-		     only compile dep; JAX-RS, Servlet and Jackson come from the blade-shared
-		     shared library at runtime. Inherits the parent pom's packagingExcludes
-		     regex, which bundles ONLY the framework JAR. -->
+		<!-- The framework (SettingsManager, Configuration, JwtIssuer) is the only
+		     compile dep. At runtime it comes from the blade-shared-3 library with
+		     JAX-RS, Servlet and Jackson; the parent's packagingExcludes keeps
+		     WEB-INF/lib empty. -->
 		<dependency>
 			<groupId>org.vorpal.blade</groupId>
 			<artifactId>vorpal-blade-library-framework</artifactId>

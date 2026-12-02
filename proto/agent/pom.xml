@@ -30,8 +30,8 @@
 
 	<build>
 		<!-- SIP app: finalName == context-root == "agent", a single flat segment,
-		     so the App Router's `next` can resolve it. Skinny WAR: only the
-		     framework jar rides inside; third-party jars come from blade-shared. -->
+		     so the App Router's `next` can resolve it. Skinny WAR: the framework
+		     and third-party jars come from blade-shared-3. -->
 		<finalName>agent</finalName>
 		<plugins>
 			<plugin>

@@ -17,9 +17,10 @@
 
 	<dependencies>
 		<!-- 3rd-party deps at compile scope so they flow transitively to
-		     any module that depends on the framework. At runtime these
-		     come from the shared library WAR; the parent pom's WAR plugin
-		     packagingExcludes strips them from WEB-INF/lib. -->
+		     any module that depends on the framework. At runtime they and
+		     the framework itself come from the blade-shared-3 library WAR;
+		     the parent pom's WAR plugin packagingExcludes strips them all
+		     from an application's WEB-INF/lib. -->
 		<dependency>
 			<groupId>com.fasterxml.jackson.dataformat</groupId>
 			<artifactId>jackson-dataformat-xml</artifactId>
@@ -91,7 +92,7 @@
 		<!-- Test scope only. Lets the mapper's output be validated against the
 		     schema the catalog declares for it — two files that must agree, and
 		     nothing else would notice if they stopped. At runtime this ships in
-		     the blade-shared library, so nothing reaches WEB-INF/lib. -->
+		     the blade-shared-3 library, so nothing reaches WEB-INF/lib. -->
 		<dependency>
 			<groupId>com.networknt</groupId>
 			<artifactId>json-schema-validator</artifactId>

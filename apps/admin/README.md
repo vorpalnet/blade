@@ -2,8 +2,9 @@
 
 Bundles every BLADE admin webapp into one deployable for the AdminServer, so the whole
 admin tier deploys in one step. The EAR is purely a packaging convenience: it bundles no
-libraries — each WAR inside is self-contained (its own framework JAR, referencing
-[blade-shared](../../libs/shared/README.md) through its own `weblogic.xml`).
+libraries — each WAR inside is self-contained, referencing
+[blade-shared-3](../../libs/shared/README.md), which carries the framework, through its own
+`weblogic.xml`.
 
 ## How it's assembled
 

@@ -35,7 +35,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 ///
 /// **The server never compiles this.** The output is source, delivered to the
 /// developer as text or as a zip. There is deliberately no runtime compilation
-/// and no publishing of a generated model jar into the `blade-shared` library:
+/// and no publishing of a generated model jar into the `blade-shared-3` library:
 /// the wire contract for this bus is the JSON Schema, not a shared Java class,
 /// so a consumer written in another language stays a first-class citizen. Please
 /// do not add compilation here later without revisiting that decision.

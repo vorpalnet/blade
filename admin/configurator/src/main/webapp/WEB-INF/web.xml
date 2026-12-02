@@ -39,7 +39,7 @@
 	
  -->
 
-	<!-- No <taglib> entries: the JSTL tags come from the blade-shared library,
+	<!-- No <taglib> entries: the JSTL tags come from the blade-shared-3 library,
 	     whose taglibs-standard-impl JAR declares its own URIs. A taglib-location
 	     naming /WEB-INF/lib/taglibs-standard-impl-*.jar points at a JAR the
 	     skinny WAR strips, and the login page then fails to compile. -->

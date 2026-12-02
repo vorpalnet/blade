@@ -3,8 +3,8 @@
 	<wls:weblogic-version>14.1.2</wls:weblogic-version>
 	<wls:context-root>blade/catalog</wls:context-root>
 	<wls:library-ref>
-		<wls:library-name>blade-shared</wls:library-name>
-		<wls:specification-version>3.0</wls:specification-version>
+		<wls:library-name>blade-shared-3</wls:library-name>
+		<wls:specification-version>3.1.0</wls:specification-version>
 		<wls:exact-match>false</wls:exact-match>
 	</wls:library-ref>
 	<wls:session-descriptor>

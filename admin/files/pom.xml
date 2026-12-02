@@ -37,10 +37,9 @@
 
 	<build>
 		<finalName>blade-files</finalName>
-		<!-- Inherits the parent pom's maven-war-plugin packagingExcludes regex,
-		     which bundles ONLY vorpal-blade-library-framework.jar (FilesAPI and
-		     the SettingsManager call into framework classes that aren't in the
-		     shared library). Don't override packagingExcludes with `*.jar`. -->
+		<!-- Inherits the parent pom's skinny-WAR packagingExcludes: no JARs in
+		     WEB-INF/lib. FilesAPI and SettingsManager come from the framework in
+		     blade-shared-3. -->
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

@@ -41,7 +41,7 @@
 			<artifactId>swagger-jaxrs2-servlet-initializer-v2</artifactId>
 		</dependency>
 		<!-- Validates published payloads against the schema their event type
-		     declares. Provided: it ships in the blade-shared library, and the
+		     declares. Provided: it ships in the blade-shared-3 library, and the
 		     skinny-WAR rule keeps every third-party jar out of WEB-INF/lib. -->
 		<dependency>
 			<groupId>com.networknt</groupId>
@@ -51,9 +51,9 @@
 	</dependencies>
 
 	<build>
-		<!-- context-root / WAR name. Inherits the parent pom's war-plugin
-		     packagingExcludes, which keeps only vorpal-blade-library-framework.jar
-		     in WEB-INF/lib — the framework jar carries the v3.events core. -->
+		<!-- context-root / WAR name. Inherits the parent pom's skinny-WAR
+		     packagingExcludes; the v3.events core comes from the framework in
+		     blade-shared-3. -->
 		<finalName>events</finalName>
 	</build>
 

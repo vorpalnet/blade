@@ -190,10 +190,10 @@ template of its own.
 
 ## Deployment
 
-Deploys as a WAR to Oracle OCCAS with the `blade-shared` shared library:
+Deploys as a WAR to Oracle OCCAS with the `blade-shared-3` shared library:
 
 - **Context root**: `test-uac`
-- **WebLogic shared library**: `blade-shared` (specification version 3.0)
+- **WebLogic shared library**: `blade-shared-3` (specification version 3.1.0 or later)
 
 Deploy to every engine-tier node; drive runs per node via REST or
 cluster-wide from the Test Console.

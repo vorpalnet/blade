@@ -16,7 +16,14 @@
 	<name>BLADE Shared Libraries</name>
 
 	<dependencies>
-		<!-- 3rd-party libraries only (no framework JAR — it goes in each service WAR) -->
+		<!-- The BLADE framework. It ships here, not in each WAR, so a framework
+		     fix reaches every application when the library is deployed and the
+		     application next resolves it, without rebuilding the application. -->
+		<dependency>
+			<groupId>org.vorpal.blade</groupId>
+			<artifactId>vorpal-blade-library-framework</artifactId>
+		</dependency>
+		<!-- 3rd-party libraries -->
 		<dependency>
 			<groupId>com.fasterxml.jackson.dataformat</groupId>
 			<artifactId>jackson-dataformat-xml</artifactId>
@@ -128,7 +135,13 @@
 	</dependencies>
 
 	<build>
-		<finalName>blade-shared</finalName>
+		<!-- The library's name and its compatibility line: the manifest's
+		     Extension-Name is this finalName, and deploy-wls.sh finds a deployed
+		     library by the name before its '#Spec@Impl'. A breaking change gets a
+		     new name (blade-shared-4), so no application binds to it by accident.
+		     Literal, not a property: build.sh reads finalName from this file as
+		     text to find the artifact. -->
+		<finalName>blade-shared-3</finalName>
 		<plugins>
 			<!-- Step 1: Copy dependency JARs for package scanning -->
 			<plugin>
@@ -238,6 +251,87 @@ fi
 							</arguments>
 						</configuration>
 					</execution>
+					<!-- Step 3b: Fingerprint the contents and settle the version.
+					     The digest covers what the library carries, not when it was
+					     built: the name, CRC-32 and size of every entry in every JAR
+					     in the WAR, sorted, without the JAR file names (they carry the
+					     project revision) and without META-INF/MANIFEST.MF and
+					     META-INF/maven/ (build dates and versions). It is written into
+					     the WAR as META-INF/blade-shared.digest and compared with
+					     released.digest, the "<version> <digest>" of the last release:
+
+					       same version, same digest  Implementation-Version = version
+					       same version, new digest   prod: FAIL, the version was not bumped
+					                                  dev:  version.<build>, with a warning
+					       version not yet recorded   prod: record it (commit released.digest)
+					                                  dev:  version.<build>
+
+					     A dev build that differs from the release gets its own identity,
+					     so deploy-wls.sh deploys it beside the release instead of
+					     skipping it as unchanged. The suffix keeps the version a Dewey
+					     decimal (digits and dots), which is what WebLogic compares
+					     numerically: 3.1.0.257 is above 3.1.0 and below 3.1.1. -->
+					<execution>
+						<id>check-digest</id>
+						<phase>package</phase>
+						<goals><goal>exec</goal></goals>
+						<configuration>
+							<executable>bash</executable>
+							<arguments>
+								<argument>-c</argument>
+								<argument>
+set -e;
+NAME="${project.build.finalName}";
+VERSION="${blade.shared.version}";
+MODE="${blade.mode}";
+BUILD="${build.number}";
+WARFILE="${project.build.directory}/${project.build.finalName}.war";
+EXPLODED="${project.build.directory}/${project.build.finalName}";
+RECORD="${project.basedir}/released.digest";
+TMP="${project.build.directory}/shared-digest-tmp";
+if command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then HASH="sha256sum"; else HASH="shasum -a 256"; fi;
+rm -rf "$TMP"; mkdir -p "$TMP/META-INF" "$TMP/jars";
+for jar in $(unzip -Z1 "$WARFILE" 'WEB-INF/lib/*.jar' | LC_ALL=C sort); do
+  unzip -p "$WARFILE" "$jar" &gt; "$TMP/jars/one.jar";
+  unzip -v "$TMP/jars/one.jar" | awk '$7 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$/ &amp;&amp; NF &gt;= 8 { n = $8; for (i = 9; i &lt;= NF; i++) n = n " " $i; print n " " $7 " " $1 }';
+done | grep -v -e '^META-INF/MANIFEST.MF ' -e '^META-INF/maven/' | LC_ALL=C sort &gt; "$TMP/entries.txt";
+DIGEST=$($HASH &lt; "$TMP/entries.txt" | cut -d' ' -f1);
+REC_VERSION=""; REC_DIGEST="";
+if [ -f "$RECORD" ]; then read -r REC_VERSION REC_DIGEST &lt; "$RECORD" || true; fi;
+SUFFIX="$BUILD";
+[ "$SUFFIX" -gt 0 ] 2&gt;/dev/null || SUFFIX=$(date +%s);
+IMPL="$VERSION";
+if [ "$REC_VERSION" = "$VERSION" ]; then
+  if [ "$REC_DIGEST" != "$DIGEST" ]; then
+    if [ "$MODE" = "prod" ]; then
+      echo "ERROR: $NAME $VERSION was released with different contents. The framework or a bundled JAR changed: bump blade.shared.version in the parent pom." &gt;&amp;2;
+      exit 1;
+    fi;
+    IMPL="$VERSION.$SUFFIX";
+    echo "WARNING: $NAME contents differ from released $VERSION; this dev build identifies as $IMPL";
+  fi;
+else
+  if [ "$MODE" = "prod" ]; then
+    printf '%s %s\n' "$VERSION" "$DIGEST" &gt; "$RECORD";
+    echo "Recorded $NAME $VERSION in $RECORD; commit it with the release";
+  else
+    IMPL="$VERSION.$SUFFIX";
+    echo "$NAME $VERSION is not released yet; this dev build identifies as $IMPL";
+  fi;
+fi;
+printf '%s\n' "$DIGEST" &gt; "$TMP/META-INF/blade-shared.digest";
+cd "$TMP";
+if [ "$IMPL" != "$VERSION" ]; then
+  unzip -p "$WARFILE" META-INF/MANIFEST.MF | sed "s/^\(Implementation-Version: \)[0-9.]*/\1$IMPL/" &gt; META-INF/MANIFEST.MF;
+fi;
+zip -q "$WARFILE" META-INF/*;
+if [ -d "$EXPLODED" ]; then mkdir -p "$EXPLODED/META-INF"; cp META-INF/* "$EXPLODED/META-INF/"; fi;
+rm -rf "$TMP";
+echo "$NAME Implementation-Version $IMPL, digest $DIGEST"
+								</argument>
+							</arguments>
+						</configuration>
+					</execution>
 				</executions>
 			</plugin>
 			<!-- Step 4: Package as WAR -->
@@ -261,16 +355,15 @@ fi
 						     WebLogic-Application-Version attribute. -->
 						<manifestEntries combine.self="override">
 							<Specification-Title>vorpal-blade-library-shared</Specification-Title>
-							<Specification-Version>3.0</Specification-Version>
+							<!-- Both versions are the pegged blade.shared.version (parent
+							     pom), not the project revision. The check-digest step below
+							     may rewrite Implementation-Version for a dev build. -->
+							<Specification-Version>${blade.shared.version}</Specification-Version>
 							<Specification-Vendor>VORPAL.ORG</Specification-Vendor>
-							<Implementation-Title>blade-shared.war</Implementation-Title>
-							<!-- Versioned independently of the framework <revision>: bump
-							     this by hand only when the bundled 3rd-party JARs change, so
-							     a framework-only build doesn't look like a shared-library
-							     change users must redeploy. -->
-							<Implementation-Version>3.0.6</Implementation-Version>
+							<Implementation-Title>${project.build.finalName}.war</Implementation-Title>
+							<Implementation-Version>${blade.shared.version}</Implementation-Version>
 							<Implementation-Vendor>Vorpal Networks, LLC</Implementation-Vendor>
-							<Extension-Name>blade-shared</Extension-Name>
+							<Extension-Name>${project.build.finalName}</Extension-Name>
 							<Copyright>${blade.copyright}</Copyright>
 							<License>${blade.license}</License>
 							<Built-By>${user.name}</Built-By>

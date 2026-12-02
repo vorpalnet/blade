@@ -19,7 +19,7 @@
 	     tpcc REST API; hosting this WAR on the same server as the services makes
 	     those calls same-origin and sidesteps CORS. Servlets/callflows drop in
 	     later (see README) without moving files; add the framework dep +
-	     blade-shared library-ref at that point. -->
+	     blade-shared-3 library-ref at that point. -->
 	<build>
 		<finalName>blade-demo</finalName>
 	</build>

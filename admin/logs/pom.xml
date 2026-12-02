@@ -42,13 +42,11 @@
 
 	<build>
 		<finalName>blade-logs</finalName>
-		<!-- Inherits the parent pom's maven-war-plugin packagingExcludes regex,
-		     which excludes every JAR EXCEPT vorpal-blade-library-framework.
-		     LogReaderListener (and indirectly LogQueryAPI) calls into
-		     framework classes that aren't in the shared library — the
-		     framework JAR is bundled per-WAR by design. Don't override
-		     packagingExcludes with `*.jar` here; that's what caused the
-		     `NoClassDefFoundError: LogReaderRegistrar` regression. -->
+		<!-- Inherits the parent pom's skinny-WAR packagingExcludes: no JARs in
+		     WEB-INF/lib. LogReaderListener (and indirectly LogQueryAPI) calls
+		     into the framework, which comes from blade-shared-3; a WAR that
+		     references the older blade-shared library, which has no framework,
+		     fails with `NoClassDefFoundError: LogReaderRegistrar`. -->
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

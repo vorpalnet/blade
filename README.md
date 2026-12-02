@@ -47,7 +47,7 @@ What once required a complicated collection of Java classes is now a single clas
 * **JSON-driven configuration** — dynamic config with JSON Schema validation, hot-reload via JMX
 * **SIP-aware logging** — structured logs with sequence diagrams, ANSI color, per-application log files
 * **Carrier-grade FSMAR** — Finite State Machine Application Router chains applications together into sophisticated services
-* **One shared library** — application WARs carry only BLADE code; every 3rd-party JAR ships in `blade-shared`, so one library update patches the whole suite
+* **One shared library** — application WARs carry only their own code; the framework and every 3rd-party JAR ship in `blade-shared-3`, so one library deploy patches the whole suite without rebuilding an application
 * **Graceful overload drain** — an overloaded engine tells the load balancer to stop sending new calls; in-flight calls finish undisturbed
 * **Circuit breakers with SNMP traps** — REST/LDAP/JDBC lookups stop dragging calls through timeouts; one trap down and one up per outage, not a storm
 
@@ -56,12 +56,12 @@ What once required a complicated collection of Java classes is now a single clas
 | Module | Description |
 | --- | --- |
 | [Framework](libs/framework/README.md) | A collection of Java libraries that simplify the creation of SIP Servlets beyond what's provided in JSR-359 — see the [v3 API](libs/framework/src/main/java/org/vorpal/blade/framework/v3/README.md) and [v2 API](libs/framework/src/main/java/org/vorpal/blade/framework/v2/README.md) guides |
-| [Shared](libs/shared/README.md) | The `blade-shared` WebLogic shared library — every 3rd-party JAR, centrally managed |
+| [Shared](libs/shared/README.md) | The `blade-shared-3` WebLogic shared library — the framework and every 3rd-party JAR, centrally managed |
 | [FSMAR](libs/fsmar/README.md) | Finite State Machine Application Router; chain apps together to build sophisticated services |
 
 ### Admin
 
-Deployed to the WebLogic AdminServer as skinny WARs that reference the `blade-shared` shared library, bundled into one EAR by [apps/admin](apps/admin/README.md).
+Deployed to the WebLogic AdminServer as skinny WARs that reference the `blade-shared-3` shared library, bundled into one EAR by [apps/admin](apps/admin/README.md).
 
 | Module | Context Root | Description |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Deployed to the WebLogic AdminServer as skinny WARs that reference the `blade-sh
 
 ### Services
 
-Deployed to the OCCAS cluster as individual WARs — one per service — and also bundled into `blade-services.ear`; deploy either (see [DEPLOYING.md](DEPLOYING.md)). Each WAR includes the framework JAR; 3rd-party libraries come from the shared library.
+Deployed to the OCCAS cluster as individual WARs — one per service — and also bundled into `blade-services.ear`; deploy either (see [DEPLOYING.md](DEPLOYING.md)). The framework and 3rd-party libraries come from the shared library.
 
 | Module | Description |
 | --- | --- |
@@ -148,7 +148,7 @@ See **[DEPLOYING.md](DEPLOYING.md)** for the full deployment guide, `./deploy.sh
 ```
 libs/           Libraries
   framework/      BLADE Framework (JAR) — baseline + v2 + v3 APIs
-  shared/         blade-shared WebLogic shared library (3rd-party JARs only)
+  shared/         blade-shared-3 WebLogic shared library (the framework + 3rd-party JARs)
   fsmar/          Finite State Machine Application Router (fat JAR → approuter/)
 admin/          Admin tools (deployed to AdminServer)
   dashboard/  portal/  redirect/  configurator/  flow/  crud-editor/  files/  tuning/
@@ -263,8 +263,8 @@ Every WAR/JAR the build produces is copied to `dist/` (dev) or `dist/<version>-<
 
 ```
 dist/<version>-<build>/
-  blade-framework.jar         # Framework library (bundled in WARs; not deployed)
-  blade-shared.war            # WebLogic shared library (admin + cluster)
+  blade-framework.jar         # Framework JAR to compile against (not deployed; runtime copy in blade-shared-3)
+  blade-shared-3.war          # WebLogic shared library (admin + cluster)
   blade-fsmar.jar             # FSMAR (copy to OCCAS approuter/)
   blade-admin.ear             # Admin tier → AdminServer. Contains every admin WAR:
                               #   blade-portal.war      → /blade/portal
@@ -293,7 +293,7 @@ Admin-tier WARs are named `blade-<app>.war` so their WebLogic app names never co
 - The dist holds every built module — `build.sh` copies each module's declared `<finalName>` artifact, so a stale WAR from an earlier build under a different name does **not** leak in.
 - **Dist layout — whole-tier EARs and loose WARs both ship.** `dev` writes flat into `dist/`; `prod` nests each release in `dist/<rev>-<build>/`. Either way: the three tier EARs (`blade-admin.ear`, `blade-services.ear`, `blade-test.ear`) at the root, plus the same apps loose in per-tier folders (`lib/ admin/ services/ test/ proto/`). Deploy an EAR for the whole tier in one step, or a loose WAR for per-service **lifecycle** — start/stop/target/redeploy one service. (The Remote Console GUI collapses an EAR to a single row; WLST reads per-module status either way.) **`proto/` has no EAR** — a grab-bag of admin- and service-shaped apps, deployed ad-hoc.
 - **FSMAR JAR** must be installed manually into the OCCAS approuter folder (`./deploy.sh <env> blade-fsmar.jar --approuter`).
-- **Admin WARs** are skinny like service WARs: `WEB-INF/lib` normally carries only the framework jar, and shared 3rd-party JARs come from the `blade-shared` shared library (a JAR only one app uses may sit in that app's own `WEB-INF/lib`). They deploy to AdminServer (as `blade-admin.ear`, or individually).
+- **Admin WARs** are skinny like service WARs: `WEB-INF/lib` normally carries nothing, and the framework and shared 3rd-party JARs come from the `blade-shared-3` shared library (a JAR only one app uses may sit in that app's own `WEB-INF/lib`). They deploy to AdminServer (as `blade-admin.ear`, or individually).
 - On a failed build, the current build's `dist/` directory is deleted to prevent incomplete artifacts.
 
 ### Skipping the dist copy (dev mode)
@@ -316,7 +316,7 @@ export BLADE_SKIP_DIST=1         # sticky for the current shell
 ./deploy.sh production --all           # deploy the whole build, in dependency order
 
 # or one artifact at a time:
-./deploy.sh production blade-shared.war   AdminServer,cluster1 --library
+./deploy.sh production blade-shared-3.war AdminServer,cluster1 --library
 ./deploy.sh production blade-fsmar.jar    --approuter               # FSMAR: a separate file copy, not part of --all
 ./deploy.sh production gateway.war        cluster1                  # one loose WAR
 ./deploy.sh production gateway.war        cluster1 --dry-run        # print, change nothing

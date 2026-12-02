@@ -9,7 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /// properties in their declared order (`@JsonPropertyOrder`), nulls left out.
 ///
 /// Every Jackson writer Jersey has for the application (the two in
-/// `blade-shared`'s `jackson-jaxrs-json-provider` are registered by annotation
+/// `blade-shared-3`'s `jackson-jaxrs-json-provider` are registered by annotation
 /// scanning and cannot be removed) asks for its mapper through this resolver,
 /// so whichever of them Jersey picks, the bytes are the same.
 ///

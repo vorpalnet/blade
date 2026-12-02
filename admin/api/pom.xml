@@ -28,10 +28,9 @@
 	</description>
 
 	<dependencies>
-		<!-- Same as portal/flow: the framework JAR (SettingsManager, Configuration)
-		     is the only compile dep; JAX-RS, Servlet, and Jackson come from the
-		     blade-shared shared library at runtime. Inherits the parent pom's
-		     packagingExcludes regex, which bundles ONLY the framework JAR. -->
+		<!-- Same as portal/flow: the framework (SettingsManager, Configuration) is
+		     the only compile dep. At runtime it comes from the blade-shared-3
+		     library with JAX-RS, Servlet and Jackson; WEB-INF/lib stays empty. -->
 		<dependency>
 			<groupId>org.vorpal.blade</groupId>
 			<artifactId>vorpal-blade-library-framework</artifactId>

@@ -64,7 +64,7 @@
 #   ./deploy.sh production blade-admin.ear AdminServer
 #   ./deploy.sh production gateway.war cluster1
 #   ./deploy.sh production blade-services.ear cluster1
-#   ./deploy.sh production blade-shared.war cluster1 --library
+#   ./deploy.sh production blade-shared-3.war cluster1 --library
 #   ./deploy.sh production blade-fsmar.jar --approuter
 #   ./deploy.sh production blade-agent.jar --agent
 #   ./deploy.sh production blade-overload.jar --domain-lib
@@ -560,13 +560,21 @@ do_all() {
         return 0
     }
 
+    # The shared library is named for its compatibility line (blade-shared-3), so
+    # find it by pattern rather than by one fixed name. The pattern also takes the
+    # pre-3.1 blade-shared.war, so --build of an older release still deploys it.
+    local shared_war shared_name
+    shared_war="$(ls "${DIST_DIR}/lib"/blade-shared*.war 2>/dev/null | head -1)"
+    shared_war="${shared_war:-${DIST_DIR}/lib/blade-shared-3.war}"
+    shared_name="$(basename "${shared_war%.war}")"
+
     if [ "$action" = undeploy ]; then
         _tier test     "$t_test"    blade-test     || return 1
         _tier services "$t_cluster" blade-services || return 1
         _tier admin    "$t_admin"   blade-admin    || return 1
-        _one blade-shared "${DIST_DIR}/lib/blade-shared.war" "$t_both" true || return 1
+        _one "$shared_name" "$shared_war" "$t_both" true || return 1
     else
-        _one blade-shared "${DIST_DIR}/lib/blade-shared.war" "$t_both" true || return 1
+        _one "$shared_name" "$shared_war" "$t_both" true || return 1
         _tier admin    "$t_admin"   blade-admin    || return 1
         _tier services "$t_cluster" blade-services || return 1
         _tier test     "$t_test"    blade-test     || return 1

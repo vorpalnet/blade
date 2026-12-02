@@ -36,10 +36,9 @@
 
 	<build>
 		<finalName>blade-security</finalName>
-		<!-- Inherits the parent pom's maven-war-plugin packagingExcludes regex,
-		     which keeps only vorpal-blade-library-framework.jar in WEB-INF/lib.
-		     That jar carries the v3 security package (JwtAuthFilter, etc.), so
-		     JAX-RS scanning picks the filter up here without bundling Nimbus. -->
+		<!-- Inherits the parent pom's skinny-WAR packagingExcludes: WEB-INF/lib
+		     is empty. The framework in blade-shared-3 carries the v3 security
+		     package (JwtAuthFilter, etc.) and Nimbus. -->
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

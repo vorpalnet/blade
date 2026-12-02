@@ -32,9 +32,9 @@
 	</dependencies>
 
 	<build>
-		<!-- Inherits the parent pom's war-plugin packagingExcludes (bundles ONLY
-		     vorpal-blade-library-framework.jar; all 3rd-party JARs come from the
-		     blade-shared shared library). -->
+		<!-- Inherits the parent pom's skinny-WAR packagingExcludes (no JARs; the
+		     framework and all 3rd-party JARs come from the blade-shared-3 shared
+		     library). -->
 		<!-- A SIP servlet application is named for its context root: that is the
 		     name the container reports to the App Router, and the name FSMAR
 		     configs target. Do not prefix it. -->

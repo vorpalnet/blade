@@ -2,6 +2,35 @@
 
 ## Unreleased (branch analytics2)
 
+### The framework ships in the shared library: `blade-shared-3`
+
+Application WARs no longer carry `vorpal-blade-library-framework.jar`. The framework now ships
+in the WebLogic shared library beside the third-party JARs, so a framework fix reaches every
+application when the library is deployed and the application next restarts or redeploys. No
+application needs a rebuild to get it.
+
+- **The library is renamed `blade-shared-3`.** The name carries the compatibility line; a
+  release that breaks 3.x applications would be `blade-shared-4`, so no application binds to
+  it by accident. The old `blade-shared` stays deployed for WARs built before this change,
+  which still carry their own framework, until the last of them is rebuilt.
+- **An application states a floor, not a version.** Its `weblogic.xml` names
+  `blade-shared-3` with `specification-version` `3.1.0` and `exact-match` false. WebLogic
+  binds it to the newest deployed version at or above the floor, and refuses to deploy it
+  when none is, so a missing framework shows up at deploy time and not in the middle of a call.
+- **The library's version is pegged.** `blade.shared.version` in the parent pom moves only
+  when the framework or a bundled JAR changes. A BLADE release that changed neither keeps the
+  library version already deployed, so there is nothing new to deploy or restart.
+- **A forgotten bump fails the build.** The build fingerprints the library's contents (every
+  entry of every bundled JAR, not timestamps) and compares them with
+  `libs/shared/released.digest`. A `--prod` build whose contents changed under an unbumped
+  version stops with "bump blade.shared.version"; the first `--prod` build of a new version
+  writes the record, which is committed with the release. A dev build that differs from the
+  release is versioned `<version>.<build>`, so it deploys beside the release, and
+  `deploy.sh` removes older dev versions that nothing references.
+- **`upgrade.sh`** deploys the new library version beside the old one and lists the
+  applications as waiting for a restart: a framework fix changes no WAR, so step 7 has
+  nothing to redeploy for it.
+
 ### upgrade.sh: a new BLADE onto a running domain, in one command
 
 `git pull && ./upgrade.sh <env>` builds, reconciles the event bus and the analytics data

@@ -42,18 +42,19 @@ OCCAS loads its SPI entry (`META-INF/services/javax.servlet.sip.ar.spi.SipApplic
 - **Takes effect after:** engine-tier server restart (not AdminServer).
 - **Why it's different:** FSMAR is code that runs *inside OCCAS itself*, not an application deployed on top of it. It cannot be hot-updated or targeted the way WARs/EARs can.
 
-### 2. Shared library — `blade-shared.war`
+### 2. Shared library — `blade-shared-3.war`
 
-A WebLogic shared library with `Extension-Name: blade-shared`, containing every 3rd-party JAR that BLADE needs (Jackson, Swagger, JSON Schema, etc.). Every other BLADE application (admin and services) references it via `<library-ref>` in `weblogic.xml` instead of bundling its own copies.
+A WebLogic shared library with `Extension-Name: blade-shared-3`, containing the BLADE framework and every 3rd-party JAR that BLADE needs (Jackson, Swagger, JSON Schema, etc.). Every other BLADE application (admin and services) references it via `<library-ref>` in `weblogic.xml` instead of bundling its own copies.
 
-- **Artifact:** `dist/<ver>-<build>/blade-shared.war`
-- **Goes to:** **Both** AdminServer **and** the engine cluster — because both admin apps and services apps reference it.
+- **Artifact:** `dist/<ver>-<build>/lib/blade-shared-3.war`
+- **Goes to:** **Both** AdminServer **and** the engine cluster, because both admin apps and services apps reference it.
 - **Why it's deployed twice:** WebLogic shared libraries are scoped to deployment targets. An admin app on AdminServer can only resolve a library that's also deployed to AdminServer, and the same goes for the cluster.
-- **Updating:** bumping a 3rd-party version requires one shared-library redeploy, not a rebuild of every service.
+- **Updating:** a framework fix or a 3rd-party bump is one library deploy, not a rebuild of every service. The new version deploys beside the old one; each application binds to it at its next restart or redeploy. The library's version only moves when its contents change, so most BLADE releases leave it alone (see [libs/shared](libs/shared/README.md)).
+- **Older WARs:** WARs built before the framework moved into the library carry their own framework and reference the older `blade-shared` library. Leave that one deployed until the last of them is rebuilt.
 
 ### 3. Admin apps — `blade-admin.ear` (root) / `dist/<ver>/admin/` (loose)
 
-Management tools that run **only on AdminServer**. The whole-tier EAR sits at the dist root (`dist/<ver>/blade-admin.ear`); the same apps ship loose under `dist/<ver>/admin/`. Deploy the EAR in one step, or one WAR at a time — your call, per deploy. Each bundled WAR is self-contained exactly as it deploys standalone — it carries the framework jar and references the `blade-shared` shared library via its own `weblogic.xml`. The EAR is a packaging convenience over those WARs; it bundles no libraries itself. The bundled web modules and their (unchanged) context-roots:
+Management tools that run **only on AdminServer**. The whole-tier EAR sits at the dist root (`dist/<ver>/blade-admin.ear`); the same apps ship loose under `dist/<ver>/admin/`. Deploy the EAR in one step, or one WAR at a time — your call, per deploy. Each bundled WAR is self-contained exactly as it deploys standalone: it references the `blade-shared-3` shared library, which carries the framework, via its own `weblogic.xml`. The EAR is a packaging convenience over those WARs; it bundles no libraries itself. The bundled web modules and their (unchanged) context-roots:
 
 | Source module | WAR (in EAR) | Context root | Purpose |
 |---|---|---|---|
@@ -79,7 +80,7 @@ The SIP service applications (Analytics, Hold, Proxy-Registrar, Gateway, etc.). 
 - **Loose WARs** — one WebLogic deployment per service (`hold`, `gateway`, …), each **individually visible** in Remote Console with its own state, start/stop and targeting. This is the model to reach for when you want per-service control (Remote Console cannot see inside an EAR).
 - **The EAR** — the whole tier in one deployment, when a single unit is more convenient than a longer per-WAR loop.
 
-Each WAR is self-contained exactly as it deploys standalone: framework JAR inside + the `blade-shared` shared-library reference in its own `weblogic.xml` (filenames match the context-root: `hold.war`, `gateway.war`).
+Each WAR is self-contained exactly as it deploys standalone: its classes plus the `blade-shared-3` shared-library reference in its own `weblogic.xml`, which brings the framework (filenames match the context-root: `hold.war`, `gateway.war`).
 
 - **Goes to:** the **cluster only** (engine tier). Services handle live SIP traffic; AdminServer doesn't.
 - **Test apps** (also used as live-diagnostics tools): `test-uac`, `test-uas`, `test-b2bua` in `dist/<ver>/test/`.
@@ -106,7 +107,7 @@ For finer control, deploy **one artifact at a time** — name the exact file and
 target, and `deploy.sh` does exactly that:
 
 ```bash
-./deploy.sh production blade-shared.war   AdminServer,cluster1 --library   # shared library → both
+./deploy.sh production blade-shared-3.war AdminServer,cluster1 --library   # shared library → both
 ./deploy.sh production blade-fsmar.jar    --approuter                      # FSMAR jar into approuter/
 ./deploy.sh production blade-admin.ear    AdminServer                      # admin tier as one EAR ...
 ./deploy.sh production blade-portal.war   AdminServer                      #   ... or a single admin WAR
@@ -143,7 +144,7 @@ Maven — and otherwise through the WebLogic Maven plugin.
 | `./deploy.sh production blade-admin.ear AdminServer` | Deploy the admin EAR to AdminServer |
 | `./deploy.sh production gateway.war cluster1` | Deploy one service WAR to the cluster |
 | `./deploy.sh production blade-services.ear cluster1` | Deploy the whole services tier as one EAR |
-| `./deploy.sh production blade-shared.war cluster1 --library` | Deploy as a WebLogic shared library |
+| `./deploy.sh production blade-shared-3.war cluster1 --library` | Deploy as a WebLogic shared library |
 | `./deploy.sh production blade-fsmar.jar --approuter` | Copy the FSMAR jar into `approuter.dir` (no WebLogic) |
 | `./deploy.sh production gateway.war cluster1 undeploy` | Undeploy the app named `gateway` |
 | `./deploy.sh production blade-admin.ear AdminServer status` | `list-apps` against WebLogic |
@@ -201,8 +202,8 @@ The JARs can be updated in place and re-activated by a rolling engine-tier resta
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `NoClassDefFoundError` on an admin app | Shared library not deployed to AdminServer | `./deploy.sh <env> blade-shared.war AdminServer --library` |
-| `NoClassDefFoundError` on a service in the cluster | Shared library not deployed to the cluster | `./deploy.sh <env> blade-shared.war <cluster> --library` |
+| `NoClassDefFoundError` on an admin app | Shared library not deployed to AdminServer | `./deploy.sh <env> blade-shared-3.war AdminServer --library` |
+| `NoClassDefFoundError` on a service in the cluster | Shared library not deployed to the cluster | `./deploy.sh <env> blade-shared-3.war <cluster> --library` |
 | `ClassCastException: class X cannot be cast to class X` | Two copies of a class are visible — usually because a service WAR bundles a JAR that's also in the shared library | Rebuild the service WAR; check its `pom.xml` excludes 3rd-party JARs via `packagingExcludes` |
 | Redeploy fails with `CharConversionException` (e.g. `Unconvertible UTF-8 character beginning with 0x8b`) | A *redeploy* re-reads the app's on-server staged descriptor, and an earlier deploy left a bad one there — your freshly built WAR is clean UTF-8, so a *fresh* deploy is fine | Undeploy first, then deploy: `./deploy.sh <env> <app>.war <target> undeploy` then deploy. For the whole build, `./deploy.sh <env> --all undeploy` then `--all`. |
 | `No target given and no wls.target in …` | No target on the CLI and no `wls.target` in the conf | Name the WebLogic target, or set a default `wls.target` in `<env>.conf` |
@@ -228,9 +229,9 @@ The **whole-tier EARs sit at the dist root**; the loose artifacts sit in per-tie
 
 | Artifact | Deploy as | Target | Purpose |
 |---|---|---|---|
-| `blade-shared.war` | `--library` | AdminServer + cluster | WebLogic shared library (3rd-party JARs) |
+| `blade-shared-3.war` | `--library` | AdminServer + cluster | WebLogic shared library (the framework + 3rd-party JARs) |
 | `blade-fsmar.jar` | `--approuter` | `approuter/` | SIP application router (restart engine tier) |
-| `blade-framework.jar` | *(not deployed)* | bundled in WARs | BLADE framework library |
+| `blade-framework.jar` | *(not deployed)* | consumer builds | BLADE framework JAR to compile against; the runtime copy is in `blade-shared-3` |
 
 **Per-tier folders** — the same apps, loose, for single-app deploys:
 

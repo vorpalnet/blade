@@ -111,7 +111,7 @@ way the layout under `<dist>` is:
 
 ```
 <dist>/            blade-admin.ear, blade-services.ear, blade-test.ear  + build.log
-      /lib/        blade-framework.jar, blade-shared.war, blade-fsmar.jar
+      /lib/        blade-framework.jar, blade-shared-3.war, blade-fsmar.jar
       /admin/      loose admin WARs (same apps as blade-admin.ear)
       /services/   loose service WARs
       /test/       loose test WARs

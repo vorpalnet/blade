@@ -22,7 +22,7 @@
 #   4. database    SchemaUpgrade: the schema on an empty database, the
 #                  migrations it has not had, the views when they changed,
 #                  then each directory in the profile's upgrade.sql.modules
-#   5. library     blade-shared, when this build's version is not deployed
+#   5. library     blade-shared-3, when this build's version is not deployed
 #   6. approuter   blade-fsmar.jar, when it differs from the one installed
 #   7. apps        every deployed application this build has a changed copy
 #                  of, redeployed (ArchiveDigest: by content, not bytes)
@@ -242,20 +242,30 @@ in_build() {   # the path of this artifact in the build, or nothing
 }
 
 # --- 5. shared library -------------------------------------------------------
-step "5. Shared library (blade-shared)"
-LIB_WAR="$(in_build blade-shared.war)"
+step "5. Shared library (blade-shared-3)"
+# Named for its compatibility line (blade-shared-3), so found by pattern. The
+# version is the library's own, pegged, not the build's: a build that did not
+# change the framework or a bundled JAR carries the version already deployed.
+LIB_WAR="$(find "$DIST_DIR" -maxdepth 2 -type f -name 'blade-shared-*.war' 2>/dev/null | head -1)"
 if [ -z "$LIB_WAR" ]; then
-    warn "this build has no blade-shared.war; the deployed library is left as it is."
+    warn "this build has no blade-shared-*.war; the deployed library is left as it is."
 else
+    LIB_NAME="$(basename "${LIB_WAR%.war}")"
     LIB_VER="$(unzip -p "$LIB_WAR" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r' | sed -n 's/^Implementation-Version: *//p' | head -1)"
-    LIB_TGT="$(deployed | awk '$1 == "library" && $2 ~ /^blade-shared/ { print $3; exit }')"
-    if deployed | awk -v v="$LIB_VER" '$1 == "library" && $2 ~ /^blade-shared/ && $2 ~ ("@" v "$") { found=1 } END { exit !found }'; then
-        ok "blade-shared ${LIB_VER} is already deployed"
+    # Targets: this library's, else the older blade-shared's, else the default.
+    LIB_TGT="$(deployed | awk -v n="$LIB_NAME" '$1 == "library" && index($2, n "#") == 1 { print $3; exit }')"
+    [ -n "$LIB_TGT" ] || LIB_TGT="$(deployed | awk '$1 == "library" && $2 ~ /^blade-shared/ { print $3; exit }')"
+    if deployed | awk -v n="$LIB_NAME" -v v="$LIB_VER" '$1 == "library" && index($2, n "#") == 1 && substr($2, length($2) - length(v)) == "@" v { found=1 } END { exit !found }'; then
+        ok "${LIB_NAME} ${LIB_VER} is already deployed"
     else
         quiet_deploy "$ENV_NAME" "$LIB_WAR" "${LIB_TGT:-AdminServer,BEA_ENGINE_TIER_CLUST}" --library ${DRYFLAG:+"$DRYFLAG"} \
-            || die "blade-shared ${LIB_VER} could not be deployed (above)."
-        ok "blade-shared ${LIB_VER} deployed"
-        CHANGED+=("blade-shared ${LIB_VER} deployed beside the earlier version, which stays until you undeploy it")
+            || die "${LIB_NAME} ${LIB_VER} could not be deployed (above)."
+        ok "${LIB_NAME} ${LIB_VER} deployed"
+        CHANGED+=("${LIB_NAME} ${LIB_VER} deployed beside the earlier version, which stays until you undeploy it")
+        # The framework lives in the library, so a framework fix changes no WAR and
+        # step 7 redeploys nothing for it. A running application keeps the library
+        # version it bound to until it is restarted or redeployed.
+        RESTART+=("the applications that reference ${LIB_NAME}, to bind ${LIB_VER} (a restart or a redeploy; no rebuild)")
     fi
 fi
 

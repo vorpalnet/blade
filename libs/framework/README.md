@@ -151,7 +151,7 @@ For the pieces on their own:
 - [v2 API](src/main/java/org/vorpal/blade/framework/v2/README.md) - the frozen line, with the callflow, b2bua, config, and logging guides
 
 ### Shared Libraries
-- [libs/shared](../shared/README.md) - the `blade-shared` WebLogic shared library (all 3rd-party JARs)
+- [libs/shared](../shared/README.md) - the `blade-shared-3` WebLogic shared library, which carries this framework and all 3rd-party JARs
 - [libs/fsmar](../fsmar/README.md) - FSMAR, the Finite State Machine Application Router
 
 ### Administrative Tools

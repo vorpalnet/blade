@@ -27,9 +27,8 @@
 
 	<!-- Framework JAR for the SettingsManager that registers this app's
 	     name/tagline/description metadata MBean (the portal launcher card).
-	     The framework JAR is bundled per-WAR (the parent's packagingExcludes
-	     keeps it); its 3rd-party transitives come from the shared library
-	     via the library-ref in weblogic.xml. -->
+	     At runtime the framework and its 3rd-party transitives come from the
+	     blade-shared-3 library via the library-ref in weblogic.xml. -->
 	<dependencies>
 		<dependency>
 			<groupId>org.vorpal.blade</groupId>
@@ -89,8 +88,7 @@ fi
 				<configuration>
 					<!-- Content comes from the collect script; WEB-INF + favicon
 					     from src/main/webapp. packagingExcludes is inherited from
-					     the parent (keep only the framework JAR, exclude 3rd-party
-					     transitives — those resolve via the shared library). -->
+					     the parent (no JARs; they resolve via the shared library). -->
 					<warSourceDirectory>${project.build.directory}/javadoc-content</warSourceDirectory>
 					<webResources>
 						<resource>

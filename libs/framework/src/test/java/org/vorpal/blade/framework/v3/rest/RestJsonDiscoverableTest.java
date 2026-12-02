@@ -63,7 +63,7 @@ class RestJsonDiscoverableTest {
 				recorder.registered);
 	}
 
-	/// A scanning application already has blade-shared's writers; no second one.
+	/// A scanning application already has blade-shared-3's writers; no second one.
 	@Test
 	void aScannedJacksonWriterIsNotDoubled() {
 		Recorder recorder = new Recorder();

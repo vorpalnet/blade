@@ -41,8 +41,9 @@ every BLADE app shares. Only one line is yours to set, the context root in `webl
 ```
 
 That name is how the app deploys and how other apps route to it. One line below it,
-`weblogic.xml` references the `blade-shared` library — that's where BLADE keeps its
-third-party jars, so your WAR stays skinny and carries only the framework. Leave it as is.
+`weblogic.xml` references the `blade-shared-3` library: that's where BLADE keeps the
+framework and its third-party jars, so your WAR stays skinny and carries only your code.
+Leave it as is.
 
 Now the interesting part: the four Java classes.
 

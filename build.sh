@@ -72,7 +72,7 @@
 #   first each build); production nests each release in dist/<rev>-<build>/. Either
 #   way the layout under <dist> is:
 #     <dist>/            the whole-tier EARs (blade-admin/services/test.ear) + build.log
-#     <dist>/lib/        blade-framework.jar, blade-shared.war, blade-fsmar.jar
+#     <dist>/lib/        blade-framework.jar, blade-shared-3.war, blade-fsmar.jar
 #     <dist>/admin/      loose admin WARs (the same apps as blade-admin.ear)
 #     <dist>/services/   loose service WARs
 #     <dist>/test/       loose test WARs
@@ -393,8 +393,8 @@ copy_all_to_dist() {
 
 # --- Write dist/<ver>-<build>/DEPLOYMENT.txt after a successful build ---
 # Emits a four-column table (Artifact, Tier, Target, Purpose) describing every
-# artifact actually present in DISTDIR. Walks each tier subdirectory plus the
-# dist root (for libraries and the build conf files).
+# artifact actually present in DISTDIR. Walks the dist root (EARs and the build
+# conf files), lib/, and each tier subdirectory.
 write_deployment_manifest() {
     [ -d "$DISTDIR" ] || return 0
     local manifest="${DISTDIR}/DEPLOYMENT.txt"
@@ -431,7 +431,12 @@ write_deployment_manifest() {
         esac
     }
 
-    # Classify a root-level artifact (libraries + build conf files).
+    # Classify a proto/ WAR: incubator apps, never in an EAR, deployed by hand.
+    classify_proto_war() {
+        echo "proto|by hand|Incubator app, not in a tier EAR (context: /${1%.war})"
+    }
+
+    # Classify a lib/ or root-level artifact (libraries, EARs, build conf files).
     classify_root_artifact() {
         case "$1" in
             blade-fsmar.jar)
@@ -440,10 +445,10 @@ write_deployment_manifest() {
                 echo "agent|-javaagent|Network agent: loaded by each managed server's start arguments (restart)" ;;
             blade-overload.jar)
                 echo "overload|<domain>/lib|Overload protection collector: read by every server at start (restart)" ;;
-            blade-shared.war)
-                echo "shared-lib|admin+cluster|WebLogic shared library (3rd-party JARs)" ;;
+            blade-shared-*.war)
+                echo "shared-lib|admin+cluster|WebLogic shared library (the framework + 3rd-party JARs)" ;;
             blade-framework.jar)
-                echo "framework|bundled in WARs|BLADE framework library (not deployed directly)" ;;
+                echo "framework|consumer builds|BLADE framework JAR for compiling apps; the runtime copy is in blade-shared-3" ;;
             blade-admin.ear)
                 echo "admin|AdminServer|Admin tier EAR — every admin console in one deployable" ;;
             blade-services.ear)
@@ -452,6 +457,8 @@ write_deployment_manifest() {
                 echo "test|engine0|Test tier EAR — test harness apps (never the production cluster)" ;;
             *.conf)
                 echo "metadata|n/a|Build profile / platform used for this build" ;;
+            *.log)
+                echo "metadata|n/a|Build log" ;;
             *)
                 echo "unknown|?|${1}" ;;
         esac
@@ -493,7 +500,7 @@ write_deployment_manifest() {
         done < <(list_dir "$DISTDIR")
         [ ${#files[@]} -eq 0 ] && return 0
         echo ""
-        echo "[ libraries + build metadata ]"
+        echo "[ EARs + build metadata ]"
         local f line tier target purpose
         for f in "${files[@]}"; do
             line=$(classify_root_artifact "$f")
@@ -508,6 +515,9 @@ write_deployment_manifest() {
         echo "BLADE ${REVISION}-${BUILD_NUM} deployment manifest"
         echo "See DEPLOYING.md for the deployment model (whole-tier EARs at root; loose WARs in folders)."
         echo ""
+        echo "Deploy all of it, in order:   ./deploy.sh <env>"
+        echo "Deploy one artifact:          ./deploy.sh <env> <file> [target]"
+        echo ""
         # Which app version the artifacts actually carry. In dev the build number is
         # deliberately NOT in the app version, so OCCAS redeploys in place instead of
         # registering a new side-by-side version on every build.
@@ -520,8 +530,11 @@ write_deployment_manifest() {
         print_row "Artifact" "Tier" "Target" "Purpose"
         print_row "--------------------------------" "-----------" "---------------" "-------"
         print_root_section
+        print_section "lib/"      classify_root_artifact
         print_section "admin/"    classify_admin_war
         print_section "services/" classify_services_war
+        print_section "test/"     classify_services_war
+        print_section "proto/"    classify_proto_war
     } > "$manifest"
 
     echo "Wrote ${manifest#${SCRIPT_DIR}/}"

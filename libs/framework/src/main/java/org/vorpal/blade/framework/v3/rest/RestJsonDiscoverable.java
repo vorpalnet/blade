@@ -24,7 +24,7 @@ import com.fasterxml.jackson.jaxrs.json.JacksonJsonProvider;
 /// - the container's JSON-B writer, which `jersey-media-json-binding` forces
 ///   on every application: properties alphabetical, nulls left out, and every
 ///   Jackson annotation ignored, `@JsonIgnore` included;
-/// - the Jackson writers in `blade-shared`: declared order, nulls written out.
+/// - the Jackson writers in `blade-shared-3`: declared order, nulls written out.
 ///
 /// **Why not just win the ranking.** A writer registered by the application,
 /// even at `@Priority(1)`, only ties with the rest. Naming providers in
@@ -39,7 +39,7 @@ import com.fasterxml.jackson.jaxrs.json.JacksonJsonProvider;
 ///   mapper from;
 /// - it registers `JacksonJsonProvider` when no Jackson writer is registered
 ///   yet. An application whose `Application#getClasses()` lists its classes
-///   turns scanning off, so `blade-shared`'s writers never arrive; JSON-B used
+///   turns scanning off, so `blade-shared-3`'s writers never arrive; JSON-B used
 ///   to be its only writer, and with JSON-B stood down it would have none and
 ///   answer every JSON request 500 (measured).
 ///

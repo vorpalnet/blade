@@ -31,6 +31,20 @@
 		<blade.weblogic.version>14.1.1</blade.weblogic.version>
 		<blade.occas.version>8.1</blade.occas.version>
 		<build.number>0</build.number>
+		<!-- The version of the shared library every WAR references (libs/shared,
+		     named blade-shared-3 there): the BLADE framework plus the third-party
+		     JARs. It is the library's Specification-Version and
+		     Implementation-Version, and it is PEGGED: not the project revision.
+		     Bump it by hand only when the framework or a bundled JAR changes. The
+		     build compares a digest of the contents against
+		     libs/shared/released.digest and fails a prod build whose contents
+		     changed while this stayed the same.
+
+		     An app's weblogic.xml names the library and its floor: library-name
+		     blade-shared-3, specification-version = the oldest library it runs on,
+		     exact-match false. WebLogic binds it to the newest deployed version at
+		     or above that floor and refuses to deploy it when none is. -->
+		<blade.shared.version>3.1.0</blade.shared.version>
 		<!-- ==================================================================
 		     DEV vs PROD app versioning.
 
@@ -530,11 +544,12 @@
 						     it explicitly — it's read-only in war-plugin 3.4.0 and setting it
 						     just emits a "must not be used in configuration" warning per WAR. -->
 						<failOnMissingWebXml>false</failOnMissingWebXml>
-						<!-- Include only the framework JAR; shared 3rd-party JARs come from the
-						     blade-shared library. A guideline, not a law: an app that needs a
-						     JAR no other app uses overrides this in its own pom, widening the
-						     lookahead, e.g. (?!vorpal-blade-library-framework|its-artifact). -->
-						<packagingExcludes>%regex[WEB-INF/lib/(?!vorpal-blade-library-framework).*\.jar]</packagingExcludes>
+						<!-- WEB-INF/lib carries nothing: the framework and the shared
+						     3rd-party JARs come from the blade-shared-3 library. A guideline,
+						     not a law: an app that needs a JAR no other app uses overrides
+						     this in its own pom with a lookahead, e.g.
+						     %regex[WEB-INF/lib/(?!its-artifact).*\.jar]. -->
+						<packagingExcludes>%regex[WEB-INF/lib/.*\.jar]</packagingExcludes>
 						<archive>
 							<manifestEntries>
 								<Implementation-Version>${project.version}</Implementation-Version>

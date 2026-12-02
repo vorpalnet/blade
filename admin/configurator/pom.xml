@@ -15,9 +15,8 @@
 	<packaging>war</packaging>
 	<name>BLADE Admin Configurator</name>
 
-	<!-- Skinny WAR like every other admin/service app: WEB-INF/lib carries
-	     only the framework jar (parent war-plugin packagingExcludes); all
-	     3rd-party JARs come from the blade-shared shared library via the
+	<!-- Skinny WAR like every other admin/service app: the framework and all
+	     3rd-party JARs come from the blade-shared-3 shared library via the
 	     <library-ref> in weblogic.xml. Common 3rd-party deps (jackson,
 	     swagger, slf4j, ipaddress, json-path, commons-*) are inherited
 	     provided-scope from the parent; only the Configurator-specific
@@ -35,8 +34,8 @@
 			<scope>provided</scope>
 		</dependency>
 		<!-- AI config assistant (AiConfigService). Bundled in this WAR, not in
-		     blade-shared; OkHttp, Okio and kotlin-stdlib, which it also needs,
-		     still come from blade-shared. -->
+		     blade-shared-3; OkHttp, Okio and kotlin-stdlib, which it also needs,
+		     still come from blade-shared-3. -->
 		<dependency>
 			<groupId>com.anthropic</groupId>
 			<artifactId>anthropic-java</artifactId>
@@ -73,7 +72,7 @@
 					     container's annotation scan, so ~10,000 classes in the shared
 					     library cost every SIP application on the engines for an API
 					     only this admin application calls. -->
-					<packagingExcludes>%regex[WEB-INF/lib/(?!vorpal-blade-library-framework|anthropic-java|kotlin-reflect|jackson-module-kotlin|jackson-datatype-jdk8|jsonschema-module-swagger-2|standardwebhooks|error_prone_annotations).*\.jar]</packagingExcludes>
+					<packagingExcludes>%regex[WEB-INF/lib/(?!anthropic-java|kotlin-reflect|jackson-module-kotlin|jackson-datatype-jdk8|jsonschema-module-swagger-2|standardwebhooks|error_prone_annotations).*\.jar]</packagingExcludes>
 					<!-- The login page is the portal master, injected at build time:
 					     one source file, no per-app copies to drift. Edit
 					     admin/portal/src/main/webapp/login.jsp, never add a per-app

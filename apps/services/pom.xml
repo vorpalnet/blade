@@ -16,8 +16,8 @@
 	<name>BLADE Services EAR</name>
 	<description>Single deployable that bundles every BLADE engine-tier service WAR, so the
 		whole services tier can deploy to the cluster in one step. Each WAR is
-		self-contained exactly as it deploys on its own — framework jar inside,
-		blade-shared referenced via its own weblogic.xml — so the loose WARs in
+		self-contained exactly as it deploys on its own — blade-shared-3 (the
+		framework and 3rd-party JARs) referenced via its own weblogic.xml — so the loose WARs in
 		dist/services/ remain the per-service deploy path (visible individually in
 		Remote Console); this EAR is a packaging convenience over them. Each
 		service is contributed by its ear-&lt;name&gt; profile, activated by
@@ -26,8 +26,8 @@
 
 	<dependencies>
 		<!-- WAR modules are contributed via the ear-* profiles below. No JARs in
-		     this EAR — framework is inside each WAR, 3rd-party libs come from the
-		     blade-shared shared library at runtime. -->
+		     this EAR: the framework and 3rd-party libs come from the
+		     blade-shared-3 shared library at runtime. -->
 	</dependencies>
 
 	<build>

@@ -38,15 +38,16 @@ it again.
 | 2. build | `./build.sh` (`--prod` for a release build; `--skip-build` to use `dist/` as it is) |
 | 3. resources | reconciles the JMS event bus and the analytics data source (`install.sh`'s `jms` and `datasource`) |
 | 4. database | brings the analytics database current; see below |
-| 5. library | deploys `blade-shared` when this build's version is not deployed, beside the earlier one |
+| 5. library | deploys `blade-shared-3` when this build's version is not deployed, beside the earlier one |
 | 6. approuter | replaces `blade-fsmar.jar` when it differs from the one installed |
 | 7. apps | redeploys every deployed application this build has a changed copy of |
 | 8. report | what changed, what was left alone, and what waits for a restart |
 
 A new application router is read at server start, so step 6 ends with the
-engine restart it needs listed, not done. The earlier `blade-shared` version
+engine restart it needs listed, not done. The earlier `blade-shared-3` version
 stays deployed until you undeploy it; applications pick up the newest on their
-next deploy.
+next restart or redeploy, and step 8 lists them. The framework lives in the
+library, so a framework fix changes no WAR and step 7 redeploys nothing for it.
 
 ## The analytics database
 

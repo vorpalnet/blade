@@ -241,14 +241,14 @@
   </div>
   <div class="body"><div class="two l">
     <ul class="facts">
-      <li><code>blade-shared.war</code> (<code>Extension-Name: blade-shared</code>) holds every 3rd-party JAR; every other app references it via <code>&lt;library-ref&gt;</code> instead of bundling its own.</li>
+      <li><code>blade-shared-3.war</code> (<code>Extension-Name: blade-shared-3</code>) holds the framework and every 3rd-party JAR; every other app references it via <code>&lt;library-ref&gt;</code> instead of bundling its own.</li>
       <li>WebLogic shared libraries are scoped to their targets — so it deploys to <b>AdminServer and the cluster both</b>, or the apps on the other target can't resolve it.</li>
-      <li>Bumping a 3rd-party version is one shared-library redeploy, not a rebuild of every service.</li>
+      <li>A framework fix or a 3rd-party bump is one shared-library deploy, not a rebuild of every service. The new version deploys beside the old; each app binds to it at its next restart or redeploy.</li>
     </ul>
     <figure>
-<pre><span class="s">./deploy.sh</span> production blade-shared.war \
+<pre><span class="s">./deploy.sh</span> production blade-shared-3.war \
    <span class="n">AdminServer,cluster1</span> <span class="b">--library</span></pre>
-      <figcaption>A shared-library deploy needs a server restart before dependents resolve it.</figcaption>
+      <figcaption>Apps deployed after the library resolve it with no restart.</figcaption>
     </figure>
   </div></div>
 </section>
@@ -318,7 +318,7 @@
     <table>
       <thead><tr><th>Symptom</th><th>Cause and fix</th></tr></thead>
       <tbody>
-        <tr><td class="ev">NoClassDefFoundError</td><td class="df">Shared library not on that target. Redeploy <code>blade-shared.war</code> as <code>--library</code> to AdminServer and/or the cluster.</td></tr>
+        <tr><td class="ev">NoClassDefFoundError</td><td class="df">Shared library not on that target. Redeploy <code>blade-shared-3.war</code> as <code>--library</code> to AdminServer and/or the cluster.</td></tr>
         <tr><td class="ev">ClassCastException: X → X</td><td class="df">Two copies of a class — a WAR bundled a JAR that's also in the shared library. Rebuild it; check <code>packagingExcludes</code>.</td></tr>
         <tr><td class="ev">--all aborts: unreachable</td><td class="df">Can't connect — server down, or the t3s trust store missing. Start the AdminServer; ensure <code>blade-trust.p12</code> + passphrase.</td></tr>
         <tr><td class="ev">FSMAR change ignored</td><td class="df">Engine tier not restarted. Rolling restart of the engine tier.</td></tr>

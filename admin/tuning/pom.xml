@@ -41,11 +41,8 @@
 
 	<build>
 		<finalName>blade-tuning</finalName>
-		<!-- Inherits the parent pom's maven-war-plugin packagingExcludes regex,
-		     which excludes every JAR EXCEPT vorpal-blade-library-framework.
-		     Don't override with `*.jar` — that strips framework too and causes
-		     NoClassDefFoundError at startup if any class wired into web.xml or
-		     annotation-scanned references a framework class. -->
+		<!-- Inherits the parent pom's skinny-WAR packagingExcludes: no JARs in
+		     WEB-INF/lib; the framework comes from blade-shared-3. -->
 		<plugins>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
