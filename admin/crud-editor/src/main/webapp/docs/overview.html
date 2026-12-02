@@ -38,9 +38,9 @@
 				<div class="vorpal-eyebrow">Documentation · Architecture</div>
 				<h1 class="vorpal-page-title">Overview</h1>
 				<p class="vorpal-page-subtitle">
-					What the CRUD service does, how the editor's three-step
-					model maps onto it, and where the Configurator still
-					fits.
+					What CRUD rules do inside an application, how the
+					editor's three-step model maps onto them, and where the
+					Configurator still fits.
 				</p>
 			</div>
 
@@ -68,11 +68,11 @@
 				<article class="vorpal-docs-content">
 					<h1>Overview</h1>
 
-					<h2>The CRUD service</h2>
+					<h2>CRUD rules</h2>
 					<p>
 						CRUD is the classic data acronym —
 						<strong>Create, Read, Update, Delete</strong> — and
-						the service earns the name literally: those are the
+						the rules earn the name literally: those are the
 						four verbs a rule can apply to a SIP message. Create
 						adds something that wasn't there (a header, a body
 						part); Read captures a value into a variable for
@@ -94,27 +94,28 @@
 						others ride through untouched.
 					</p>
 					<p>
-						The service itself is a B2BUA that applies the
-						selected rule set at every point in a call's life —
-						the outbound INVITE, the answer, the ACK, the BYE,
-						and in-dialog traffic. The rules are data, not code;
-						a new transformation is a config change, not a
-						deployment.
+						Every v3 application runs them from the
+						<code>crud</code> section of its own configuration, on
+						each message it sends: the outbound INVITE, its answer,
+						the ACK, the BYE and in-dialog traffic. The rules are
+						data, not code; a new transformation is a config change,
+						not a deployment. (The standalone CRUD service that once
+						sat between two applications in FSMAR is retired.)
 					</p>
 
 					<h2>The three-step model</h2>
 					<p>
-						The editor presents the service's configuration the
-						way the service itself thinks:
+						The editor presents an application's <code>crud</code>
+						section the way the application runs it:
 					</p>
 					<dl class="vorpal-kv">
 						<dt>1 · Pipeline</dt>
 						<dd>Decides which rule set each call gets. Connectors run
-						in order on each initial request, extracting values from
+						in order on the call's first request, extracting values from
 						the message into variables; selection happens when one of
 						them writes the <code>ruleSet</code> variable. Unmatched
-						calls take the default rule set, or pass through
-						untransformed.</dd>
+						calls, and calls the application starts itself, take the
+						default rule set, or pass through untransformed.</dd>
 						<dt>2 · Rule sets</dt>
 						<dd>Say what happens to the selected calls. Each rule
 						filters by method, lifecycle event, status range, leg
@@ -132,23 +133,23 @@
 
 					<h2>Division of labour with the Configurator</h2>
 					<p>
-						This editor owns the CRUD-specific sections of
-						<code>crud.json</code>: the pipeline, the default rule
-						set, and the rule sets. Logging, session settings, and
-						per-cluster/per-server overlays stay in the
-						<a href="/blade/configurator/configurator.html?schema=crud">Configurator</a>.
+						This editor owns one section of an application's
+						<code>&lt;app&gt;.json</code>: <code>crud</code>, with its
+						pipeline, default rule set and rule sets. Every other
+						section stays in the
+						<a href="/blade/configurator/configurator.html">Configurator</a>.
 						Both tools read and write the same file; each leaves the
 						other's sections untouched.
 					</p>
 
 					<h2>Save and Publish are separate acts</h2>
 					<p>
-						Save validates the document exactly as the CRUD service
-						would load it — a config the service couldn't parse is
-						rejected with the parse error — then writes
-						<code>crud.json</code>, keeping the previous version
+						Save validates the section exactly as the application
+						would load it (one it couldn't parse is rejected with
+						the parse error), then splices it into
+						<code>&lt;app&gt;.json</code>, keeping the previous version
 						restorable from the Versions panel. Publish tells every
-						node running the CRUD service to reload what was last
+						node running the application to reload what was last
 						saved. Nothing reaches the wire until you publish.
 					</p>
 
@@ -156,7 +157,7 @@
 						<div class="vorpal-callout-title">Forms follow the schema</div>
 						<p>
 							Every form in the editor — connectors, selectors,
-							operations — is generated from the service's own
+							operations — is generated from the application's own
 							JSON Schema. When the framework grows a new
 							connector or operation type, it appears in the
 							editor without an editor change.

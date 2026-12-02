@@ -6,9 +6,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -21,7 +18,6 @@ import org.vorpal.blade.framework.v2.config.SettingsManager;
 import org.vorpal.blade.framework.v3.crud.PreviewEngine;
 import org.vorpal.blade.framework.v3.crud.PreviewEngine.PreviewResult;
 import org.vorpal.blade.framework.v3.crud.CrudConfiguration;
-import org.vorpal.blade.framework.v3.crud.CrudConfigurationSample;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -30,13 +26,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /// transformed SIP message plus the list of rule ids that fired and the
 /// final session-variable snapshot.
 ///
-/// Loads the live CRUD configuration from `config/custom/vorpal/crud.json`
-/// (the domain-scoped path written by the framework's `SettingsManager`).
-/// Re-reads on every request so edits land without a redeploy. Falls back
-/// to a built-in [CrudConfigurationSample] when the file is missing — useful
-/// for first-run / fresh installs.
+/// Runs against the editor's draft only: the page sends the application's
+/// whole `crud` section (rule sets, default rule set, pipeline, variables)
+/// with every request, so nothing is read from disk.
 ///
-/// Every code path returns a JSON body — the doPost/doGet methods catch
+/// Every code path returns a JSON body: doPost catches
 /// `Throwable` so an uncaught engine error doesn't bubble up and trigger
 /// a WebLogic HTML error page (which would defeat the client's
 /// `await response.json()` parse).
@@ -46,7 +40,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class PreviewServlet extends HttpServlet {
 	private static final long serialVersionUID = 1L;
 	private static final ObjectMapper MAPPER = new ObjectMapper();
-	private static final Path CONFIG_FILE = Paths.get("config/custom/vorpal/crud.json");
 
 	@Override
 	public void init() throws ServletException {
@@ -69,16 +62,6 @@ public class PreviewServlet extends HttpServlet {
 		}
 	}
 
-	@Override
-	protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-		try {
-			handleGet(req, resp);
-		} catch (Throwable t) {
-			respondError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-					"unexpected " + t.getClass().getSimpleName() + ": " + t.getMessage(),
-					stackTrace(t));
-		}
-	}
 
 	private void handlePost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
 		if ("/resources/api/selection".equals(req.getServletPath())) {
@@ -94,14 +77,7 @@ public class PreviewServlet extends HttpServlet {
 			return;
 		}
 
-		CrudConfiguration config;
-		try {
-			config = loadConfig();
-		} catch (Exception e) {
-			respondError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-					"failed to load CRUD config: " + e.getMessage(), stackTrace(e));
-			return;
-		}
+		CrudConfiguration config = loadConfig();
 		applyDraft(config, body);
 
 		PreviewResult result;
@@ -164,14 +140,7 @@ public class PreviewServlet extends HttpServlet {
 			return;
 		}
 
-		CrudConfiguration config;
-		try {
-			config = loadConfig();
-		} catch (Exception e) {
-			respondError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-					"failed to load CRUD config: " + e.getMessage(), stackTrace(e));
-			return;
-		}
+		CrudConfiguration config = loadConfig();
 		applyDraft(config, body);
 
 		PreviewEngine.SelectionResult result;
@@ -208,39 +177,16 @@ public class PreviewServlet extends HttpServlet {
 		resp.getOutputStream().write(payload);
 	}
 
-	private void handleGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-		if (!"/resources/api/ruleSets".equals(req.getServletPath())) {
-			respondError(resp, HttpServletResponse.SC_NOT_FOUND, "unknown endpoint", null);
-			return;
-		}
-		CrudConfiguration config;
-		try {
-			config = loadConfig();
-		} catch (Exception e) {
-			respondError(resp, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-					"failed to load CRUD config: " + e.getMessage(), stackTrace(e));
-			return;
-		}
-		RuleSetsResponse out = new RuleSetsResponse();
-		for (String id : config.getRuleSets().keySet()) out.ruleSets.add(id);
-		byte[] payload = MAPPER.writeValueAsBytes(out);
-		resp.setStatus(HttpServletResponse.SC_OK);
-		resp.setContentType("application/json");
-		resp.setCharacterEncoding("UTF-8");
-		resp.setContentLength(payload.length);
-		resp.getOutputStream().write(payload);
+
+	/// The base the draft is laid over: empty, since the draft carries the
+	/// whole section.
+	private static CrudConfiguration loadConfig() {
+		return new CrudConfiguration();
 	}
 
-	private static CrudConfiguration loadConfig() throws IOException {
-		if (Files.exists(CONFIG_FILE)) {
-			return MAPPER.readValue(CONFIG_FILE.toFile(), CrudConfiguration.class);
-		}
-		return new CrudConfigurationSample();
-	}
-
-	/// Overlays the rules editor's unsaved buffer onto the live config so
-	/// preview and selection run against what the operator is TYPING, not
-	/// what was last published. Null draft fields mean "no draft — use live".
+	/// Lays the editor's unsaved buffer over the base, so preview and
+	/// selection run against what the operator is typing, not what was last
+	/// saved.
 	static void applyDraft(CrudConfiguration config, DraftFields draft) {
 		draft.applyTo(config);
 	}
@@ -264,7 +210,7 @@ public class PreviewServlet extends HttpServlet {
 			}
 		}
 
-		/// When present, replaces the live config's rule sets for this run
+		/// When present, the rule sets for this run
 		/// only. Nothing touches disk.
 		public java.util.Map<String, org.vorpal.blade.framework.v3.crud.RuleSet> draftRuleSets;
 		/// Draft defaultRuleSet; empty string means "draft cleared it".
@@ -337,10 +283,6 @@ public class PreviewServlet extends HttpServlet {
 		public String message;
 		/// Pre-set session attributes applied before the pipeline runs.
 		public java.util.Map<String, String> variables;
-	}
-
-	public static class RuleSetsResponse {
-		public java.util.List<String> ruleSets = new java.util.ArrayList<>();
 	}
 
 	public static class ErrorBody {

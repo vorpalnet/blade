@@ -16,7 +16,9 @@ needed. Author those sections in the CRUD editor (`/blade/crud-editor`, *Rules f
 - Applications whose callflows still extend the v2 `Callflow` (player, test-uac, conference,
   meetings) do not run the section on what they send; a rule for those hops has to live in
   the application on the other side.
-- The editor still opens `crud.json` while a deployed CRUD service reads it.
+- The CRUD editor edits only an application's `crud` section now. Its `crud.json` mode,
+  `CrudConfigServlet` and the preview's `/ruleSets` endpoint are gone, and the preview runs
+  on the unsaved draft alone. Opened with no `?app=`, it goes to the application last edited.
 - Optum's own `crud` service is a separate application and is not affected.
 
 ### The framework ships in the shared library: `blade-shared-3`

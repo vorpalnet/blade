@@ -97,16 +97,16 @@
 						</tr>
 						<tr>
 							<td>Save returns 400 "config rejected"</td>
-							<td>The document wouldn't load in the CRUD service — unknown operation type, unknown field, malformed shape</td>
-							<td>Read the error: it's the actual parse failure the service would have logged. Nothing was written; the live config is untouched.</td>
+							<td>The section wouldn't load in the application: unknown operation type, unknown field, malformed shape</td>
+							<td>Read the error: it's the actual parse failure the application would have logged. Nothing was written; the live config is untouched.</td>
 						</tr>
 						<tr>
 							<td>Publish returns 409</td>
-							<td>No Configuration MBean for <code>crud</code> — the CRUD service isn't deployed or isn't running</td>
-							<td>The file IS saved. Start or deploy the crud service, then publish again — or wait; a node picks the file up at its next start.</td>
+							<td>No Configuration MBean for the application: it isn't deployed or isn't running</td>
+							<td>The file IS saved. Start or deploy the application, then publish again — or wait; a node picks the file up at its next start.</td>
 						</tr>
 						<tr>
-							<td>Published, but the running service behaves like the old config</td>
+							<td>Published, but the running application behaves like the old config</td>
 							<td>The reload happened on a node that doesn't share this domain directory, or the publish reloaded before the save you meant</td>
 							<td>Check the vorpal log on an engine node for the configuration-reload lines; confirm the JSON panel matches what you expect, then Save and Publish in that order.</td>
 						</tr>

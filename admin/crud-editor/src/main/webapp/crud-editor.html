@@ -203,9 +203,9 @@
 
 	<main class="crud-content" data-shell-main>
 	<h1>CRUD rules</h1>
-	<p class="subtitle vorpal-muted" title="Rules for: the CRUD service, or any application with a crud section.">
-		Editing <code id="targetFile">crud.json</code>
-		<a class="handoff" id="handoff" href="/blade/configurator/configurator.html?schema=crud"
+	<p class="subtitle vorpal-muted" title="Rules for: any application with a crud section.">
+		Editing <code id="targetFile"></code>
+		<a class="handoff" id="handoff" href="/blade/configurator/configurator.html"
 			title="Logging, session settings, and cluster/server overlays are edited in the Configurator">
 			· logging &amp; session settings are in the Configurator</a>
 	</p>
@@ -222,9 +222,7 @@
 		<div class="editor-toolbar editor-actions">
 			<label for="target" class="toolbar-field">
 				<span class="vorpal-label">Rules for</span>
-				<select id="target" class="vorpal-input" title="The CRUD service's crud.json, or the crud section of an application's own configuration">
-					<option value="">CRUD service (crud.json)</option>
-				</select>
+				<select id="target" class="vorpal-input" title="The crud section of an application's own configuration"></select>
 			</label>
 			<div class="spacer"></div>
 			<button id="helpBtn" class="vorpal-btn vorpal-btn-ghost vorpal-btn-sm" type="button" title="What is all this?">? Help</button>
@@ -250,7 +248,7 @@
 
 		<div class="versions-panel" id="jsonPanel" style="display:none;">
 			<div class="vorpal-panel-head">
-				<h2 class="vorpal-panel-title" id="jsonTitle">Draft crud.json · read-only, exactly what Save writes</h2>
+				<h2 class="vorpal-panel-title" id="jsonTitle">Draft · read-only, exactly what Save writes</h2>
 				<div class="vorpal-toolbar"><button id="copyJson" type="button" class="vorpal-btn vorpal-btn-secondary vorpal-btn-sm">copy</button></div>
 			</div>
 			<pre id="jsonBody" class="vorpal-code"></pre>
@@ -410,19 +408,22 @@
 
 	<dialog id="helpDialog" class="help-dialog vorpal-dialog">
 		<div class="help-head vorpal-dialog-head">
-			<h2 class="vorpal-dialog-title">How the CRUD service works</h2>
+			<h2 class="vorpal-dialog-title">How CRUD rules work</h2>
 			<button type="button" id="helpClose" class="vorpal-btn vorpal-btn-secondary vorpal-btn-sm">close</button>
 		</div>
 		<div class="help-body vorpal-dialog-body">
 			<section id="help-pipeline">
 				<h3>The pipeline</h3>
-				<p>When a call arrives, the CRUD service has to answer one question before it can
-				transform anything: <em>which rule set applies to this call?</em> The pipeline answers
-				it. It is an ordered list of <strong>connectors</strong> that each pull values out of
+				<p>When a call arrives, the application has to answer one question before its rules
+				can transform anything: <em>which rule set applies to this call?</em> The pipeline answers
+				it, once, on the call's first request. It is an ordered list of <strong>connectors</strong> that each pull values out of
 				somewhere and store them as named <strong>variables</strong>. Selection happens when
 				one of them writes the variable named <code>ruleSet</code> — its value names an entry
 				in your rule sets. If nothing writes it, the <strong>default rule set</strong> applies;
-				with no default either, the call passes through untransformed.</p>
+				with no default either, the call passes through untransformed. A call the application
+				starts itself (tpcc's REST calls, a transfer's new leg) has no first request to run the
+				pipeline on, so the default rule set applies; a <code>read</code> into a variable plus a
+				<code>when</code> on later rules makes the choice per message instead.</p>
 				<p>The everyday shape is two connectors: a <code>sip</code> connector that extracts a
 				value from the message (say, the dialed number from the To header), then a
 				<code>table</code> connector that looks that value up and writes <code>ruleSet</code>.
@@ -470,14 +471,10 @@
 			</section>
 			<section id="help-rulesets">
 				<h3>Rule sets, rules, and filters</h3>
-				<p>A rule set is an ordered list of rules. In an application's own <code>crud</code>
-				section a rule runs on every message the application sends (<code>send</code>), and,
-				only if its <code>event</code> names <code>receive</code>, on every message it receives,
-				before the application handles it. The CRUD service runs rules at points in the call's
-				life instead: <code>callStarted</code>, <code>callAnswered</code>,
-				<code>callConnected</code>, <code>callCompleted</code>, and in-dialog traffic
-				(<code>requestEvent</code> / <code>responseEvent</code>). Every rule whose filters all
-				pass runs its operations, in order.</p>
+				<p>A rule set is an ordered list of rules. A rule runs on every message the application
+				sends (<code>send</code>), and, only if its <code>event</code> names
+				<code>receive</code>, on every message it receives, before the application handles it.
+				Every rule whose filters all pass runs its operations, in order.</p>
 				<p>An empty filter matches everything. <code>method</code> and <code>event</code> accept
 				comma-separated alternatives and <code>!</code> negation (<code>INVITE,REGISTER</code>,
 				<code>!BYE</code>). <code>statusRange</code> matches response codes: <code>200-299</code>,
@@ -542,11 +539,12 @@
 				pipeline and reports which rule set it picks (and fills <em>Inputs</em> with what it
 				extracted); Run replays the message through a rule set and shows the before/after diff,
 				which rules fired, and any warnings the engine logged. Nothing touches the wire.</p>
-				<p><strong>Save</strong> validates the document exactly as the CRUD service would load
+				<p><strong>Save</strong> validates the section exactly as the application would load
 				it, and also compiles every <code>when</code>, status range, regex, XPath and JsonPath,
 				which at run time would only fail quietly on a live call. Problems are listed under
-				the toolbar, and every preview refreshes that list. Save keeps the previous file in version history, and writes <code>crud.json</code>.
-				<strong>Publish</strong> is the separate act that tells the running service to reload
+				the toolbar, and every preview refreshes that list. Save keeps the previous file in version history, and writes the section into
+				<code>&lt;app&gt;.json</code>, leaving the rest of the file as it was.
+				<strong>Publish</strong> is the separate act that tells the running application to reload
 				what was last saved; beside it, <em>running</em> says whether every server running this
 				file holds what was saved. Logging and session settings are edited in the Configurator;
 				both tools share the same file.</p>
@@ -578,16 +576,15 @@
 				the messages it matched on the running servers since the application was deployed.</p>
 			</section>
 			<section id="help-apps">
-				<h3>Rules inside an application</h3>
-				<p>A v3 application carries the same rules in a <code>crud</code> section of its own
-				configuration and runs them on every message it sends, so a header change no longer
-				needs the CRUD service chained in front of it. Pick the application in
-				<em>Rules for</em>. Save writes only that section back into
-				<code>&lt;app&gt;.json</code>; the rest of the file is left as it was.</p>
-				<p>These rules see one lifecycle event, <code>send</code>. Leave a rule's
-				<code>event</code> empty and choose by method, message type, status range and
-				<code>when</code>. The pipeline runs once, on the call's first request, and most
-				applications need none: the default rule set applies to every call.</p>
+				<h3>Which applications</h3>
+				<p>Every v3 application carries these rules in a <code>crud</code> section of its own
+				configuration; <em>Rules for</em> lists the ones whose schema has one. Applications
+				whose callflows still extend the v2 <code>Callflow</code> (player, test-uac,
+				conference, meetings) do not run the section on what they send, so a rule for those
+				hops belongs in the application on the other side.</p>
+				<p>Leave a rule's <code>event</code> empty to run it on what the application sends, and
+				choose by method, message type, status range and <code>when</code>. Most applications
+				need no pipeline: the default rule set applies to every call.</p>
 			</section>
 		</div>
 	</dialog>
@@ -640,24 +637,24 @@
 			return (ctx || '') + '/resources/api/';
 		})();
 
-		// Whose rules: the CRUD service's crud.json (APP empty), or the
-		// `crud` section of one application's own config (`?app=<name>`).
-		// An application's rules see the lifecycle event `send` only.
+		// Whose rules: the `crud` section of one application's own config
+		// (`?app=<name>`). With none named, the page opens the last one picked
+		// here, else the first listed (see initTarget).
 		const APP = new URLSearchParams(location.search).get('app') || '';
 		// Which of the app's files this page edits: `domain` (the default),
 		// `cluster/<name>` or `server/<name>`, picked in the file rail.
 		const FILE = new URLSearchParams(location.search).get('file') || 'domain';
-		const DOMAIN_FILE = (APP || 'crud') + '.json';
+		const DOMAIN_FILE = APP + '.json';
 		// The files below the one being edited, for "inherited from …".
 		function belowText() { return (ed.belowNames || []).join(' + ') || DOMAIN_FILE; }
 		const TARGET_FILE = (function () {
-			const base = (APP || 'crud') + '.json';
+			const base = APP + '.json';
 			if (FILE === 'domain') return base;
 			const [scope, name] = FILE.split('/');
 			return (scope === 'cluster' ? '_clusters/' : '_servers/') + name + '/' + base;
 		})();
 		function cfgUrl(rest) {
-			return API_BASE + (APP ? 'apps/' + encodeURIComponent(APP) : 'config') + (rest || '')
+			return API_BASE + 'apps/' + encodeURIComponent(APP) + (rest || '')
 				+ (FILE === 'domain' ? '' : '?file=' + encodeURIComponent(FILE));
 		}
 
@@ -1166,9 +1163,8 @@ a=sendrecv
 		// =====================================================================
 		// Rules editor
 		// =====================================================================
-		// One source of truth: `ed.doc`, the full crud.json document, or for
-		// an application the `crud` section of its config (the server splices
-		// it back into the file). Only
+		// One source of truth: `ed.doc`, the application's `crud` section (the
+		// server splices it back into the file). Only
 		// `ruleSets` and `defaultRuleSet` are edited here; every other section
 		// rides through Save untouched (the Flow editor's round-trip contract).
 		// The preview endpoints receive the draft on every run, so the operator
@@ -1184,8 +1180,7 @@ a=sendrecv
 			dirty: false,
 		};
 
-		const LIFECYCLE_EVENTS = APP ? ['send', 'receive'] : ['callStarted', 'callAnswered', 'callConnected',
-			'callCompleted', 'callDeclined', 'callAbandoned', 'requestEvent', 'responseEvent'];
+		const LIFECYCLE_EVENTS = ['send', 'receive'];
 
 		// Rules are keyed by id in the file (RuleSet.rules); the editor keeps
 		// each rule set's rules as a list with ids, for ordering. These two
@@ -1513,7 +1508,7 @@ a=sendrecv
 
 		// ---- saved tests ----
 
-		const TESTS_URL = API_BASE + 'tests/' + encodeURIComponent(APP || 'crud');
+		const TESTS_URL = API_BASE + 'tests/' + encodeURIComponent(APP);
 		ed.tests = {};
 		ed.testResults = {};
 
@@ -1653,9 +1648,8 @@ a=sendrecv
 			ed.traced = {};
 			try {
 				const data = await (await fetch('/blade/callflow/api/traces', { cache: 'no-store' })).json();
-				const app = APP || 'crud';
 				for (const src of data.sources || []) {
-					if (src.app !== app) continue;
+					if (src.app !== APP) continue;
 					for (const st of src.steps || []) {
 						if (!st.message) continue;
 						(ed.traced[st.sessionId] = ed.traced[st.sessionId] || []).push(Object.assign({ server: src.server }, st));
@@ -1671,14 +1665,13 @@ a=sendrecv
 					+ steps.length + ' messages · ' + first.server;
 				sel.appendChild(o);
 			}
-			if (!Object.keys(ed.traced).length) sel.options[0].textContent = 'no traced calls for ' + (APP || 'crud');
+			if (!Object.keys(ed.traced).length) sel.options[0].textContent = 'no traced calls for ' + APP;
 		}
 
 		/// The preview's lifecycle event for a traced step: in an application,
 		/// a message it sent is `send` and one it received `receive`.
 		function eventOf(step) {
-			if (APP) return step.direction === 'in' ? 'receive' : 'send';
-			return step.kind === 'request' ? (step.label === 'INVITE' ? 'callStarted' : 'requestEvent') : 'responseEvent';
+			return step.direction === 'in' ? 'receive' : 'send';
 		}
 
 		/// The message a step's rules ran on. A message the application
@@ -1926,7 +1919,7 @@ a=sendrecv
 				row.textContent = 'inherits ' + inherited.map(r => r.id).join(', ')
 					+ (removedHere.length ? ' · removes ' + removedHere.join(', ') : '');
 				row.title = listForm
-					? 'From ' + belowText() + '. ' + (APP || 'The CRUD service') + ' reads rules as a list, so the rules here run after them; an inherited rule cannot be changed from this file.'
+					? 'From ' + belowText() + '. ' + APP + ' reads rules as a list, so the rules here run after them; an inherited rule cannot be changed from this file.'
 					: 'From ' + belowText() + '. A rule here with an inherited id changes that rule '
 					+ '(its operations are added after the inherited ones); "off" switches it off. A new id runs after them.';
 				const mine = new Set(rs.rules.map(r => r.id));
@@ -2013,7 +2006,7 @@ a=sendrecv
 
 		async function askClaude(text, history, onSteps) {
 			const body = {
-				app: APP || null, file: FILE, ruleSet: ed.current || null, instruction: text, history: history,
+				app: APP, file: FILE, ruleSet: ed.current || null, instruction: text, history: history,
 				message: document.getElementById('input').value, lifecycleEvent: document.getElementById('event').value,
 				leg: document.getElementById('leg').value || null, requestSdp: document.getElementById('requestSdp').checked,
 				variables: getVarsMap(), draft: draftFields(),
@@ -2607,7 +2600,7 @@ a=sendrecv
 			const warning = ed.dirty
 				? 'You have UNSAVED changes. Publish reloads the last SAVED ' + TARGET_FILE + ', not the draft.\n\n'
 				: '';
-			if (!confirm(warning + 'Tell the running ' + (APP || 'CRUD service') + ' to reload ' + TARGET_FILE + '?')) return;
+			if (!confirm(warning + 'Tell the running ' + APP + ' to reload ' + TARGET_FILE + '?')) return;
 			try {
 				const resp = await fetch(cfgUrl('/publish'), { method: 'POST' });
 				const data = await resp.json();
@@ -2660,7 +2653,7 @@ a=sendrecv
 					const rs = miniBtn('restore', 'Restore this version (current file is backed up first)', async () => {
 						if (!confirm('Restore the version from ' + when.textContent
 							+ '? The current ' + TARGET_FILE + ' is backed up first'
-							+ (APP ? ', and every section of it is restored, not only the rules' : '')
+							+ ', and every section of it is restored, not only the rules'
 							+ '. Unsaved draft changes are discarded.')) return;
 						let r;
 						try {
@@ -2888,20 +2881,20 @@ a=sendrecv
 
 		// ---- target picker ----
 
-		(function initTarget() {
+		function initTarget() {
 			document.getElementById('targetFile').textContent = TARGET_FILE;
 			const shell = document.getElementById('editorShell');
 			shell.parentNode.insertBefore(BladeEditor.filePicker({
-				listUrl: API_BASE + (APP ? 'apps/' + encodeURIComponent(APP) : 'config') + '/files',
+				listUrl: API_BASE + 'apps/' + encodeURIComponent(APP) + '/files',
 				current: FILE,
 				onPick: pickFile,
 				mergedUrl: cfgUrl('/merged'),
 				shell: shell,
 			}), shell);
 			document.getElementById('jsonTitle').textContent =
-				'Draft · ' + (APP ? 'crud section of ' : '') + TARGET_FILE + ' · read-only';
+				'Draft · crud section of ' + TARGET_FILE + ' · read-only';
 			document.getElementById('handoff').href =
-				'/blade/configurator/configurator.html?schema=' + encodeURIComponent(APP || 'crud');
+				'/blade/configurator/configurator.html?schema=' + encodeURIComponent(APP);
 			const eventSel = document.getElementById('event');
 			for (const ev of LIFECYCLE_EVENTS.concat([''])) {
 				const o = document.createElement('option');
@@ -2917,7 +2910,7 @@ a=sendrecv
 					return;
 				}
 				ed.dirty = false; // already confirmed above
-				location.search = sel.value ? '?app=' + encodeURIComponent(sel.value) : '';
+				location.search = '?app=' + encodeURIComponent(sel.value);
 			});
 			fetch(API_BASE + 'apps').then(r => r.json()).then(data => {
 				const apps = data.apps || [];
@@ -2930,12 +2923,34 @@ a=sendrecv
 				}
 				sel.value = APP;
 			}).catch(() => { sel.value = APP; });
-		})();
+		}
 
-		loadEditor();
-		loadTests();
-		loadAi();
-		loadTraces();
+		// No application named: open the one last edited here, else the first
+		// listed. With none to edit, say why instead of loading nothing.
+		const LAST_APP = 'blade.crudEditor.app';
+		if (!APP) {
+			fetch(API_BASE + 'apps').then(r => r.json()).then(data => {
+				const apps = (data.apps || []).slice().sort();
+				let last = null;
+				try { last = localStorage.getItem(LAST_APP); } catch (e) { /* storage blocked */ }
+				const pick = apps.includes(last) ? last : apps[0];
+				if (pick) {
+					location.replace('?app=' + encodeURIComponent(pick));
+				} else {
+					document.getElementById('rsDetail').textContent = 'No application has a crud section yet. '
+						+ 'A v3 application publishes its schema when it starts; deploy one, then reload.';
+				}
+			}).catch(e => {
+				document.getElementById('rsDetail').textContent = 'Could not list the applications: ' + e.message;
+			});
+		} else {
+			try { localStorage.setItem(LAST_APP, APP); } catch (e) { /* storage blocked */ }
+			initTarget();
+			loadEditor();
+			loadTests();
+			loadAi();
+			loadTraces();
+		}
 	</script>
 </body>
 </html>

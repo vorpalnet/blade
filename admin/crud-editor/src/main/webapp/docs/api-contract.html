@@ -73,8 +73,8 @@
 						its own context root:
 						<code>/blade/crud-editor/resources/api/</code>
 						(written <code>{base}</code> below). These are the
-						editor page's private backend — not an API the CRUD
-						service exposes. Every code path returns
+						editor page's private backend, not an API the
+						applications expose. Every code path returns
 						<code>application/json</code>, even on error, so the
 						page can always parse what it receives.
 					</p>
@@ -82,32 +82,19 @@
 					<h2>Endpoints</h2>
 					<table>
 						<tr><th>Method</th><th>Path</th><th>Purpose</th></tr>
-						<tr><td><code>GET</code></td><td><code>{base}/ruleSets</code></td><td>List the rule-set ids in the live config — populates the dropdown.</td></tr>
 						<tr><td><code>POST</code></td><td><code>{base}/selection</code></td><td>Selection dry-run: run the enrichment pipeline against a pasted SIP request and report which rule set it selects.</td></tr>
 						<tr><td><code>POST</code></td><td><code>{base}/preview</code></td><td>Rule dry-run: replay a pasted SIP message through a named rule set and return the transformed result.</td></tr>
-						<tr><td><code>GET</code></td><td><code>{base}/config</code></td><td>Load the config document and its JSON Schema for the rules editor: <code>{source, config, schema}</code>, where <code>source</code> is <code>live</code>, <code>sample</code>, or <code>builtin</code>.</td></tr>
-						<tr><td><code>POST</code></td><td><code>{base}/config/save</code></td><td>Save: body is the full config document. Rejected (400) if the CRUD service couldn't load it; credentials encrypted; previous file backed up to <code>.versions/</code>.</td></tr>
-						<tr><td><code>POST</code></td><td><code>{base}/config/publish</code></td><td>Publish: reload the saved config on every node running the CRUD service (409 when the service isn't deployed).</td></tr>
-						<tr><td><code>GET</code></td><td><code>{base}/config/versions</code></td><td>List <code>.versions/</code> snapshots: <code>{versions:[{timestamp,sizeBytes}]}</code>.</td></tr>
-						<tr><td><code>GET</code></td><td><code>{base}/config/versions/{ts}</code></td><td>One snapshot's content.</td></tr>
-						<tr><td><code>POST</code></td><td><code>{base}/config/versions/{ts}/restore</code></td><td>Restore a snapshot (the replaced file is backed up first).</td></tr>
 						<tr><td><code>GET</code></td><td><code>{base}/apps</code></td><td>Applications whose configuration carries a <code>crud</code> section: <code>{apps:[name]}</code>. Read from the generated schemas, so an app is listed once it has started on a node.</td></tr>
 						<tr><td><code>GET</code></td><td><code>{base}/apps/{app}</code></td><td>Load one application's <code>crud</code> section: <code>{source, config, schema}</code>, where <code>config</code> is the section only and <code>source</code> is <code>live</code> or <code>sample</code> (404 when the app has neither).</td></tr>
 						<tr><td><code>POST</code></td><td><code>{base}/apps/{app}/save</code></td><td>Save: body is the section. Rejected (400) if it does not load as a <code>crud</code> section; spliced into <code>{app}.json</code>, every other section written back as read. An empty section removes the key.</td></tr>
 						<tr><td><code>POST</code></td><td><code>{base}/apps/{app}/publish</code></td><td>Reload <code>{app}</code> on every node running it (409 when it isn't deployed).</td></tr>
-						<tr><td><code>GET</code>/<code>POST</code></td><td><code>{base}/apps/{app}/versions</code>, <code>…/versions/{ts}</code>, <code>…/versions/{ts}/restore</code></td><td>History of the whole <code>{app}.json</code>, as for <code>config</code>. A restore brings back every section, not only the rules.</td></tr>
+						<tr><td><code>GET</code>/<code>POST</code></td><td><code>{base}/apps/{app}/versions</code>, <code>…/versions/{ts}</code>, <code>…/versions/{ts}/restore</code></td><td>History of the whole <code>{app}.json</code>: <code>{versions:[{timestamp,sizeBytes}]}</code>, one snapshot, or a restore (the replaced file is backed up first). A restore brings back every section, not only the rules.</td></tr>
 					</table>
 					<p>
-						The two dry-run endpoints also accept optional
-						<code>draftRuleSets</code>, <code>draftDefaultRuleSet</code>, and <code>draftPipeline</code>
-						fields — the rules editor's unsaved buffer — which replace the
-						live config's rule sets for that run only.
-					</p>
-					<p>
-						The servlet re-reads the live
-						<code>config/custom/vorpal/crud.json</code> on every
-						request, falling back to the built-in sample when no
-						config has been published yet.
+						The two dry-run endpoints take the rules editor's unsaved
+						buffer, <code>draftRuleSets</code>, <code>draftDefaultRuleSet</code>,
+						<code>draftPipeline</code> and <code>draftVariables</code>, and
+						run against it alone.
 					</p>
 
 					<h2>Selection dry-run</h2>

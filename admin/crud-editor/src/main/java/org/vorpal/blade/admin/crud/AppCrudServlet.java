@@ -28,8 +28,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /// The editor's endpoint for the `crud` section of any application's own
 /// configuration, the rules a v3 application runs on every message it sends
-/// ([Crud]). [CrudConfigServlet] still owns the CRUD service's `crud.json`;
-/// this servlet owns one section of everyone else's file.
+/// ([Crud]). It owns that one section of each application's file.
 ///
 /// The editor exchanges the section only. Save validates it as a [Crud],
 /// splices it into `<app>.json` and writes the whole file through
@@ -236,7 +235,7 @@ public class AppCrudServlet extends HttpServlet {
 					return Crud.problems(c.getRuleSets(), c.getDefaultRuleSet());
 				});
 		java.util.List<String> warnings = new java.util.ArrayList<>();
-		// Saved tests guard the domain file ([CrudConfigServlet#problems]).
+		// Saved tests guard the domain file.
 		if (domain(req) && problems.isEmpty()) {
 			try {
 				problems.addAll(CrudTests.failures(CrudTests.of(MAPPER.treeToValue(section, Crud.class)),
@@ -365,7 +364,7 @@ public class AppCrudServlet extends HttpServlet {
 	}
 
 	private static String appOf(HttpServletResponse resp, String app) throws IOException {
-		if (AppCrudSection.APP_NAME.matcher(app).matches() && !app.equals("crud")) return app;
+		if (AppCrudSection.APP_NAME.matcher(app).matches() && !app.equals(AppCrudSection.SERVICE)) return app;
 		respondError(resp, HttpServletResponse.SC_BAD_REQUEST, "bad application name: " + app, null);
 		return null;
 	}

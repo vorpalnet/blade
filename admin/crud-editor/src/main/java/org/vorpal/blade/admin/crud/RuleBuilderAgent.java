@@ -356,7 +356,7 @@ final class RuleBuilderAgent {
 		JsonNode real = MAPPER.readTree(unmasked(MAPPER.writeValueAsString(placed(set, id, rule))));
 		CrudConfiguration config = configOf(real);
 		List<String> out = new ArrayList<>();
-		for (String f : CrudTests.failures(config, CrudTests.load(request.app != null ? request.app : "crud"),
+		for (String f : CrudTests.failures(config, CrudTests.load(request.app),
 				request.file != null ? request.file : "domain")) {
 			out.add(masked(f));
 		}
@@ -507,7 +507,7 @@ final class RuleBuilderAgent {
 			b.append("\n");
 		}
 		b.append("Operator: ").append(masked(request.instruction.trim())).append("\n\n");
-		b.append("Application: ").append(request.app != null ? request.app : "the CRUD service")
+		b.append("Application: ").append(request.app)
 				.append(". File: ").append(request.file != null ? request.file : "domain").append(".\n");
 		b.append("Rule set on screen: ").append(request.ruleSet).append(".\n");
 		if (request.ruleId != null && !request.ruleId.isEmpty()) {

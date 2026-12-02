@@ -118,13 +118,12 @@ public class RuleBuilderServlet extends HttpServlet {
 			write(resp, 400, error("not valid JSON: " + e.getMessage()));
 			return;
 		}
-		if (request.app != null && !AppCrudSection.APP_NAME.matcher(request.app).matches()) {
-			write(resp, 400, error("bad application name"));
+		if (request.app == null || !AppCrudSection.APP_NAME.matcher(request.app).matches()
+				|| request.app.equals(AppCrudSection.SERVICE)) {
+			write(resp, 400, error("name the application whose rules these are"));
 			return;
 		}
-		JsonNode schema = (request.app != null && !request.app.isEmpty())
-				? AppCrudSection.schema(ConfigFiles.BASE.resolve("_schemas"), request.app)
-				: AppCrudSection.schema();
+		JsonNode schema = AppCrudSection.schema(ConfigFiles.BASE.resolve("_schemas"), request.app);
 		forgetOld();
 		Job job = new Job();
 		final RuleBuilderAgent a;

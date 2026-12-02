@@ -23,6 +23,11 @@ final class AppCrudSection {
 	/// The section's key in an application's configuration.
 	static final String NAME = "crud";
 
+	/// The application named `crud` is a CRUD service (BLADE's retired one, or a
+	/// customer's own): its rules are the whole of `crud.json`, not a section of
+	/// it, so the editor never offers or writes it.
+	static final String SERVICE = "crud";
+
 	/// A deployment name: no separators, so it can never leave the config
 	/// directory.
 	static final Pattern APP_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
@@ -31,8 +36,7 @@ final class AppCrudSection {
 	}
 
 	/// Every application whose schema carries a top-level `crud` property,
-	/// sorted by name. The CRUD service itself is left out: its rules are the
-	/// whole of `crud.json`, edited through [CrudConfigServlet].
+	/// sorted by name, leaving out a CRUD service ([#SERVICE]).
 	static TreeSet<String> appsWithCrud(Path schemaDir) throws IOException {
 		TreeSet<String> apps = new TreeSet<>();
 		if (!Files.isDirectory(schemaDir)) return apps;
@@ -40,7 +44,7 @@ final class AppCrudSection {
 			for (Path file : files) {
 				String name = file.getFileName().toString();
 				String app = name.substring(0, name.length() - ".jschema".length());
-				if (app.equals("crud") || !APP_NAME.matcher(app).matches()) continue;
+				if (app.equals(SERVICE) || !APP_NAME.matcher(app).matches()) continue;
 				try {
 					if (MAPPER.readTree(file.toFile()).path("properties").has(NAME)) apps.add(app);
 				} catch (IOException unreadable) {
