@@ -2059,8 +2059,12 @@ stop_nm() {
     # sent as oracle to a legacy login-user-owned JVM is EPERM, and proc_alive
     # would then watch a process nothing actually signaled.
     local IU_USER; IU_USER="$(iu_owner_user "$_nmhome")"
+    # Only when the unit is ACTIVE: right after step 'e' installs it, the running
+    # NM is still the one started by hand, a stop of the inactive unit succeeds
+    # without touching it, and that NM would live on beside systemd's.
     if command -v systemctl >/dev/null 2>&1 \
-       && grep -qsF -- "$_nmhome" /etc/systemd/system/nodemanager.service; then
+       && grep -qsF -- "$_nmhome" /etc/systemd/system/nodemanager.service \
+       && systemctl is-active -q nodemanager.service; then
         if sudo -n systemctl stop nodemanager.service 2>/dev/null; then
             ok "stopped Node Manager via nodemanager.service."
             return 0
