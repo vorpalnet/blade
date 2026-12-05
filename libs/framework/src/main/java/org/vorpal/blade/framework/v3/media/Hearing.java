@@ -155,7 +155,7 @@ public final class Hearing {
 	}
 
 	/// Publish one utterance as [BladeEventTypes#CALL_UTTERANCE]: `text` (redacted when it was),
-	/// `party`, `startMs`, `endMs`.
+	/// `party`, `startMs`, `endMs`, and `speechMs` (end minus start: the time spent speaking).
 	public static void publishUtterance(SipApplicationSession app, Utterance utterance) {
 		String text = (utterance.getRedacted() != null) ? utterance.getRedacted() : utterance.getText();
 		if (text == null || text.trim().isEmpty()) {
@@ -165,7 +165,8 @@ public final class Hearing {
 				.put("text", text.trim())
 				.put("party", utterance.getParty())
 				.put("startMs", utterance.getStartMillis())
-				.put("endMs", utterance.getEndMillis()));
+				.put("endMs", utterance.getEndMillis())
+				.put("speechMs", Math.max(0L, utterance.getEndMillis() - utterance.getStartMillis())));
 	}
 
 	/// Publish one voice score as [BladeEventTypes#CALL_VOICE_ASSESSED]: `score`, `party`, `model`,

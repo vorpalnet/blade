@@ -219,3 +219,25 @@ EOF
 
 echo "${NM_ACTION} ${ADMIN_SERVER} (domain ${DOMAIN_NAME}) via Node Manager ${NM_HOST}:${NM_PORT} (${NM_TYPE})..."
 "$WLST" "$PY"
+
+# NM_WATCH_PIDFILE: stay in the foreground for as long as the server lives, so a
+# systemd unit (Type=notify, Restart=always) sees it exit and starts it again.
+# The server JVM is Node Manager's child, outside the unit's cgroup, and its pid
+# file is the install user's, so systemd 251 and later refuse to adopt it as a
+# Type=forking main PID ("does not belong to service ... Refusing"). This
+# process stands in for it instead: ready once nmStart returns, gone when the
+# JVM is.
+if [ -n "${NM_WATCH_PIDFILE:-}" ] && [ "$NM_ACTION" = start ]; then
+    pid=""
+    for _ in $(seq 1 30); do
+        pid="$(cat "$NM_WATCH_PIDFILE" 2>/dev/null || true)"
+        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && break
+        pid=""; sleep 1
+    done
+    [ -n "$pid" ] || { echo "no live ${ADMIN_SERVER} pid in ${NM_WATCH_PIDFILE}" >&2; exit 1; }
+    [ -n "${NOTIFY_SOCKET:-}" ] && systemd-notify --ready --pid="$$" "--status=${ADMIN_SERVER} running (pid ${pid})"
+    echo "watching ${ADMIN_SERVER} (pid ${pid})"
+    while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+    echo "${ADMIN_SERVER} (pid ${pid}) exited" >&2
+    exit 1
+fi

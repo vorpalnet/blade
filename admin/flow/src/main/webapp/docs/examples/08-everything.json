@@ -8,7 +8,7 @@
           "type": "regex",
           "id": "callerNow",
           "attribute": "From",
-          "pattern": ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*"
+          "pattern": ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*"
         }
       ],
       "triggers": {
@@ -52,13 +52,13 @@
           "type": "regex",
           "id": "From",
           "attribute": "From",
-          "pattern": ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*"
+          "pattern": ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*"
         },
         {
           "type": "regex",
           "id": "To",
           "attribute": "To",
-          "pattern": ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*"
+          "pattern": ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*"
         },
         {
           "type": "attribute",

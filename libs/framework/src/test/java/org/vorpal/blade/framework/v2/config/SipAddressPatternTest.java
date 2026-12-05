@@ -26,7 +26,7 @@ class SipAddressPatternTest {
 		Matcher m = match("\"Alice Smith\" <sips:+18165551234@10.0.0.1:5060;user=phone>;tag=abc");
 		assertEquals("Alice Smith", m.group("name"));
 		assertEquals("sips", m.group("proto"));
-		assertEquals("+18165551234", m.group("user"));
+		assertEquals("18165551234", m.group("user"));
 		assertEquals("10.0.0.1", m.group("host"));
 		assertEquals("5060", m.group("port"));
 		assertEquals("user=phone", m.group("uriparams"));
@@ -47,6 +47,34 @@ class SipAddressPatternTest {
 		Matcher hostOnly = match("<sip:example.com>");
 		assertNull(hostOnly.group("user"));
 		assertEquals("example.com", hostOnly.group("host"));
+	}
+
+	@Test
+	void leadingPlusIsDropped() {
+		assertEquals("14153760002", match("<sip:+14153760002@fl.gg>").group("user"));
+		assertEquals("14153760002", match("sip:14153760002@fl.gg").group("user"));
+		assertEquals("alice", match("<sip:alice@example.com>").group("user"));
+	}
+
+	@Test
+	void ipv6HostKeepsPortAndParams() {
+		Matcher m = match("<sip:alice@[2001:db8::1]:5061;transport=tls>;tag=7");
+		assertEquals("[2001:db8::1]", m.group("host"));
+		assertEquals("5061", m.group("port"));
+		assertEquals("transport=tls", m.group("uriparams"));
+		assertEquals("tag=7", m.group("addrparams"));
+	}
+
+	@Test
+	void atSignInHeaderParamStaysOutOfUser() {
+		Matcher m = match("<sip:alice@a.com>;x-ref=abc@def");
+		assertEquals("alice", m.group("user"));
+		assertEquals("a.com", m.group("host"));
+		assertEquals("x-ref=abc@def", m.group("addrparams"));
+
+		Matcher noUser = match("<sip:a.com>;x-ref=abc@def");
+		assertNull(noUser.group("user"));
+		assertEquals("a.com", noUser.group("host"));
 	}
 
 	@Test

@@ -8,7 +8,7 @@
           "type": "regex",
           "id": "From",
           "attribute": "From",
-          "pattern": ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*"
+          "pattern": ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*"
         },
         {
           "type": "table",

@@ -60,7 +60,7 @@ Here's the breakdown:
     "null": {
       "selectors": [
         { "type": "regex", "id": "To", "attribute": "To",
-          "pattern": ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*" }
+          "pattern": ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*" }
       ],
       "triggers": {
         "INVITE": {

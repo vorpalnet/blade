@@ -925,6 +925,16 @@ EOF
     # build (./build.sh) separately needs 23+, so a newer JDK is fetched for the
     # build and published as <java.dir>/build. A JDK upgrade is then a link flip.
     log ""
+    setup_jdks
+    return 0
+}
+
+# The two JDKs (see phase_occas): the certified runtime JDK published as
+# <java.dir>/current (java.home), and the build JDK as <java.dir>/build. Shared
+# by the interview and the unattended ladder, so a profile written by hand still
+# gets Oracle's JDK: the OCCAS installer refuses OpenJDK ("The OpenJDK JVM is not
+# supported on this platform").
+setup_jdks() {
     local _runmaj; _runmaj="$(occas_jdk_major "$OCCAS_VERSION")"; _runmaj="${_runmaj:-21}"
     local _bldmaj; _bldmaj="$(d java.build.major 25)"
     if [ "$(uname -s)" != "Linux" ]; then
@@ -935,7 +945,7 @@ EOF
     fi
 
     info "Runtime JDK ${_runmaj} — certified for OCCAS ${OCCAS_VERSION} (servers + opatch); build JDK ${_bldmaj} — for ./build.sh."
-    local _rt; _rt="$(ensure_jdk "$_runmaj")"
+    local _rt; _rt="$(ensure_jdk "$_runmaj" oracle)"
     if [ -n "$_rt" ] && [ -x "${_rt}/bin/java" ]; then
         JAVA_HOME_VAL="$(link_jdk "$_rt" current)"
     else
@@ -1732,6 +1742,13 @@ build_menu_rows() {
 # Run one row by id (phase → edit + save; action → its worker). Shared dispatch.
 # Esc during a phase form cancels it: _save() skips the save so partial edits are
 # discarded (the menu reloads clean). PAGE_ABORT is cleared per dispatch.
+# A failed step of the unattended ladder: warn, and count it so the ladder does
+# not finish with "install complete" over steps that did nothing.
+step_failed() {
+    STEP_ERRORS=$(( ${STEP_ERRORS:-0} + 1 ))
+    warn "$1 returned an error"
+}
+
 dispatch_row() {
     local dr=""; PAGE_ABORT=0
     _save() { if [ "${PAGE_ABORT:-0}" = 1 ]; then warn "cancelled — no changes saved."; else save_profile; fi; }
@@ -1742,17 +1759,18 @@ dispatch_row() {
         tls)     phase_tls;     _save ;;
         runtime) phase_runtime; _save ;;
         nginx)   phase_nginx;   _save ;;
-        u) do_makeuser  || true ;;
-        m) do_makedirs  || true ;;
-        dl) do_download  || true ;;
+        u) do_makeuser  || step_failed "user/group" ;;
+        m) do_makedirs  || step_failed "install dirs" ;;
+        jdk) setup_jdks; [ -n "${JAVA_HOME_VAL:-}" ] && set_conf_prop "$OCCAS_CONF" java.home "$JAVA_HOME_VAL" ;;
+        dl) do_download  || step_failed "download" ;;
         patch) do_patch  || true ;;
         p) do_preflight || true ;;
-        i) do_install   || warn "install returned an error" ;;
-        n) do_nmdomain  || warn "nm-domain returned an error" ;;
-        c) do_configure || warn "configure returned an error" ;;
-        s) start_admin "$MWHOME" "$DOMAIN" "$ADMIN_USER" || true ;;
-        e) do_install_nm_service  || true ;;
-        w) do_install_wls_service || true ;;
+        i) do_install   || step_failed "install" ;;
+        n) do_nmdomain  || step_failed "nm-domain" ;;
+        c) do_configure || step_failed "configure" ;;
+        s) start_admin "$MWHOME" "$DOMAIN" "$ADMIN_USER" || step_failed "start AdminServer" ;;
+        e) do_install_nm_service  || step_failed "Node Manager boot service" ;;
+        w) do_install_wls_service || step_failed "AdminServer boot service" ;;
         addm) do_add_machine      || true ;;
         remm) do_remove_machine   || true ;;
         E) do_provision_engines   || true ;;
@@ -1779,8 +1797,8 @@ dispatch_row() {
         clonep)  do_clone_profile  || true ;;
         renamep) do_rename_profile || true ;;
         delp)    do_delete_profile || true ;;
-        g)   do_cert_generate || true ;;
-        sup) do_cert_supply   || true ;;
+        g)   do_cert_generate || step_failed "certificate" ;;
+        sup) do_cert_supply   || step_failed "certificate import" ;;
         *) warn "unknown row: $1" ;;
     esac
 }
@@ -2106,6 +2124,19 @@ remove_domain_systemd_unit() {
     $sudo systemctl disable "$unit" >/dev/null 2>&1 || true
     $sudo rm -f "$unitfile" && ok "removed systemd unit ${unitfile}."
     $sudo systemctl daemon-reload   >/dev/null 2>&1 || true
+}
+
+# Every server unit on this host that drives <domhome>: weblogic.service (the
+# AdminServer) plus each weblogic-<server>.service, such as the static engine0
+# and any other server a layered installer put on the admin box. The path guard
+# in remove_domain_systemd_unit keeps units of other domains.
+remove_domain_server_units() {
+    local domhome="$1" f
+    remove_domain_systemd_unit "$domhome" weblogic.service
+    for f in /etc/systemd/system/weblogic-*.service; do
+        [ -f "$f" ] && remove_domain_systemd_unit "$domhome" "$(basename "$f")"
+    done
+    return 0
 }
 
 # The engine-side counterpart of do_provision_engines: undo what it put there.
@@ -2572,12 +2603,16 @@ render_admin_nm_unit() {
     printf 'Wants=network-online.target\n'
     printf '\n[Service]\n'
     if [ "$server" = "AdminServer" ]; then
-        # Track the JVM via the pid file Node Manager writes at start, so the
-        # unit's state IS the server's state and Restart= has a process to watch.
+        # The unit's state IS the server's state, so Restart= has a process to
+        # watch: start-admin-nm.sh stays up while the JVM in Node Manager's pid
+        # file lives and exits when it dies (NM_WATCH_PIDFILE; why not
+        # Type=forking + PIDFile is in that script). NotifyAccess=all because
+        # the ready message comes from systemd-notify, a child of the script.
         # RestartSec gives stop_admin's release (systemctl stop after a graceful
         # WLST shutdown) time to land before the resurrection would fire.
-        printf 'Type=forking\n'
-        printf 'PIDFile=%s/servers/%s/data/nodemanager/%s.pid\n' "$domhome" "$server" "$server"
+        printf 'Type=notify\n'
+        printf 'NotifyAccess=all\n'
+        printf 'Environment=NM_WATCH_PIDFILE=%s/servers/%s/data/nodemanager/%s.pid\n' "$domhome" "$server" "$server"
         printf 'Restart=always\n'
         printf 'RestartSec=15\n'
     else
@@ -2710,10 +2745,24 @@ do_install_nm_service() {
     text="$(render_systemd_unit "WebLogic Node Manager (BLADE ${nmdom})" \
         "$nmhome" "${nmhome}/bin/startNodeManager.sh" "${nmhome}/bin/stopNodeManager.sh" \
         "$user" "$grp" "")"
-    install_systemd_unit nodemanager.service "$text"
+    install_systemd_unit nodemanager.service "$text" || return 1
     # So the NM boot unit can exec startNodeManager.sh (+ java) after a reboot on a
     # fresh /opt/oracle volume. No-op unless the tree is unlabeled.
     selinux_relabel "$nmhome" "${JAVA_BASE:-/opt/oracle/java}" "$mw"
+    # Hand a Node Manager started by hand (step 'n') over to systemd now. Left
+    # running outside it, the next unit with Wants=nodemanager.service (step w's
+    # engine0) starts a second one, and the first dies under that engine's
+    # nmStart ("Unexpected end of stream"). Stopping Node Manager leaves its
+    # servers running; the unit's KillMode=process keeps it that way later.
+    [ "$DRY" = "on" ] && return 0
+    command -v systemctl >/dev/null 2>&1 || return 0
+    systemctl is-active -q nodemanager.service && return 0
+    stop_nm || return 1
+    sudo systemctl start nodemanager.service || { warn "nodemanager.service did not start — 'journalctl -u nodemanager'."; return 1; }
+    local port="${NM_PORT:-5556}" i=0
+    while ! nm_listening "$port" && [ "$i" -lt 90 ]; do sleep 1; i=$((i + 1)); done
+    nm_listening "$port" || { warn "Node Manager not listening on :${port} after ${i}s under systemd."; return 1; }
+    ok "Node Manager now runs under nodemanager.service."
 }
 
 # Install weblogic.service for our app domain's AdminServer (RUN: w). Starts the
@@ -2761,11 +2810,24 @@ do_install_wls_service() {
     selinux_relabel "$domhome" "${JAVA_BASE:-/opt/oracle/java}" "$mw"
     # A single-machine install IS the cluster, so leaving its only engine stopped
     # means "install complete" with nothing serving SIP.
+    # configure turns FSMAR on, and an engine whose App Router jar is missing shuts
+    # its SIP service down while Node Manager goes on reporting it RUNNING. So
+    # place the jar from this checkout's build first, or leave engine0 stopped.
+    local arjar="${domhome}/approuter/blade-fsmar.jar"
+    if [ "$DRY" != "on" ] && [ ! -f "$arjar" ]; then
+        if [ -f "${SCRIPT_DIR}/dist/lib/blade-fsmar.jar" ]; then
+            sudo install -o "$user" -g "$grp" -m 0644 "${SCRIPT_DIR}/dist/lib/blade-fsmar.jar" "$arjar" \
+                && ok "placed the App Router: ${arjar}"
+        else
+            warn "${sname} not started: ${arjar} is missing. Run ./build.sh, then ./deploy.sh ${NAME} blade-fsmar.jar --approuter, then: sudo systemctl start weblogic-${sname}"
+            return 0
+        fi
+    fi
     if [ "$DRY" != "on" ] && command -v systemctl >/dev/null 2>&1; then
         info "Starting ${sname} …"
         sudo systemctl start "weblogic-${sname}.service" 2>/dev/null \
             && ok "${sname} started." \
-            || warn "${sname} did not start — 'journalctl -u weblogic-${sname}'."
+            || { warn "${sname} did not start — 'journalctl -u weblogic-${sname}'."; return 1; }
     fi
 }
 
@@ -4132,7 +4194,32 @@ jdk_remote_sha() {
     local want="$1" arch
     jdk_dl_supported "$want" || return 0
     case "$(uname -m)" in x86_64|amd64) arch="x64" ;; aarch64|arm64) arch="aarch64" ;; *) return 0 ;; esac
-    curl -fsSL --max-time 15 "https://download.oracle.com/java/${want}/latest/jdk-${want}_linux-${arch}_bin.tar.gz.sha256" 2>/dev/null | tr -d '[:space:]'
+    local url; url="$(jdk_url "$want" "$arch")" || return 0
+    curl -fsSL --max-time 15 "${url}.sha256" 2>/dev/null | tr -d '[:space:]'
+}
+
+# The download URL for Oracle JDK <major> on <arch>. A major still under the
+# No-Fee Terms answers at .../latest/; once Oracle moves it to the OTN licence,
+# latest/ returns 404 yet every NFTC update stays public in .../archive/ (JDK 21
+# went that way: 21.0.12 is its last archived build). For a retired major, walk
+# the archive upward to the newest update it holds.
+jdk_url() {
+    local want="$1" arch="$2"
+    local base="https://download.oracle.com/java/${want}"
+    local latest="${base}/latest/jdk-${want}_linux-${arch}_bin.tar.gz"
+    if curl -fsIL --max-time 15 -o /dev/null "$latest" 2>/dev/null; then
+        printf '%s' "$latest"; return 0
+    fi
+    local n=1 found=""
+    while [ "$n" -le 40 ]; do
+        local u="${base}/archive/jdk-${want}.0.${n}_linux-${arch}_bin.tar.gz"
+        if curl -fsIL --max-time 15 -o /dev/null "$u" 2>/dev/null; then found="$u"
+        elif [ -n "$found" ]; then break
+        fi
+        n=$((n + 1))
+    done
+    [ -n "$found" ] || return 1
+    printf '%s' "$found"
 }
 
 JDK_DL_HOME=""
@@ -4147,7 +4234,8 @@ download_jdk() {
     }
     local arch
     case "$(uname -m)" in x86_64|amd64) arch="x64" ;; aarch64|arm64) arch="aarch64" ;; esac
-    local url="https://download.oracle.com/java/${want}/latest/jdk-${want}_linux-${arch}_bin.tar.gz"
+    local url
+    url="$(jdk_url "$want" "$arch")" || { warn "no Oracle JDK ${want} download found (latest or archive)" >&2; return 1; }
 
     info "Oracle JDK ${want} (${arch}) — No-Fee Terms: https://www.oracle.com/java/technologies/downloads/license/" >&2
     local tmp; tmp="$(mktemp -d /tmp/blade-jdk.XXXXXX)" || return 1
@@ -4199,10 +4287,18 @@ download_jdk() {
 # Ensure a JDK of <major> exists under JAVA_BASE and echo its path. Reuses one
 # that's already installed; otherwise downloads Oracle's latest of that major.
 # All chatter goes to stderr so the path is the only thing on stdout.
+# With "oracle" as the second argument an OpenJDK build is passed over: the OCCAS
+# installer refuses one ("The OpenJDK JVM is not supported on this platform"),
+# and Oracle Linux ships OpenJDK 21 at /usr/lib/jvm, so it is often the one found.
 ensure_jdk() {
-    local maj="$1" line path=""
+    local maj="$1" want="${2:-}" line path="" cand
     while IFS= read -r line; do
-        [ "${line##*$'\t'}" = "$maj" ] && { path="${line%%$'\t'*}"; break; }
+        [ "${line##*$'\t'}" = "$maj" ] || continue
+        cand="${line%%$'\t'*}"
+        if [ "$want" = oracle ] && "${cand}/bin/java" -version 2>&1 | grep -q OpenJDK; then
+            continue
+        fi
+        path="$cand"; break
     done < <(list_jdks)
     if [ -z "$path" ] && jdk_dl_supported "$maj"; then
         download_jdk "$maj" "${JAVA_BASE:-/opt/oracle/java}" >&2 && path="$JDK_DL_HOME"
@@ -4275,6 +4371,19 @@ do_makeuser() {
         else warn "could not add '${user}' to '${grp}'."; fi
     elif $SUDO useradd $uflag -g "$grp" -m "$user"; then ok "created user '${user}'${uid:+ (uid ${uid})} (primary group ${grp})."
     else warn "could not create user '${user}' (need root?)."; return 1; fi
+
+    # The operator running this script reads the OCCAS home (mode 750, owner
+    # user:grp) to check the install and find its templates, so it joins the group
+    # too. Membership counts from the next login: a fresh box needs this script run
+    # once more in a new session after the first pass.
+    local me; me="$(id -un)"
+    if [ "$me" != root ] && [ "$me" != "$user" ] && ! id -nG "$me" | tr ' ' '\n' | grep -qx "$grp"; then
+        if $SUDO usermod -aG "$grp" "$me"; then
+            warn "added '${me}' to '${grp}'. Log in again (or run: newgrp ${grp}) and re-run; this session cannot read the OCCAS home yet."
+        else
+            warn "could not add '${me}' to '${grp}': this account cannot read the OCCAS home."
+        fi
+    fi
     return 0
 }
 
@@ -6544,6 +6653,14 @@ nm_admin() {
 # Falls back to the direct NM path when the unit isn't installed yet.
 start_admin() {
     local domhome="${DOMAINS_DIR}/$2"
+    # Production mode logs BEA-090985 at boot for every domain path looser than
+    # umask 027. The engine hosts get the same tightening after their tree sync.
+    if [ "$DRY" != "on" ] && [ -d "$domhome" ]; then
+        as_install_user chmod -R g-w,o-rwx "$domhome" 2>/dev/null \
+            || warn "domain permission hardening failed (non-fatal)."
+        [ -f "$domhome/config/nodemanager/nm_password.properties" ] \
+            && as_install_user chmod 600 "$domhome/config/nodemanager/nm_password.properties" 2>/dev/null
+    fi
     if [ "$DRY" != "on" ] && command -v systemctl >/dev/null 2>&1 \
         && grep -qsF "$domhome" /etc/systemd/system/weblogic.service; then
         local sudo=""
@@ -6819,7 +6936,7 @@ do_remove_domain() {
     if [ "${KEEP_PROFILE:-0}" = 1 ]; then profnote=" (keeping the profile config)"; proflabel=""; fi
     if [ "$DRY" = "on" ]; then
         log "${C_DIM}  [dry-run] stop AdminServer; kill stray JVMs; un-enroll ${dom}; rm -rf ${domhome}; remove weblogic.service (if it points here)${profnote}${C_RESET}"
-        [ "$have_dom" = 1 ] && remove_domain_systemd_unit "$domhome" weblogic.service
+        [ "$have_dom" = 1 ] && remove_domain_server_units "$domhome"
         remove_engine_systemd_units "$domhome" "${DOMAINS_DIR}/${NM_DOMAIN}"
         return 0
     fi
@@ -6840,7 +6957,7 @@ do_remove_domain() {
                 && iu_write "$nmfile" 644 < "$tmp" && rm -f "$tmp" \
                 && ok "un-enrolled '${dom}' from ${nmdom} (restart Node Manager (stop, then start) to apply)."
         fi
-        remove_domain_systemd_unit "$domhome" weblogic.service
+        remove_domain_server_units "$domhome"
         # Engines first: once $domhome is gone the guard below can't match.
         remove_engine_systemd_units "$domhome" "${DOMAINS_DIR}/${NM_DOMAIN}"
         IU_USER="$(iu_owner_user "$domhome")"
@@ -7082,11 +7199,16 @@ run_install_ladder() {
         || { warn "aborted."; return 1; }
     local id cert_step=g
     [ "${CERT_SOURCE:-generate}" = supply ] && cert_step=sup
-    for id in u m dl i "$cert_step" n c f s e w o jms dbc; do
+    STEP_ERRORS=0
+    for id in u m jdk dl i "$cert_step" n c f s e w o jms dbc; do
         rule; info "install step '${id}'"
         dispatch_row "$id"
     done
     rule
+    if [ "$STEP_ERRORS" -gt 0 ]; then
+        warn "install of '${NAME}' finished with ${STEP_ERRORS} failed step(s); see the warnings above."
+        return 1
+    fi
     ok "install complete for '${NAME}'."
     log "  verify with:  ./install.sh ${NAME} status"
 }

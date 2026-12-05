@@ -26,11 +26,24 @@ public class Configuration implements Serializable {
 	/// A SIP name-addr or addr-spec, with named groups `name`, `proto`, `user`,
 	/// `host`, `port`, `uriparams` and `addrparams`.
 	///
+	/// A leading `+` on the user part is matched but left out of `user`, so a
+	/// carrier's E.164 `sip:+14155550100@…` yields `14155550100`, the same digits
+	/// a request-URI usually carries. A `when` comparing the bare number then
+	/// fires for both. A template that rebuilds a URI from `${user}` sends the
+	/// number without its `+`.
+	///
 	/// The caller writes the display name, so the pattern must stay linear in its
-	/// length. The display name is matched possessively and only when a `<`
-	/// follows it; the earlier form (`"?(?<name>.*?)"?\s*[<]*`) backtracked over
-	/// every split of the name, and a 16 KB name of spaces took a second per match.
-	public static final String SIP_ADDRESS_PATTERN = "^\\s*+\"?(?<name>(?:(?:[^\"<\\s]|\\s++(?=[^\"<\\s]))*+(?=\"?\\s*+<))?+)\"?\\s*+<?(?<proto>sips?):(?:(?<user>.*)@)?(?<host>[^:;>]*)(?::(?<port>[0-9]+))?(?:;(?<uriparams>[^>]*))?>?;?(?<addrparams>.*)$";
+	/// length. The display name is a run of words separated by whitespace, matched
+	/// possessively and only when a `<` follows it; the earlier form
+	/// (`"?(?<name>.*?)"?\s*[<]*`) backtracked over every split of the name, and a
+	/// 16 KB name of spaces took a second per match.
+	///
+	/// `user` stops at the first `@` or `>`, so an `@` in a header parameter
+	/// (`<sip:alice@a.com>;x-ref=abc@def`) stays in `addrparams`. `host` accepts a
+	/// bracketed IPv6 reference (`[2001:db8::1]`), so its port and parameters still
+	/// parse. User parameters stay in `user`: `sip:+15551234567;npdi@…` yields
+	/// `15551234567;npdi`.
+	public static final String SIP_ADDRESS_PATTERN = "^\\s*+\"?(?<name>(?:[^\"<\\s]++(?:\\s++[^\"<\\s]++)*+(?=\"?\\s*+<))?+)\"?\\s*+<?(?<proto>sips?):(?:\\+?(?<user>[^@>]*)@)?(?<host>\\[[^\\]]*]|[^:;>]*)(?::(?<port>\\d+))?(?:;(?<uriparams>[^>]*))?>?;?(?<addrparams>.*)$";
 
 	protected Integer version;
 	protected String notes;

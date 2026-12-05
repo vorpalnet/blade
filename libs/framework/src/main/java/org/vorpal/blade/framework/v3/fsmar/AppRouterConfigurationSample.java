@@ -25,7 +25,9 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 public class AppRouterConfigurationSample extends AppRouterConfiguration implements Serializable {
 	private static final long serialVersionUID = 1L;
 
-	private static final String SIP_USER = ".*<sips?:(?<user>[^@]+)@(?<host>[^>;]+).*";
+	// `\+?` drops a leading '+' from the user, so `${To.user}` is the bare
+	// digits whether the carrier sends E.164 or not.
+	private static final String SIP_USER = ".*<sips?:\\+?(?<user>[^@]+)@(?<host>[^>;]+).*";
 
 	// Two ingress SBCs on different subnets, classified by source IP. The
 	// `insubnet` operator does real CIDR containment (ipaddress library) — any
