@@ -27,7 +27,9 @@ import org.vorpal.blade.framework.sip.DetachedSipFactory;
 import org.vorpal.blade.framework.sip.DetachedSipSession;
 import org.vorpal.blade.framework.sip.DetachedSipSessionsUtil;
 import org.vorpal.blade.framework.sip.DetachedSipURI;
+import org.vorpal.blade.framework.v2.config.SettingsManager;
 import org.vorpal.blade.framework.v2.logging.CapturingLogger;
+import org.vorpal.blade.framework.v2.logging.Logger;
 import org.vorpal.blade.framework.v3.Callflow;
 
 /// A caller who hangs up while `callStarted` is still working: a listener that
@@ -181,8 +183,16 @@ class CancelDuringCallStartedTest {
 	private RecordingRequest alice;
 	private SlowListener listener;
 
+	/// The static logger another test class may have left behind. With it set and
+	/// no `SettingsManager.analytics`, `InitialInvite` creates an analytics event
+	/// on a null; whether that happens depends on the order the filesystem lists
+	/// the test classes in. This class runs with no logger and puts it back after.
+	private Logger before;
+
 	@BeforeEach
 	void setUp() throws Exception {
+		before = SettingsManager.getSipLogger();
+		SettingsManager.setSipLogger(null);
 		Callflow.setSipFactory(new RecordingFactory());
 		Callflow.setSipLogger(new CapturingLogger());
 		Callflow.setSipUtil(new DetachedSipSessionsUtil());
@@ -202,6 +212,7 @@ class CancelDuringCallStartedTest {
 		Callflow.setSipFactory(null);
 		Callflow.setSipLogger(null);
 		Callflow.setSipUtil(null);
+		SettingsManager.setSipLogger(before);
 	}
 
 	/// The container's 487 to the caller: what `isCommitted()` reports once the
