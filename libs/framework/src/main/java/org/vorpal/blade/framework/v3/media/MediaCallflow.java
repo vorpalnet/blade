@@ -9,6 +9,7 @@ import java.util.Map;
 import java.nio.charset.StandardCharsets;
 
 import javax.media.mscontrol.MediaEvent;
+import javax.media.mscontrol.MediaErr;
 import javax.media.mscontrol.MediaEventListener;
 import javax.media.mscontrol.MediaEventNotifier;
 import javax.media.mscontrol.MediaSession;
@@ -513,12 +514,20 @@ public abstract class MediaCallflow extends Callflow {
 	///   JSON. It becomes a [TranscriberEvent.Type#LIVE_UTTERANCE].
 	/// - A driver that knows when a party starts speaking sends that too, with `"pass":"onset"`, the
 	///   party, and no text. It becomes a [TranscriberEvent.Type#SPEECH_STARTED].
+	/// - When the arming carries [#TRANSCRIPTION_LEVELS] as `PATTERN[2]`, the driver also sends each
+	///   party's audio level, the same way, with `"pass":"level"`, the party, `tap` naming the
+	///   measurement, and the fields of [org.vorpal.blade.framework.v3.media.manifest.PartyLevel]. It
+	///   becomes a [TranscriberEvent.Type#LEVEL]. Only an arming that asks gets levels: a framework
+	///   that predates them would read one as an utterance with no words.
 	/// - Everything else is a [TranscriberEvent.Type#UTTERANCE].
 	/// - A pause is [SignalDetector#STOP], and a resume is the same arming again; the driver keeps
 	///   the transcription's clock across it. The end is [SignalDetector#CANCEL].
 	///
 	/// A driver that cannot transcribe refuses the pattern, and [#transcribe] returns false.
 	public static final String TRANSCRIPTION_PATTERN = "builtin:transcription";
+
+	/// `PATTERN[2]` of a transcription arming that asks for party levels. See [#TRANSCRIPTION_PATTERN].
+	public static final String TRANSCRIPTION_LEVELS = "levels";
 
 	/// Transcribe every party on the source `mediaGroup` is joined to, delivering each utterance to
 	/// `listener` as it is heard.
@@ -547,6 +556,14 @@ public abstract class MediaCallflow extends Callflow {
 	/// talking before their words are decoded. A driver that cannot tell sends none.
 	public static boolean transcribe(MediaGroup mediaGroup, MediaEventListener<TranscriberEvent> listener,
 			boolean speechStarts) {
+		return transcribe(mediaGroup, listener, speechStarts, false);
+	}
+
+	/// [#transcribe(MediaGroup, MediaEventListener, boolean)], and with `levels` also each party's
+	/// audio level every few seconds ([TranscriberEvent.Type#LEVEL]), for a recording that must be able
+	/// to tell a silent party from a quiet one. A driver that cannot measure sends none.
+	public static boolean transcribe(MediaGroup mediaGroup, MediaEventListener<TranscriberEvent> listener,
+			boolean speechStarts, boolean levels) {
 		if (mediaGroup == null || listener == null) {
 			return false;
 		}
@@ -554,7 +571,7 @@ public abstract class MediaCallflow extends Callflow {
 		String key = mediaGroup.getURI().toString();
 		Transcription transcription = null;
 		try {
-			transcription = new Transcription(mediaGroup, listener, speechStarts);
+			transcription = new Transcription(mediaGroup, listener, speechStarts, levels);
 			transcription.detector.addListener(transcription);
 			TRANSCRIPTIONS.put(key, transcription);
 			transcription.arm();
@@ -621,15 +638,17 @@ public abstract class MediaCallflow extends Callflow {
 		final SignalDetector detector;
 		private final MediaEventListener<TranscriberEvent> listener;
 		private final boolean speechStarts;
+		private final boolean levels;
 		private volatile java.util.List<String> phrases = java.util.Collections.emptyList();
 		private volatile boolean paused;
 
-		Transcription(MediaGroup group, MediaEventListener<TranscriberEvent> listener, boolean speechStarts)
-				throws MsControlException {
+		Transcription(MediaGroup group, MediaEventListener<TranscriberEvent> listener, boolean speechStarts,
+				boolean levels) throws MsControlException {
 			this.group = group;
 			this.detector = group.getSignalDetector();
 			this.listener = listener;
 			this.speechStarts = speechStarts;
+			this.levels = levels;
 		}
 
 		void arm() throws MsControlException {
@@ -637,6 +656,9 @@ public abstract class MediaCallflow extends Callflow {
 			p.put(SignalDetector.PATTERN[0], TRANSCRIPTION_PATTERN);
 			if (!phrases.isEmpty()) {
 				p.put(SignalDetector.PATTERN[1], String.join("\n", phrases));
+			}
+			if (levels) {
+				p.put(SignalDetector.PATTERN[2], TRANSCRIPTION_LEVELS);
 			}
 			p.put(SignalDetector.ENABLED_EVENTS,
 					new javax.media.mscontrol.EventType[] { SignalDetectorEvent.SIGNAL_DETECTED });
@@ -690,6 +712,22 @@ public abstract class MediaCallflow extends Callflow {
 					}
 					type = TranscriberEvent.Type.SPEECH_STARTED;
 					break;
+				case "level":
+					if (levels) {
+						Utterance party = new Utterance();
+						party.setParty(tree.path("party").asText(null));
+						org.vorpal.blade.framework.v3.media.manifest.PartyLevel level =
+								new org.vorpal.blade.framework.v3.media.manifest.PartyLevel();
+						level.setParty(party.getParty());
+						level.setHeardMillis(tree.path("heardMillis").asLong(0));
+						level.setLevelDbfs(tree.path("levelDbfs").asDouble(level.getLevelDbfs()));
+						level.setSpeechMillis(tree.path("speechMillis").asLong(0));
+						level.setSpeechDbfs(tree.path("speechDbfs").asDouble(level.getSpeechDbfs()));
+						level.setPeakDbfs(tree.path("peakDbfs").asDouble(level.getPeakDbfs()));
+						listener.onEvent(new Heard(event.getSource(), party, TranscriberEvent.Type.LEVEL, level,
+								tree.path("tap").asText(party.getParty())));
+					}
+					return;
 				default:
 					type = TranscriberEvent.Type.UTTERANCE;
 					break;
@@ -711,11 +749,30 @@ public abstract class MediaCallflow extends Callflow {
 		private final SignalDetector source;
 		private final Utterance utterance;
 		private final TranscriberEvent.Type type;
+		private final org.vorpal.blade.framework.v3.media.manifest.PartyLevel level;
+		private final String levelSource;
 
 		Heard(SignalDetector source, Utterance utterance, TranscriberEvent.Type type) {
+			this(source, utterance, type, null, null);
+		}
+
+		Heard(SignalDetector source, Utterance utterance, TranscriberEvent.Type type,
+				org.vorpal.blade.framework.v3.media.manifest.PartyLevel level, String levelSource) {
 			this.source = source;
 			this.utterance = utterance;
 			this.type = type;
+			this.level = level;
+			this.levelSource = levelSource;
+		}
+
+		@Override
+		public org.vorpal.blade.framework.v3.media.manifest.PartyLevel getLevel() {
+			return level;
+		}
+
+		@Override
+		public String getLevelSource() {
+			return levelSource;
 		}
 
 		@Override
@@ -1419,6 +1476,17 @@ public abstract class MediaCallflow extends Callflow {
 			((AllocationEventNotifier) container)
 					.addListener(new MediaLossListener(owner != null ? owner : appId, ms.getURI().toString()));
 		}
+		// Hear a leg's media failing on every SDP port manager a verb touches: no audio from the
+		// network, or ICE given up. Equal per owner and leg, so a set holds one.
+		if (notifier instanceof SdpPortManager && ((SdpPortManager) notifier).getContainer() != null) {
+			String owner = (String) ms.getAttribute(SIP_APP_SESSION_ID);
+			@SuppressWarnings("unchecked")
+			MediaEventNotifier<SdpPortManagerEvent> ports = (MediaEventNotifier<SdpPortManagerEvent>) notifier;
+			MediaStreamWatcher watcher = new MediaStreamWatcher(owner != null ? owner : appId,
+					((SdpPortManager) notifier).getContainer().getURI().toString());
+			ports.removeListener(watcher);
+			ports.addListener(watcher);
+		}
 		// Keep the failover recovery record current with whatever media coordinates now exist.
 		captureRecovery(app, ms);
 		return new Armed(app, cbKey(keyUri, verb));
@@ -1606,6 +1674,64 @@ public abstract class MediaCallflow extends Callflow {
 		}
 	}
 
+	/// Told when one leg's media fails while its media server lives on: JSR-309's
+	/// [SdpPortManagerEvent#NETWORK_STREAM_FAILURE] with [MediaErr#TIMEOUT] (no audio from the network
+	/// for the driver's timeout, repeated every timeout while it lasts) or [MediaErr#CALL_DROPPED] (a
+	/// WebRTC leg's ICE failed). A failed SDP verb is not reported here; its continuation hears it.
+	public interface MediaStreamListener {
+		/// `appId`'s leg `legUri` (a NetworkConnection's URI) has failed; `why` says how. Called on
+		/// the driver's thread, outside any SIP lock: take it before touching call state.
+		void mediaStreamFailed(String appId, String legUri, MediaErr err, String why);
+	}
+
+	private static volatile MediaStreamListener mediaStreamListener;
+
+	/// Register the application's leg-failure handler (servlet init; clear at destroy).
+	public static void setMediaStreamListener(MediaStreamListener listener) {
+		mediaStreamListener = listener;
+	}
+
+	/// Whether `event` reports a leg's media failing rather than a verb completing.
+	static boolean isStreamFailure(MediaEvent<?> event) {
+		return event != null && SdpPortManagerEvent.NETWORK_STREAM_FAILURE.equals(event.getEventType())
+				&& (MediaErr.TIMEOUT.equals(event.getError()) || MediaErr.CALL_DROPPED.equals(event.getError()));
+	}
+
+	/// Turns a leg's [#isStreamFailure] into a [MediaStreamListener] call. Equal per owner and leg.
+	static final class MediaStreamWatcher implements MediaEventListener<SdpPortManagerEvent>, Serializable {
+		private static final long serialVersionUID = 1L;
+
+		private final String appId;
+		private final String legUri;
+
+		MediaStreamWatcher(String appId, String legUri) {
+			this.appId = appId;
+			this.legUri = legUri;
+		}
+
+		@Override
+		public void onEvent(SdpPortManagerEvent event) {
+			MediaStreamListener listener = mediaStreamListener;
+			if (listener != null && isStreamFailure(event)) {
+				listener.mediaStreamFailed(appId, legUri, event.getError(), event.getErrorText());
+			}
+		}
+
+		@Override
+		public boolean equals(Object other) {
+			if (!(other instanceof MediaStreamWatcher)) {
+				return false;
+			}
+			MediaStreamWatcher that = (MediaStreamWatcher) other;
+			return java.util.Objects.equals(appId, that.appId) && java.util.Objects.equals(legUri, that.legUri);
+		}
+
+		@Override
+		public int hashCode() {
+			return java.util.Objects.hash(appId, legUri);
+		}
+	}
+
 	/// Turns JSR-309's [AllocationEvent#IRRECOVERABLE_FAILURE] on a media session's containers into a
 	/// [MediaLostListener] call. [#arm] puts one on every container a verb touches, and they compare
 	/// equal per owner and media session, so a driver that keeps its listeners as a set reports a loss
@@ -1740,10 +1866,11 @@ public abstract class MediaCallflow extends Callflow {
 	/// Whether `event` is a report a resource makes on the way to finishing: a recorder that started,
 	/// paused or resumed, a detector that heard one signal. A continuation waits for the completion,
 	/// so these pass it by. Without this a pause would run a recording's continuation, and one
-	/// transcribed utterance would complete a pending DTMF collect.
+	/// transcribed utterance would complete a pending DTMF collect. A leg's media failing
+	/// ([#isStreamFailure]) is not a verb's completion either: it goes to the [MediaStreamListener].
 	static boolean isProgress(MediaEvent<?> event) {
 		javax.media.mscontrol.EventType type = (event == null) ? null : event.getEventType();
-		return RecorderEvent.STARTED.equals(type) || RecorderEvent.PAUSED.equals(type)
+		return isStreamFailure(event) || RecorderEvent.STARTED.equals(type) || RecorderEvent.PAUSED.equals(type)
 				|| RecorderEvent.RESUMED.equals(type) || SignalDetectorEvent.SIGNAL_DETECTED.equals(type);
 	}
 }

@@ -123,7 +123,27 @@ public final class ManifestCheck {
 		for (TranscriptRef transcript : manifest.getTranscripts()) {
 			checkTranscript(manifest, transcript, present, problems);
 		}
+		for (PartyLevel party : manifest.getHeard()) {
+			checkParty(party, problems);
+		}
 		return problems;
+	}
+
+	/// A party heard without a word of speech is the dead leg a mix hides. An error only when nothing
+	/// at all arrived above silence: a party who listened without speaking is possible (a meeting
+	/// attendee), a party whose every sample was silence is not a conversation.
+	private static void checkParty(PartyLevel party, List<Problem> problems) {
+		String where = "party " + party.getParty();
+		if (party.getSpeechMillis() > 0) {
+			return;
+		}
+		if (party.getPeakDbfs() <= SILENCE_DBFS) {
+			problems.add(new Problem("party-silent", true, where, "heard " + party.getHeardMillis()
+					+ " ms and every sample was silence (peak " + party.getPeakDbfs() + " dBFS)"));
+		} else {
+			problems.add(new Problem("party-no-speech", false, where,
+					"heard " + party.getHeardMillis() + " ms and none of it was speech"));
+		}
 	}
 
 	private static void checkTrack(ConversationManifest manifest, RecordingTrack track, boolean several,

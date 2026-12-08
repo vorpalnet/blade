@@ -99,7 +99,8 @@ public class CatalogSubscription implements ServletContextListener {
 						for (org.vorpal.blade.framework.v3.media.RecordingArchive.RecordingSummary r : archive.list(day)) {
 							String conversation = conversationOf(r.id());
 							try {
-								CatalogIndexer.index(c, conversation, cfg.getProtectedValueKey());
+								CatalogIndexer.index(c, conversation, cfg.getProtectedValueKey(), cfg.getVerificationPattern(),
+										cfg.getVerificationMillis());
 								c.commit();
 								indexed++;
 							} catch (Exception e) {

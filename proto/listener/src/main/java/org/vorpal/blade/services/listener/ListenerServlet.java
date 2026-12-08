@@ -110,6 +110,9 @@ public class ListenerServlet extends B2buaServlet implements B2buaListener {
 			};
 			MediaCallflow.setMsControlFactory(obtainFactory(settings.getCurrent()));
 			sipLogger.info("ListenerServlet: JSR-309 MsControlFactory installed");
+			// A leg whose media fails is probed (LegWatch); a lost media server is rebuilt past.
+			MediaCallflow.setMediaStreamListener(LegWatch::failed);
+			MediaCallflow.setMediaLostListener(ListenerRehome::mediaLost);
 			sipLogger.fine("ListenerServlet.servletCreated");
 		} catch (Exception e) {
 			sipLogger.severe(e);
@@ -119,11 +122,27 @@ public class ListenerServlet extends B2buaServlet implements B2buaListener {
 	@Override
 	protected void servletDestroyed(SipServletContextEvent event) throws ServletException, IOException {
 		try {
+			MediaCallflow.setMediaStreamListener(null);
+			MediaCallflow.setMediaLostListener(null);
 			if (settings != null) {
 				settings.unregister();
 			}
 		} catch (Exception e) {
 			sipLogger.severe(e);
+		}
+	}
+
+	/// A call whose signalling stopped without a BYE: release what it held on the
+	/// media server and close its recording, as a BYE would. Without this the anchor
+	/// stays in [ListenerAnchor#LIVE] and its pipeline on the media server for good. The
+	/// recording ends at the last audio heard, not at the expiry that found it.
+	/// A call that ended normally was released already, and this does nothing.
+	@Override
+	protected void onSessionDestroyed(javax.servlet.sip.SipApplicationSessionEvent event) {
+		SipApplicationSession app = (event == null) ? null : event.getApplicationSession();
+		if (app != null && ListenerAnchor.LIVE.containsKey(app.getId())) {
+			sipLogger.warning("ListenerServlet: " + app.getId() + " ended without a BYE; releasing its media");
+			ListenerAnchor.release(app.getId(), true);
 		}
 	}
 
@@ -212,13 +231,23 @@ public class ListenerServlet extends B2buaServlet implements B2buaListener {
 	}
 
 	/// A request on a party's dialog goes to [PartyDialog]; the B2BUA's own
-	/// callflows know only the two legs they linked.
+	/// callflows know only the two legs they linked. A SIPREC recording session
+	/// ([SiprecSession]) and the rest of its dialog ([SiprecDialog]) are answered
+	/// here, with no outbound leg.
 	@Override
 	protected org.vorpal.blade.framework.Callflow chooseCallflow(SipServletRequest request)
 			throws ServletException, IOException {
 		if (!request.isInitial() && request.getSession() != null
 				&& request.getSession().getAttribute(ListenerAnchor.PARTY) != null) {
 			return new PartyDialog();
+		}
+		// A SIPREC client forking a call here: record it, as the recording server.
+		if (request.isInitial() && SiprecSession.isRecordingSession(request)) {
+			return new SiprecSession();
+		}
+		if (!request.isInitial() && request.getSession() != null
+				&& request.getSession().getAttribute(SiprecSession.SIPREC) != null) {
+			return new SiprecDialog();
 		}
 		return super.chooseCallflow(request);
 	}
@@ -599,7 +628,7 @@ public class ListenerServlet extends B2buaServlet implements B2buaListener {
 		}
 	}
 
-	private static boolean isPaused(SipApplicationSession app) {
+	static boolean isPaused(SipApplicationSession app) {
 		return app != null && Boolean.TRUE.equals(app.getAttribute(PAUSED));
 	}
 

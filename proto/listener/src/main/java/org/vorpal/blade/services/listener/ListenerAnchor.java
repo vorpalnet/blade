@@ -116,6 +116,19 @@ public class ListenerAnchor extends MediaCallflow {
 		/// moved, completed when the fresh endpoint has negotiated. Null when no
 		/// move is in progress.
 		public volatile java.util.concurrent.CompletableFuture<byte[]> moveAnswer;
+
+		/// A SIPREC session's legs by stream, in the order its offer listed them.
+		public final List<String> streams = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		/// Legs whose sender said, by SDP direction, that it sends nothing now: a SIPREC
+		/// stream on hold. An anchored call's hold is the session's paused flag instead.
+		public final java.util.Set<String> held = ConcurrentHashMap.newKeySet();
+
+		/// The legs whose media is failing, by leg URI. See [LegWatch].
+		public final Map<String, LegWatch.Run> failing = new ConcurrentHashMap<>();
+
+		/// Dialogs with a [LegWatch] probe in flight, by SIP session id.
+		public final java.util.Set<String> probing = ConcurrentHashMap.newKeySet();
 	}
 
 	/// A party brought into a live call ([ListenerAnchor#addParty]).
@@ -447,6 +460,12 @@ public class ListenerAnchor extends MediaCallflow {
 	/// loses the last segment and the manifest. Moving this off the SIP thread
 	/// must not become an excuse to reorder it.
 	static void release(String appId) {
+		release(appId, false);
+	}
+
+	/// As [#release(String)]. `abandoned` when the call's signalling stopped without a BYE: the
+	/// recording then ends at the last audio heard ([ConversationRecording#abandon]), not now.
+	static void release(String appId, boolean abandoned) {
 		final Anchor anchor = LIVE.remove(appId);
 		if (anchor == null) {
 			return;
@@ -469,7 +488,9 @@ public class ListenerAnchor extends MediaCallflow {
 				// best effort
 			}
 		};
-		if (record != null) {
+		if (record != null && abandoned) {
+			record.abandon(stopMedia);
+		} else if (record != null) {
 			record.close(stopMedia);
 		} else {
 			ConversationRecording.teardown(stopMedia);
@@ -667,7 +688,46 @@ public class ListenerAnchor extends MediaCallflow {
 	/// The call is ending: hang up every party still on it. The framework's
 	/// teardown ends only the two legs it linked, and a party's dialog is not one
 	/// of them.
-	private static void hangUpParties(String appId, Anchor anchor) {
+	/// End a call whose media is gone: hang up every leg and end the recording at the last audio
+	/// heard. May run off the SIP thread (a media report), so the SIP work goes through the call's
+	/// own lock, as [PartyRequests] does. The added parties are hung up by [#release], so only the
+	/// call's own legs get a BYE here.
+	static void hangUp(String appId, String why) {
+		SipApplicationSession app = getSipUtil().getApplicationSessionById(appId);
+		if (!(app instanceof com.bea.wcp.sip.WlssSipApplicationSession) || !app.isValid()
+				|| !LIVE.containsKey(appId)) {
+			return;
+		}
+		sipLogger.warning("ListenerAnchor: hanging up " + appId + ": " + why);
+		try {
+			((com.bea.wcp.sip.WlssSipApplicationSession) app).doAction(new com.bea.wcp.sip.WlssAction() {
+				@Override
+				public Object run() throws Exception {
+					java.util.Iterator<?> sessions = app.getSessions("SIP");
+					while (sessions.hasNext()) {
+						Object s = sessions.next();
+						if (s instanceof javax.servlet.sip.SipSession) {
+							javax.servlet.sip.SipSession dialog = (javax.servlet.sip.SipSession) s;
+							if (dialog.isValid() && dialog.getAttribute(PARTY) == null
+									&& dialog.getState() == javax.servlet.sip.SipSession.State.CONFIRMED) {
+								try {
+									dialog.createRequest("BYE").send();
+								} catch (Exception e) {
+									sipLogger.warning("ListenerAnchor: could not hang up a leg: " + e);
+								}
+							}
+						}
+					}
+					release(appId, true);
+					return null;
+				}
+			});
+		} catch (Exception e) {
+			sipLogger.warning("ListenerAnchor: could not hang up " + appId + ": " + e);
+		}
+	}
+
+	static void hangUpParties(String appId, Anchor anchor) {
 		if (anchor.parties.isEmpty()) {
 			return;
 		}

@@ -685,6 +685,7 @@ public final class BladeEventCatalog {
 		types.add(callResponded());
 		types.add(branchFailed());
 		types.add(callDropped());
+		types.add(callMediaFailed());
 		types.add(callTraced());
 		types.add(callOriginated());
 		types.add(callHeld());
@@ -704,6 +705,19 @@ public final class BladeEventCatalog {
 		fields.add(field("legs", EventFieldType.ARRAY, true,
 				"Each leg as it stood at expiry: {role (caller, callee, or gone for a partner no longer there), state (INITIAL, EARLY, CONFIRMED, TERMINATED or GONE), inviteOpen (an INVITE on it has no final response)}."));
 		fields.add(field("ageSeconds", EventFieldType.LONG, true, "How long the call had existed when it expired."));
+		declaration.setFields(fields);
+		return declaration;
+	}
+
+	private static EventType callMediaFailed() {
+		EventType declaration = callScopedBase(BladeEventTypes.CALL_MEDIA_FAILED, "Call Media Failed",
+				"One leg of a call stopped delivering media while its signalling said it should: no audio for the media driver's timeout, or a WebRTC leg's ICE failed.",
+				"CallMediaFailed");
+		List<EventField> fields = callScopedFields();
+		fields.add(field("leg", EventFieldType.STRING, true, "The leg: caller, callee, or the party's name."));
+		fields.add(field("cause", EventFieldType.STRING, true, "no-audio or ice-failed."));
+		fields.add(field("outcome", EventFieldType.STRING, true,
+				"probing, signalling-lost (call hung up), moved (leg rebuilt), media-lost (signalling alive), hung-up (every leg dead too long) or rebuilt (media server lost)."));
 		declaration.setFields(fields);
 		return declaration;
 	}

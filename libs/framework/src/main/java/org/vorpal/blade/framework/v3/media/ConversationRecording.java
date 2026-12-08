@@ -12,6 +12,7 @@ import org.vorpal.blade.framework.v3.media.manifest.ConversationManifest;
 import org.vorpal.blade.framework.v3.media.manifest.Conversations;
 import org.vorpal.blade.framework.v3.media.manifest.ManifestStore;
 import org.vorpal.blade.framework.v3.media.manifest.MediaSegment;
+import org.vorpal.blade.framework.v3.media.manifest.PartyLevel;
 import org.vorpal.blade.framework.v3.media.manifest.RecordingTrack;
 import org.vorpal.blade.framework.v3.media.manifest.TranscriptArchive;
 import org.vorpal.blade.framework.v3.media.manifest.TranscriptRef;
@@ -89,6 +90,12 @@ public final class ConversationRecording {
 	private final long startedAtMillis = System.currentTimeMillis();
 	private final AtomicInteger utterances = new AtomicInteger();
 	private volatile TranscriptRef transcript;
+	/// Each party's latest totals per measurement, combined into the manifest's `heard` on each report.
+	private final Map<String, Map<String, PartyLevel>> levels = new java.util.LinkedHashMap<>();
+	/// Wall time of the last level report in which some party's heard time grew; 0 before any did.
+	private volatile long lastAudioAtMillis;
+	/// Whether any level report arrived at all, so "no audio" can be told from "not measured".
+	private volatile boolean levelsReported;
 
 	private ConversationRecording(URI destination, ConversationManifest manifest) {
 		this.destination = destination;
@@ -186,7 +193,35 @@ public final class ConversationRecording {
 					}
 				});
 			}
+
+			@Override
+			public void level(String party, String source, PartyLevel level) {
+				measured(party, source, level);
+			}
 		};
+	}
+
+	/// Keep a party's latest totals for one measurement and put the combined level of every party in
+	/// the manifest. Replaced as a whole, so a commit serializing the manifest meanwhile sees the old
+	/// list or the new one, never half of either. Only in memory: the level reaches storage with the
+	/// commit, which is the moment it is final.
+	void measured(String party, String source, PartyLevel level) {
+		if (manifest == null || party == null || level == null) {
+			return;
+		}
+		java.util.List<PartyLevel> combined = new java.util.ArrayList<>();
+		synchronized (levels) {
+			Map<String, PartyLevel> byParty = levels.computeIfAbsent(party, p -> new java.util.LinkedHashMap<>());
+			PartyLevel before = byParty.put(source == null ? party : source, level);
+			levelsReported = true;
+			if (level.getHeardMillis() > ((before == null) ? 0L : before.getHeardMillis())) {
+				lastAudioAtMillis = System.currentTimeMillis();
+			}
+			for (Map.Entry<String, Map<String, PartyLevel>> e : levels.entrySet()) {
+				combined.add(PartyLevel.combine(e.getKey(), e.getValue().values()));
+			}
+		}
+		manifest.setHeard(combined);
 	}
 
 	/// End the conversation: run `stopMedia` (may be null when the caller already stopped it), then
@@ -199,12 +234,46 @@ public final class ConversationRecording {
 				if (stopMedia != null) {
 					stopMedia.run();
 				}
-				commit();
+				commit(millis());
 				MediaCallflow.releaseRecording(destination);
 			} catch (Throwable t) {
 				log("closing " + destination + " failed: " + t);
 			}
 		});
+	}
+
+	/// End a conversation whose signalling stopped without a BYE: as [#close], but the recording
+	/// ends at the last audio heard, not now. Such a call is found only when its session expires,
+	/// which can be an hour after anyone last spoke; a duration to that moment would describe dead
+	/// air as conversation.
+	///
+	/// The last audio heard is the last level report in which a party's heard time grew. The media
+	/// server reports every two seconds, so the end is that late at most. Where no level was ever
+	/// reported (the transcription did not ask for levels) nothing says when the audio stopped, and
+	/// the duration runs to now, as [#close] would. Where levels were reported but no party was ever
+	/// heard, the duration is zero.
+	public void abandon(Runnable stopMedia) {
+		long until = audioMillis();
+		run(TEARDOWN, () -> {
+			try {
+				if (stopMedia != null) {
+					stopMedia.run();
+				}
+				commit(until);
+				MediaCallflow.releaseRecording(destination);
+			} catch (Throwable t) {
+				log("closing " + destination + " failed: " + t);
+			}
+		});
+	}
+
+	/// Milliseconds from the start to the last audio heard; see [#abandon].
+	public long audioMillis() {
+		if (!levelsReported) {
+			return millis();
+		}
+		long last = lastAudioAtMillis;
+		return (last == 0L) ? 0L : Math.max(0L, last - startedAtMillis);
 	}
 
 	/// Run `task` on the same pool [#close] uses, for media teardown with nothing to commit.
@@ -220,12 +289,11 @@ public final class ConversationRecording {
 
 	/// Close the manifest and commit it, which is the moment the conversation becomes a record.
 	/// If it fails the scratchpad entry stays behind and a sweep finalises it.
-	private void commit() {
+	private void commit(long duration) {
 		if (manifest == null) {
 			return;
 		}
 		try {
-			long duration = millis();
 			manifest.setDurationMillis(duration);
 			RecordingTrack mix = manifest.track("mix");
 			if (mix != null) {

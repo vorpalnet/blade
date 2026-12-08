@@ -24,6 +24,7 @@ public class ListenerSettings extends Configuration implements Serializable {
 	private LinkedList<String> transcribeHints = new LinkedList<>();
 	private LinkedList<String> transcribeHintAttributes = new LinkedList<>();
 	private boolean redact = true;
+	private int deadMediaSeconds = 60;
 	private Map<String, String> redactPatterns = new LinkedHashMap<>();
 
 	@JsonPropertyDescription("JSR-309 driver name to obtain the media-server factory from (the registered "
@@ -91,6 +92,18 @@ public class ListenerSettings extends Configuration implements Serializable {
 
 	public void setScoreVoices(LinkedList<String> scoreVoices) {
 		this.scoreVoices = scoreVoices;
+	}
+
+	@JsonPropertyDescription("Seconds every leg of a call may go without media, while its signalling still answers, "
+			+ "before the call is hung up. A leg whose dialog no longer answers is hung up at once; one that "
+			+ "moved its media is rebuilt. The media driver decides when a leg counts as without media. "
+			+ "0 never hangs up for this.")
+	public int getDeadMediaSeconds() {
+		return deadMediaSeconds;
+	}
+
+	public void setDeadMediaSeconds(int deadMediaSeconds) {
+		this.deadMediaSeconds = deadMediaSeconds;
 	}
 
 	@JsonPropertyDescription("Where a party may be brought into a live call from, as regular expressions on the SIP "

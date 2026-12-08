@@ -15,6 +15,8 @@ public class CatalogSettings extends Configuration implements Serializable {
 	private String protectedValueKey = "";
 	private boolean fullText = true;
 	private int rebuildDays = 0;
+	private String verificationPattern = "";
+	private long verificationMillis = 20_000L;
 
 	@JsonPropertyDescription("JNDI name of the datasource the catalog writes to. The review application reads the same "
 			+ "tables through the same name, so the datasource must be targeted at the admin server as well as the "
@@ -59,5 +61,26 @@ public class CatalogSettings extends Configuration implements Serializable {
 
 	public void setRebuildDays(int rebuildDays) {
 		this.rebuildDays = Math.max(0, rebuildDays);
+	}
+
+	@JsonPropertyDescription("A regular expression for the called numbers of scheduled test calls, e.g. record-verify.*. "
+			+ "Each such call is judged when it is indexed: it passes when the record is complete, lasts at least "
+			+ "verificationMillis, and every party was heard speaking. The verdict is stored as the attribute "
+			+ "verification (PASS or FAIL) and logged, a failure as SEVERE. Empty judges nothing.")
+	public String getVerificationPattern() {
+		return verificationPattern;
+	}
+
+	public void setVerificationPattern(String verificationPattern) {
+		this.verificationPattern = (verificationPattern == null) ? "" : verificationPattern.trim();
+	}
+
+	@JsonPropertyDescription("The shortest a verification call may last and still pass, in milliseconds.")
+	public long getVerificationMillis() {
+		return verificationMillis;
+	}
+
+	public void setVerificationMillis(long verificationMillis) {
+		this.verificationMillis = Math.max(0L, verificationMillis);
 	}
 }

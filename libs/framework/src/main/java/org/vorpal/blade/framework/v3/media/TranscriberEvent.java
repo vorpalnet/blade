@@ -34,7 +34,25 @@ public interface TranscriberEvent extends MediaEvent<SignalDetector> {
 		/// asks for it ([MediaCallflow#transcribe(javax.media.mscontrol.mediagroup.MediaGroup,
 		/// javax.media.mscontrol.MediaEventListener, boolean)]), so a listener that stores every event
 		/// it receives never stores an empty utterance.
-		SPEECH_STARTED
+		SPEECH_STARTED,
+		/// A party's audio level so far, measured on that party's own leg. [#getLevel] carries it, and
+		/// [#getUtterance] carries only its party. Delivered only to a listener that asks for it
+		/// ([MediaCallflow#transcribe(javax.media.mscontrol.mediagroup.MediaGroup,
+		/// javax.media.mscontrol.MediaEventListener, boolean, boolean)]).
+		LEVEL
+	}
+
+	/// The level, for a [Type#LEVEL] event: one measurement's totals so far, its `party` the leg's URI.
+	/// Null for every other type.
+	default org.vorpal.blade.framework.v3.media.manifest.PartyLevel getLevel() {
+		return null;
+	}
+
+	/// Which measurement a [Type#LEVEL] event's totals belong to. A party gets a fresh one after a
+	/// pause or a rebuilt leg, and its totals start again at zero, so a reader keeps the latest per
+	/// measurement and combines them ([org.vorpal.blade.framework.v3.media.manifest.PartyLevel#combine]).
+	default String getLevelSource() {
+		return null;
 	}
 
 	/// What was said, with its bounds, its provenance, and the URI of the party who said it.

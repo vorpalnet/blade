@@ -55,6 +55,13 @@ public final class Hearing {
 		/// decoded: the moment to show who is talking. Only when the driver can tell.
 		default void speaking(String party) {
 		}
+
+		/// A party's level so far, measured on its own leg. `source` names the measurement: a party
+		/// gets a fresh one after a pause or a rebuilt leg, its totals starting at zero, so keep the
+		/// latest per source and combine them ([org.vorpal.blade.framework.v3.media.manifest.PartyLevel#combine]).
+		/// Asked of the driver only for an application that has an ear.
+		default void level(String party, String source, org.vorpal.blade.framework.v3.media.manifest.PartyLevel level) {
+		}
 	}
 
 	private Hearing() {
@@ -75,6 +82,19 @@ public final class Hearing {
 		final ContextBias corrections = (bias == null) ? ContextBias.of(null) : bias;
 		final Redactor redactor = (redact == null) ? Redactor.none() : redact;
 		MediaEventListener<TranscriberEvent> hearing = event -> {
+			if (TranscriberEvent.Type.LEVEL.equals(event.getEventType())) {
+				// No words either: only the ear keeps a level, for the record's manifest.
+				if (ear != null && event.getLevel() != null) {
+					String who = party.apply(event.getLevel().getParty());
+					event.getLevel().setParty(who);
+					try {
+						ear.level(who, event.getLevelSource(), event.getLevel());
+					} catch (Throwable t) {
+						warn("an ear failed on a level: " + t);
+					}
+				}
+				return;
+			}
 			Utterance utterance = event.getUtterance();
 			String who = party.apply(utterance.getParty());
 			if (TranscriberEvent.Type.SPEECH_STARTED.equals(event.getEventType())) {
@@ -112,7 +132,7 @@ public final class Hearing {
 				}
 			}
 		};
-		return MediaCallflow.transcribe(group, hearing, ear != null);
+		return MediaCallflow.transcribe(group, hearing, ear != null, ear != null);
 	}
 
 	/// Score the voices on `legs`, by their connection URIs, publishing and analyzing as [#start]

@@ -63,7 +63,8 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 					continue;
 				}
 				try {
-					index(c, conversation, settings.getProtectedValueKey());
+					index(c, conversation, settings.getProtectedValueKey(), settings.getVerificationPattern(),
+							settings.getVerificationMillis());
 					c.commit();
 				} catch (java.io.IOException unreadable) {
 					c.rollback();
@@ -81,6 +82,13 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 
 	/// Index one conversation from the archive into the catalog.
 	static void index(Connection c, String conversation, String key) throws SQLException, java.io.IOException {
+		index(c, conversation, key, null, 0L);
+	}
+
+	/// Index one conversation, and judge it when it was a call to a verification
+	/// number ([RecordingVerification]).
+	static void index(Connection c, String conversation, String key, String verificationPattern,
+			long verificationMillis) throws SQLException, java.io.IOException {
 		ManifestArchive manifests = ManifestArchive.installed();
 		TranscriptArchive transcripts = TranscriptArchive.installed();
 		if (manifests == null) {
@@ -98,7 +106,14 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 				}
 			}
 		}
-		write(c, CatalogRecord.of(manifest, utterances, key));
+		CatalogRecord record = CatalogRecord.of(manifest, utterances, key);
+		RecordingVerification.Verdict verdict = RecordingVerification.of(manifest, record.to, verificationPattern,
+				verificationMillis);
+		if (verdict != null) {
+			record.attributes.put("verification", verdict.pass ? "PASS" : "FAIL");
+			LOG.log(verdict.pass ? Level.INFO : Level.SEVERE, RecordingVerification.describe(manifest, verdict));
+		}
+		write(c, record);
 	}
 
 	static void write(Connection c, CatalogRecord r) throws SQLException {

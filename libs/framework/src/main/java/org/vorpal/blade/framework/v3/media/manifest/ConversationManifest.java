@@ -81,6 +81,7 @@ public class ConversationManifest {
 	private Map<String, String> attributes = new LinkedHashMap<>();
 	private List<String> tracksExpected = new ArrayList<>();
 	private List<RecordingTrack> tracks = new ArrayList<>();
+	private List<PartyLevel> heard = new ArrayList<>();
 	private List<TranscriptRef> transcripts = new ArrayList<>();
 	private boolean complete;
 	private String incompleteReason;
@@ -210,6 +211,19 @@ public class ConversationManifest {
 
 	public void setTracks(List<RecordingTrack> tracks) {
 		this.tracks = (tracks == null) ? new ArrayList<>() : tracks;
+	}
+
+	/// Each party's level as the media server measured it on that party's own leg, one entry per
+	/// party. A mixed track cannot say whose audio it carries; this can, so a party whose leg
+	/// delivered nothing is visible here even when the mix sounds like a conversation. Empty when no
+	/// transcription listened, which is the only thing that measures it. See [PartyLevel].
+	@JsonPropertyDescription("Each party's level, measured on that party's own leg. Empty when nothing measured it.")
+	public List<PartyLevel> getHeard() {
+		return heard;
+	}
+
+	public void setHeard(List<PartyLevel> heard) {
+		this.heard = (heard == null) ? new ArrayList<>() : heard;
 	}
 
 	/// Transcripts of this conversation, newest last.

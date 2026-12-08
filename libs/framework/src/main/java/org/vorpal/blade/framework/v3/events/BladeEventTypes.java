@@ -187,6 +187,16 @@ public final class BladeEventTypes {
 	/// `ageSeconds`. See [org.vorpal.blade.framework.v3.net.DroppedCalls].
 	public static final String CALL_DROPPED = "org.vorpal.blade.call.dropped";
 
+	/// One leg of a call stopped delivering media while its signalling said it
+	/// should: no audio from the network for the media driver's timeout, or a
+	/// WebRTC leg's ICE failed. Carries `leg` (caller, callee, or the party's
+	/// name), `cause` (`no-audio` or `ice-failed`) and `outcome`: what the
+	/// application found when it asked the leg's dialog with a re-INVITE
+	/// (`probing`, `signalling-lost` and the call hung up, `moved` and the leg
+	/// rebuilt, `media-lost` with the signalling alive, `hung-up` after every
+	/// leg was dead too long, or `rebuilt` after the media server was lost).
+	public static final String CALL_MEDIA_FAILED = "org.vorpal.blade.call.media.failed";
+
 	/// A call that went wrong, with its SIP messages as the application saw
 	/// them and the verdict they support: `fault` (`downstream` or
 	/// `application`), `finding`, the `method`, `status`, `peer` and `leg` it is
