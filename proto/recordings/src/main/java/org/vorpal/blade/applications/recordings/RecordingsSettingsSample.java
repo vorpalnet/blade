@@ -46,5 +46,25 @@ public class RecordingsSettingsSample extends RecordingsSettings {
 		rules.add(new AccessRule("compliance may export",
 				new LinkedList<>(Arrays.asList("EXAMPLE-COMPLIANCE")), null,
 				Arrays.asList("phi:list", "phi:transcript", "phi:play", "phi:export", "phi:unredact")));
+
+		// One word the recognizer gets wrong, to show the shape.
+		getMisheard().add(new Misheard("who mira", "Humira"));
+
+		// A small form, to show the shape: weighted yes/no and scale questions, one
+		// that may be N/A, and one compliance statement that fails the call if missed.
+		EvaluationForm form = new EvaluationForm();
+		form.setName("Example service call");
+		form.setDescription("A placeholder form. Replace it with your own before scoring real calls.");
+		EvaluationForm.Question scale = new EvaluationForm.Question("resolved", "How well was the caller's need met?",
+				EvaluationForm.Kind.SCALE, 3, false, false);
+		form.getSections().add(new EvaluationForm.Section("Opening", Arrays.asList(
+				new EvaluationForm.Question("greeting", "Greeted the caller and gave their name?", EvaluationForm.Kind.YES_NO,
+						1, false, false),
+				new EvaluationForm.Question("disclosure", "Said the call is recorded?", EvaluationForm.Kind.YES_NO, 1,
+						false, true))));
+		form.getSections().add(new EvaluationForm.Section("Handling", Arrays.asList(scale,
+				new EvaluationForm.Question("hold", "Asked before placing the caller on hold?", EvaluationForm.Kind.YES_NO,
+						1, true, false))));
+		getForms().add(form);
 	}
 }

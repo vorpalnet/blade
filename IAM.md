@@ -252,6 +252,9 @@ single "may access recordings" flag cannot express that.
 | `phi:play` | Hear the call, streamed |
 | `phi:export` | Take a copy: download, or bulk extract |
 | `phi:unredact` | See the fields a classification marks sensitive |
+| `phi:annotate` | Comment on a transcript, suggest a correction, reply, resolve |
+| `phi:hold` | Place or release a legal hold, which keeps a call from deletion |
+| `phi:evaluate` | Score a call against a quality form, and decide an agent's appeal of a score |
 | `phi:audit` | Read the access log |
 | `phi:breakglass` | Emergency access, always recorded as such |
 

@@ -19,6 +19,10 @@ import org.vorpal.blade.framework.v3.media.manifest.WordTime;
 /// engine and model that produced it, and where the text was corrected toward
 /// an expected name, both the correction and what was heard.
 ///
+/// The administrator's misheard-word list ([Misheard]) is applied here, on the
+/// way out: a line's `text` reads corrected, its timed words stay as heard, and
+/// `misheard` names the words each entry replaced, so the page can show both.
+///
 /// ## The recording id and the conversation id differ in case
 ///
 /// A recording is filed under its identifier with both halves upper-cased,
@@ -59,12 +63,32 @@ final class TranscriptView {
 	/// has nothing to withhold and is rendered as stored either way.
 	static Map<String, Object> of(ConversationManifest manifest, Map<String, List<Utterance>> utterancesByTranscript,
 			boolean verbatim) {
+		return of(manifest, utterancesByTranscript, verbatim, List.of());
+	}
+
+	/// The response body with the misheard-word list applied to every line.
+	static Map<String, Object> of(ConversationManifest manifest, Map<String, List<Utterance>> utterancesByTranscript,
+			boolean verbatim, List<Misheard> misheard) {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("conversation", manifest.getConversation());
 		body.put("call", manifest.getCall());
 		body.put("epochUtc", manifest.getEpochUtc());
 		body.put("durationMillis", manifest.getDurationMillis());
 		body.put("complete", manifest.isComplete());
+		// Each party's level, measured on that party's own leg: the one thing on this page that tells
+		// a party whose audio never arrived from a party who said nothing worth transcribing.
+		List<Map<String, Object>> heard = new ArrayList<>();
+		for (org.vorpal.blade.framework.v3.media.manifest.PartyLevel p : manifest.getHeard()) {
+			Map<String, Object> h = new LinkedHashMap<>();
+			h.put("party", p.getParty());
+			h.put("heardMillis", p.getHeardMillis());
+			h.put("levelDbfs", p.getLevelDbfs());
+			h.put("speechMillis", p.getSpeechMillis());
+			h.put("speechDbfs", p.getSpeechDbfs());
+			h.put("peakDbfs", p.getPeakDbfs());
+			heard.add(h);
+		}
+		body.put("heard", heard);
 
 		List<Map<String, Object>> transcripts = new ArrayList<>();
 		for (TranscriptRef ref : manifest.getTranscripts()) {
@@ -86,7 +110,7 @@ final class TranscriptView {
 				List<Utterance> ordered = new ArrayList<>(utterances);
 				ordered.sort((a, b) -> Long.compare(a.getStartMillis(), b.getStartMillis()));
 				for (Utterance u : ordered) {
-					lines.add(withhold ? redactedLine(u) : line(u));
+					lines.add(reread(withhold ? redactedLine(u) : line(u), misheard));
 				}
 			}
 			t.put("utterances", lines);
@@ -94,6 +118,36 @@ final class TranscriptView {
 		}
 		body.put("transcripts", transcripts);
 		return body;
+	}
+
+	/// A line with the misheard-word list applied: its text as it should read, and
+	/// which of its timed words each entry replaced.
+	@SuppressWarnings("unchecked")
+	static Map<String, Object> reread(Map<String, Object> line, List<Misheard> misheard) {
+		if (misheard == null || misheard.isEmpty()) {
+			return line;
+		}
+		Object text = line.get("text");
+		if (text != null) {
+			line.put("text", Misheard.apply(misheard, text.toString()));
+		}
+		List<String> words = new ArrayList<>();
+		for (Map<String, Object> w : (List<Map<String, Object>>) line.getOrDefault("words", List.of())) {
+			words.add(String.valueOf(w.get("text")));
+		}
+		List<Map<String, Object>> hits = new ArrayList<>();
+		for (Misheard.Hit h : Misheard.find(misheard, words)) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("firstWord", h.first);
+			m.put("lastWord", h.last);
+			m.put("heard", String.join(" ", words.subList(h.first, h.last + 1)));
+			m.put("reads", h.entry.getReads().trim());
+			hits.add(m);
+		}
+		if (!hits.isEmpty()) {
+			line.put("misheard", hits);
+		}
+		return line;
 	}
 
 	/// The line a reader without `phi:unredact` sees.

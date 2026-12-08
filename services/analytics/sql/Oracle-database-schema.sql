@@ -244,6 +244,93 @@ CREATE TABLE BLADE_LABEL (
 );
 CREATE INDEX BLADE_LABEL_LABEL ON BLADE_LABEL (LABEL);
 
+-- Annotations on a call's transcript: comments and suggested corrections a
+-- reviewer anchors to words, as in a word processor. A separate layer: the
+-- recording, its manifest and its transcript are never changed by them.
+-- An anchor is a transcript id, a line (SEQUENCE) and a word range; no word
+-- range means the whole line. THREAD names the root of a reply. A delete
+-- only sets DELETED, so replies and the access record keep their anchor.
+CREATE TABLE BLADE_ANNOTATION (
+   ID           VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR2(64 CHAR) NOT NULL,
+   TRANSCRIPT   VARCHAR2(32 CHAR) NOT NULL,
+   SEQUENCE     NUMBER(19) NOT NULL,
+   FIRST_WORD   NUMBER(19),
+   LAST_WORD    NUMBER(19),
+   QUOTE        VARCHAR2(1000 CHAR),
+   KIND         VARCHAR2(16 CHAR) NOT NULL,
+   BODY         VARCHAR2(4000 CHAR),
+   THREAD       VARCHAR2(36 CHAR),
+   AUTHOR       VARCHAR2(128 CHAR) NOT NULL,
+   VISIBILITY   VARCHAR2(16 CHAR) NOT NULL,
+   VIS_GROUP    VARCHAR2(128 CHAR),
+   CREATED      TIMESTAMP NOT NULL,
+   EDITED       TIMESTAMP,
+   RESOLVED     TIMESTAMP,
+   RESOLVED_BY  VARCHAR2(128 CHAR),
+   DELETED      TIMESTAMP
+);
+CREATE INDEX BLADE_ANNOTATION_CONV ON BLADE_ANNOTATION (CONVERSATION);
+
+-- Legal holds: a call that must not be deleted while a matter is open. One row
+-- per hold; a hold is released, never deleted, so the history of who held a
+-- call and why survives the release. Anything that deletes recordings refuses a
+-- conversation with an unreleased hold.
+CREATE TABLE BLADE_HOLD (
+   ID           VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR2(64 CHAR) NOT NULL,
+   MATTER       VARCHAR2(200 CHAR) NOT NULL,
+   PLACED_BY    VARCHAR2(128 CHAR) NOT NULL,
+   PLACED       TIMESTAMP NOT NULL,
+   RELEASED_BY  VARCHAR2(128 CHAR),
+   RELEASED     TIMESTAMP
+);
+CREATE INDEX BLADE_HOLD_CONV ON BLADE_HOLD (CONVERSATION);
+
+-- Call summaries: the model's draft and every edit a person made to it. One row
+-- per version; the newest is the summary shown. A summary is a reading of the
+-- call, not the record, so editing it changes nothing recorded, and the rows
+-- keep who wrote each version and when.
+-- applied-if: table BLADE_SUMMARY
+CREATE TABLE BLADE_SUMMARY (
+   ID           VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR2(64 CHAR) NOT NULL,
+   TEXT         VARCHAR2(4000 CHAR) NOT NULL,
+   SOURCE       VARCHAR2(16 CHAR) NOT NULL,
+   AUTHOR       VARCHAR2(128 CHAR) NOT NULL,
+   CREATED      TIMESTAMP NOT NULL
+);
+CREATE INDEX BLADE_SUMMARY_CONV ON BLADE_SUMMARY (CONVERSATION);
+
+-- Quality evaluations: a call scored against a form. FORM holds the form as it
+-- was when scored, so editing a form never changes a score already given.
+-- ANSWERS is JSON, one entry per question. STATE runs DRAFT, SUBMITTED,
+-- APPEALED, DECIDED; a discarded draft sets DELETED. CALIBRATION names a session
+-- in which several evaluators score the same call to compare their judgement.
+-- applied-if: table BLADE_EVALUATION
+CREATE TABLE BLADE_EVALUATION (
+   ID           VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR2(64 CHAR) NOT NULL,
+   FORM_NAME    VARCHAR2(200 CHAR) NOT NULL,
+   FORM         CLOB NOT NULL,
+   ANSWERS      CLOB,
+   SCORE        NUMBER(5,1),
+   STATE        VARCHAR2(16 CHAR) NOT NULL,
+   AGENT        VARCHAR2(128 CHAR),
+   EVALUATOR    VARCHAR2(128 CHAR) NOT NULL,
+   CALIBRATION  VARCHAR2(200 CHAR),
+   CREATED      TIMESTAMP NOT NULL,
+   SUBMITTED    TIMESTAMP,
+   APPEAL       VARCHAR2(4000 CHAR),
+   APPEALED     TIMESTAMP,
+   DECISION     VARCHAR2(4000 CHAR),
+   DECIDED_BY   VARCHAR2(128 CHAR),
+   DECIDED      TIMESTAMP,
+   DELETED      TIMESTAMP
+);
+CREATE INDEX BLADE_EVALUATION_CONV ON BLADE_EVALUATION (CONVERSATION);
+CREATE INDEX BLADE_EVALUATION_AGENT ON BLADE_EVALUATION (AGENT);
+
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- The block list (services/proxy-block, written by proto/agent)

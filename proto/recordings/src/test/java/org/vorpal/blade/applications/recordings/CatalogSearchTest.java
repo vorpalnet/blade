@@ -63,6 +63,17 @@ class CatalogSearchTest {
 		assertTrue(p.sql.endsWith("ORDER BY c.EPOCH_UTC DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"));
 	}
 
+	@Test
+	@DisplayName("a tag is a LIKE on the comments, its wildcards escaped")
+	void tagsMatchComments() {
+		CatalogSearch.Query q = new CatalogSearch.Query();
+		q.tags.add("billing_error");
+		CatalogSearch.Prepared p = CatalogSearch.prepare(q, Dialect.ORACLE, true);
+		assertTrue(p.sql.contains("FROM BLADE_ANNOTATION n WHERE n.CONVERSATION = c.CONVERSATION"
+				+ " AND n.DELETED IS NULL AND LOWER(n.BODY) LIKE ? ESCAPE '!'"));
+		assertEquals("%#billing!_error%", p.params.get(0));
+	}
+
 	private static Timestamp toLocal(Object utc) {
 		// The parameter is the UTC instant; compare it as the UTC wall time.
 		return Timestamp.valueOf(((Timestamp) utc).toInstant().atZone(java.time.ZoneOffset.UTC).toLocalDateTime());

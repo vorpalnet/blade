@@ -27,6 +27,10 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 	private AccessPolicy access = new AccessPolicy();
 	private String catalogDataSource = "jdbc/BladeAnalytics";
 	private String protectedValueKey = "";
+	private String summaryUrl = "";
+	private int summarySlot = -1;
+	private java.util.List<Misheard> misheard = new java.util.ArrayList<>();
+	private java.util.List<EvaluationForm> forms = new java.util.ArrayList<>();
 
 	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything; leaving access out keeps these rules, and access set to null leaves it to the WebLogic administrators.")
 	public AccessPolicy getAccess() {
@@ -56,5 +60,47 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 
 	public void setAccess(AccessPolicy access) {
 		this.access = access; // null: no policy, the administrators' default (Access.defaultPolicy) (AccessSettings)
+	}
+
+	@JsonPropertyDescription("Base URL of an in-network llama.cpp server that writes the summary on a call's record "
+			+ "view, e.g. http://10.1.1.211:8081. It is sent the redacted transcript only. Empty turns summaries off.")
+	public String getSummaryUrl() {
+		return summaryUrl;
+	}
+
+	public void setSummaryUrl(String summaryUrl) {
+		this.summaryUrl = (summaryUrl == null) ? "" : summaryUrl.trim();
+	}
+
+	@JsonPropertyDescription("The llama.cpp slot the summary uses, so it never evicts a prompt another client keeps "
+			+ "warm in a slot of its own. -1 lets the server choose, which is only safe on a server nothing else uses.")
+	public int getSummarySlot() {
+		return summarySlot;
+	}
+
+	public void setSummarySlot(int summarySlot) {
+		this.summarySlot = summarySlot;
+	}
+
+	@JsonPropertyDescription("Words the recognizer gets wrong on every call, and how they should read: who mira for "
+			+ "Humira. Applied when a transcript is read and to its summary, never to the record, so a change here "
+			+ "reaches every call at once. A search for the reading also finds what was heard.")
+	public java.util.List<Misheard> getMisheard() {
+		return misheard;
+	}
+
+	public void setMisheard(java.util.List<Misheard> misheard) {
+		this.misheard = (misheard == null) ? new java.util.ArrayList<>() : misheard;
+	}
+
+	@JsonPropertyDescription("Quality forms evaluators score calls against: sections of weighted questions. An "
+			+ "evaluation keeps a copy of the form it was scored on, so editing a form here changes no score given. "
+			+ "Scoring takes phi:evaluate.")
+	public java.util.List<EvaluationForm> getForms() {
+		return forms;
+	}
+
+	public void setForms(java.util.List<EvaluationForm> forms) {
+		this.forms = (forms == null) ? new java.util.ArrayList<>() : forms;
 	}
 }

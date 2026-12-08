@@ -308,7 +308,7 @@ public class RecordingsAPI {
 					utterances.put(ref.getId(), transcripts.read(conversation, ref.getId()));
 				}
 			}
-			return Response.ok(TranscriptView.of(manifest, utterances, verbatim)).build();
+			return Response.ok(TranscriptView.of(manifest, utterances, verbatim, misheard())).build();
 		} catch (IOException e) {
 			return Response.serverError().entity("{\"error\":\"the transcript could not be read\"}").build();
 		}
@@ -340,7 +340,9 @@ public class RecordingsAPI {
 	/// recording carried, `kind` names a redaction kind that was found (a card
 	/// was taken), `q` is words in the redacted transcript, and `value` is a
 	/// protected value spoken on the call, matched by keyed hash, which is a
-	/// `phi:unredact` question and is refused without it.
+	/// `phi:unredact` question and is refused without it. `tag` (repeatable, the
+	/// `#` optional) keeps the calls that carry every tag in a comment the caller
+	/// may see; a hit then lists the tags on it.
 	///
 	/// The catalog is a cache of the archive with no policy of its own, so
 	/// every candidate is evaluated for `phi:list` against the attributes the
@@ -355,6 +357,7 @@ public class RecordingsAPI {
 	public Response search(@javax.ws.rs.QueryParam("q") String words, @javax.ws.rs.QueryParam("from") String from,
 			@javax.ws.rs.QueryParam("to") String to, @javax.ws.rs.QueryParam("number") String number,
 			@javax.ws.rs.QueryParam("call") String call, @javax.ws.rs.QueryParam("kind") List<String> kinds,
+			@javax.ws.rs.QueryParam("tag") List<String> tags,
 			@javax.ws.rs.QueryParam("value") String value, @javax.ws.rs.QueryParam("limit") @javax.ws.rs.DefaultValue("50") int limit,
 			@Context javax.ws.rs.core.UriInfo uri) {
 		SubjectAttributes caller = caller();
@@ -367,6 +370,7 @@ public class RecordingsAPI {
 		query.number = number;
 		query.call = call;
 		query.limit = limit;
+		query.alternatives.putAll(Misheard.alternatives(misheard()));
 		try {
 			query.from = (from == null || from.isEmpty()) ? null : java.time.LocalDate.parse(from);
 			query.to = (to == null || to.isEmpty()) ? null : java.time.LocalDate.parse(to);
@@ -377,6 +381,16 @@ public class RecordingsAPI {
 			for (String k : kinds) {
 				if (k != null && !k.isEmpty()) {
 					query.kinds.add(k);
+				}
+			}
+		}
+		if (tags != null) {
+			for (String t : tags) {
+				for (String one : (t == null ? "" : t).split("[\\s,]+")) {
+					String tag = one.replaceFirst("^#+", "").toLowerCase(java.util.Locale.ROOT);
+					if (!tag.isEmpty() && !query.tags.contains(tag)) {
+						query.tags.add(tag);
+					}
 				}
 			}
 		}
@@ -422,6 +436,29 @@ public class RecordingsAPI {
 					.entity("{\"error\":\"the call catalog is not available\"}").build();
 		}
 
+		// A tag must be whole and in a comment this caller may see: the query matched
+		// its text anywhere. A call that fails here was never a candidate for them.
+		int candidates = hits.size();
+		List<Misheard> misheard = misheard();
+		Map<String, java.util.Set<String>> tagsOf = new java.util.HashMap<>();
+		if (!query.tags.isEmpty()) {
+			List<CatalogSearch.Hit> tagged = new ArrayList<>();
+			for (CatalogSearch.Hit hit : hits) {
+				try {
+					java.util.Set<String> seen = AnnotationsAPI.tagsVisibleTo(caller, hit.conversation);
+					if (seen.containsAll(query.tags)) {
+						tagged.add(hit);
+						tagsOf.put(hit.conversation, seen);
+					}
+				} catch (java.sql.SQLException e) {
+					return Response.status(Response.Status.SERVICE_UNAVAILABLE)
+							.entity("{\"error\":\"the call catalog is not available\"}").build();
+				}
+			}
+			hits = tagged;
+			candidates = hits.size();
+		}
+
 		List<Map<String, Object>> visible = new ArrayList<>();
 		for (CatalogSearch.Hit hit : hits) {
 			Map<String, String> attributes = new java.util.LinkedHashMap<>(hit.attributes);
@@ -448,8 +485,12 @@ public class RecordingsAPI {
 			row.put("moves", hit.moves);
 			row.put("kinds", hit.kinds);
 			row.put("attributes", hit.attributes);
+			if (tagsOf.containsKey(hit.conversation)) {
+				row.put("tags", tagsOf.get(hit.conversation));
+			}
 			if (hit.snippet != null) {
-				row.put("snippet", hit.snippet);
+				// The line reads as the transcript does, with the misheard list applied.
+				row.put("snippet", Misheard.apply(misheard, hit.snippet));
 				row.put("snippetSequence", hit.snippetSequence);
 				row.put("snippetMillis", hit.snippetMillis);
 			}
@@ -457,9 +498,15 @@ public class RecordingsAPI {
 		}
 		Map<String, Object> body = new java.util.LinkedHashMap<>();
 		body.put("query", described);
-		body.put("candidates", hits.size());
+		body.put("candidates", candidates);
 		body.put("hits", visible);
 		return Response.ok(body).build();
+	}
+
+	/// The administrator's misheard-word list, empty when there are no settings yet.
+	static List<Misheard> misheard() {
+		RecordingsSettings s = RecordingsServlet.settings();
+		return (s == null || s.getMisheard() == null) ? List.of() : s.getMisheard();
 	}
 
 	/// The query as the audit log may carry it: filters named, words with any
@@ -481,6 +528,9 @@ public class RecordingsAPI {
 		if (!q.kinds.isEmpty()) {
 			d.append("kinds=").append(String.join(",", q.kinds)).append(' ');
 		}
+		if (!q.tags.isEmpty()) {
+			d.append("tags=#").append(String.join(",#", q.tags)).append(' ');
+		}
 		if (q.words != null && !q.words.trim().isEmpty()) {
 			String w = q.words.trim();
 			d.append("words=\"").append(org.vorpal.blade.framework.v3.media.manifest.Redactor.mask(w, redactor.find(w)))
@@ -492,6 +542,10 @@ public class RecordingsAPI {
 	/// Who is asking: as the token named them when OidcLoginFilter signed them
 	/// in, otherwise as the container knows them.
 	private SubjectAttributes caller() {
+		return caller(request);
+	}
+
+	static SubjectAttributes caller(HttpServletRequest request) {
 		SubjectAttributes attributes = SubjectAttributes.of(request);
 		Logger logger = SettingsManager.getSipLogger();
 		if (logger != null && logger.isLoggable(Level.FINE)) {
@@ -500,7 +554,7 @@ public class RecordingsAPI {
 		return attributes;
 	}
 
-	private AccessEvaluator evaluator() {
+	static AccessEvaluator evaluator() {
 		RecordingsSettings settings = RecordingsServlet.settings();
 		return org.vorpal.blade.framework.v3.access.AccessSettings.evaluator(settings);
 	}
@@ -514,7 +568,7 @@ public class RecordingsAPI {
 	/// and nothing a policy would name. Deriving attributes from the id was
 	/// exactly enough to make `${subject.name}` rules work and to make every rule
 	/// naming a business attribute silently match nothing.
-	private Map<String, String> attributesOf(RecordingArchive archive, String id) {
+	static Map<String, String> attributesOf(RecordingArchive archive, String id) {
 		Map<String, String> attributes = new java.util.LinkedHashMap<>();
 		attributes.put("recordingId", id);
 		int dot = id.indexOf('.');
@@ -537,6 +591,11 @@ public class RecordingsAPI {
 	}
 
 	private void publish(SubjectAttributes caller, AccessDecision decision, String kind, String id) {
+		publish(request, caller, decision, kind, id);
+	}
+
+	static void publish(HttpServletRequest request, SubjectAttributes caller, AccessDecision decision, String kind,
+			String id) {
 		AccessEvent event = new AccessEvent(caller, decision, kind, id)
 				.from(request == null ? null : request.getRemoteAddr());
 		// An audit record that cannot be published must be visible somewhere.

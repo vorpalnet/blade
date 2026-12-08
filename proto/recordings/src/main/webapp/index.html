@@ -55,16 +55,59 @@
   .record h2 { margin: 0 0 4px; }
   .facts { margin-bottom: 10px; font-size: 12.5px; }
   .facts span + span::before { content: " · "; }
+  /* Each party's level: a table, one fact per cell. A party with no speech carries a
+     word badge, never only a colour. */
+  table.levels { border-collapse: collapse; font-size: 12.5px; margin: 0 0 10px; }
+  table.levels th, table.levels td { text-align: left; padding: 2px 14px 2px 0; font-variant-numeric: tabular-nums; }
+  table.levels th { font-weight: 600; color: var(--vorpal-slate-600); }
   .player { flex: none; margin: 0 0 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .player audio { flex: 1 1 320px; max-width: 560px; }
   .player .note { font-size: 12px; }
   .transcript { flex: 1 1 auto; min-height: 0; overflow: auto; border-top: 1px solid var(--vorpal-divider); padding: 6px 0; }
-  .line { display: grid; grid-template-columns: 52px 130px 1fr; gap: 10px; padding: 6px 8px; border-radius: 6px; }
+  .line { display: grid; grid-template-columns: 52px 130px minmax(0, 1fr) 300px; gap: 10px; padding: 6px 8px; border-radius: 6px; }
   .line:hover { background: var(--vorpal-slate-200); }
   .line .t { color: var(--vorpal-purple); font-variant-numeric: tabular-nums; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
   .line .p { font-weight: 700; overflow-wrap: anywhere; }
   .line .p.callee { font-weight: 400; color: var(--vorpal-slate-600); }
   .record > .vorpal-empty { margin: auto; }
+
+  /* Annotations, as a word processor shows them. A commented span is underlined and
+     numbered; a suggested correction strikes the words through and shows the
+     replacement after them. Shape and words carry the meaning, colour only helps. */
+  .x .w.ann { border-bottom: 2px solid var(--vorpal-purple); }
+  .x .w.ann.done { border-bottom-style: dotted; }
+  .x .w.fix { text-decoration: line-through; }
+  .x .w.mh { color: var(--vorpal-slate-600); text-decoration: line-through dotted; }
+  .x .mhr { margin-left: 4px; border-bottom: 1px dotted currentColor; cursor: help; }
+  .x .ins { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; margin-left: 4px; }
+  .x sup.mk { font-size: 10px; font-weight: 700; margin: 0 2px; color: var(--vorpal-purple); }
+  .x .tools { margin-left: 6px; visibility: hidden; }
+  .line:hover .x .tools, .line .x .tools.shown { visibility: visible; }
+  .x .tools button, .note button { font: inherit; font-size: 11.5px; padding: 1px 6px; margin-right: 4px; }
+  .notes { font-size: 12.5px; }
+  .note { border: 1px solid var(--vorpal-divider); border-left-width: 3px; border-radius: 6px; padding: 6px 8px; margin: 0 0 6px; background: var(--vorpal-surface, transparent); }
+  .note.done { border-left-style: dashed; }
+  .note .who { font-weight: 600; }
+  .note .meta { font-size: 11px; }
+  .note .q { font-style: italic; }
+  .note .r { border-top: 1px solid var(--vorpal-divider); margin-top: 5px; padding-top: 4px; }
+  .note textarea, .compose textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; min-height: 44px; }
+  .compose { border: 1px dashed var(--vorpal-divider); border-radius: 6px; padding: 6px 8px; margin: 0 0 6px; }
+  .compose select { font: inherit; font-size: 12px; }
+  .holds { margin: -4px 0 10px; font-size: 12.5px; }
+  .line.match { outline: 2px solid var(--vorpal-purple); outline-offset: -2px; }
+  .x .found { margin-right: 6px; }
+  .summary { flex: none; margin: 0 0 10px; font-size: 13px; max-width: 900px; }
+  .summary p { margin: 4px 0 0; }
+  .summary button { font: inherit; font-size: 12px; padding: 2px 8px; }
+  .quality { flex: none; margin: 0 0 10px; font-size: 13px; max-width: 900px; }
+  .quality .eval { border-left: 3px solid var(--vorpal-slate-600); padding: 4px 8px; margin: 6px 0; }
+  .quality .answers { font-size: 12px; margin: 4px 0; }
+  .quality .sec { font-weight: 600; margin-top: 8px; }
+  .quality .q { margin: 4px 0; }
+  .quality .q input.vorpal-input { display: block; width: 100%; margin-top: 2px; }
+  .quality button { font: inherit; font-size: 12px; padding: 2px 8px; margin-right: 4px; }
+  .holds button { font: inherit; font-size: 11.5px; padding: 1px 6px; margin-left: 6px; }
 
   /* Narrow: one column, and the page scrolls as a whole. */
   @media (max-width: 860px) {
@@ -73,6 +116,8 @@
     main.review { grid-template-columns: 1fr; overflow: visible; }
     .review > .vorpal-panel { overflow: visible; }
     .hits, .transcript { overflow: visible; }
+    .line { grid-template-columns: 52px 1fr; }
+    .line .notes { grid-column: 1 / -1; }
   }
 </style>
 </head>
@@ -116,6 +161,9 @@
           <label class="vorpal-field"><span class="vorpal-label">Call id</span><input class="vorpal-input vorpal-mono" name="call" placeholder="0C360643.1a08…"></label>
         </div>
         <div class="row">
+          <label class="vorpal-field wide"><span class="vorpal-label">Tagged in a comment</span><input class="vorpal-input" name="tag" placeholder="#billing #escalate"></label>
+        </div>
+        <div class="row">
           <label class="vorpal-field wide"><span class="vorpal-label">Protected value spoken (needs unredact)</span><input class="vorpal-input" name="value" placeholder="member id, card…"></label>
         </div>
       </details>
@@ -144,10 +192,38 @@
   function text(el, s) { el.textContent = s == null ? '' : String(s); return el; }
   function el(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
 
+  // A comment's text with each #tag a link that searches for the calls carrying it.
+  // The same rule as the server's: not inside a word, so C# and an address stay text.
+  function tagged(into, s) {
+    var re = /(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_][\p{L}\p{N}_-]*)/gu, at = 0, m;
+    s = String(s);
+    while ((m = re.exec(s))) {
+      var start = m.index + m[1].length;
+      into.appendChild(document.createTextNode(s.slice(at, start)));
+      var a = text(el('a', 'tag'), '#' + m[2]);
+      a.href = '#';
+      a.title = 'Find the calls tagged #' + m[2];
+      a.addEventListener('click', (function (t) {
+        return function (ev) { ev.preventDefault(); findTag(t); };
+      })(m[2]));
+      into.appendChild(a);
+      at = start + 1 + m[2].length;
+    }
+    into.appendChild(document.createTextNode(s.slice(at)));
+    return into;
+  }
+
+  function findTag(t) {
+    form.reset();
+    form.elements.tag.value = '#' + t;
+    search();
+  }
+
   function queryString(form) {
     var d = new FormData(form), p = new URLSearchParams();
     ['from', 'to', 'number', 'call', 'q', 'value', 'kind'].forEach(function (k) { var v = d.get(k); if (v) p.set(k, v); });
     if (d.get('attrName') && d.get('attrValue')) p.set('attr.' + d.get('attrName'), d.get('attrValue'));
+    String(d.get('tag') || '').split(/[\s,]+/).forEach(function (t) { if (t.replace(/^#+/, '')) p.append('tag', t.replace(/^#+/, '')); });
     return p.toString();
   }
 
@@ -159,7 +235,7 @@
   // narrows by something the reviewer cannot see.
   function openIfUsed() {
     var d = new FormData(form);
-    if (['attrName', 'attrValue', 'kind', 'call', 'value'].some(function (k) { return d.get(k); })) more.open = true;
+    if (['attrName', 'attrValue', 'kind', 'call', 'value', 'tag'].some(function (k) { return d.get(k); })) more.open = true;
   }
 
   function search() {
@@ -185,6 +261,7 @@
           item.appendChild(text(el('span', 'who'), (h.from || '?') + ' → ' + (h.to || '?')));
           var meta = [fmtWhen(h.epochUtc), fmtLen(h.durationMillis) + (h.complete ? '' : ' (incomplete)')];
           if (h.kinds) meta.push('found ' + fmtKinds(h.kinds));
+          if (h.tags && h.tags.length) meta.push(h.tags.map(function (t) { return '#' + t; }).join(' '));
           item.appendChild(text(el('span', 'meta'), meta.join(' · ')));
           if (h.snippet) item.appendChild(text(el('span', 'snippet'), '“' + h.snippet + '”'));
           item.addEventListener('click', function () { select(item, h); });
@@ -288,6 +365,9 @@
     Object.keys(hit.attributes || {}).forEach(function (k) { if (k !== 'call' && k !== 'from' && k !== 'to') facts.appendChild(text(el('span'), k + ' ' + hit.attributes[k])); });
     facts.appendChild(text(el('span', 'vorpal-mono'), 'call ' + hit.call));
     head.appendChild(facts);
+    var holdBox = el('div', 'holds');
+    head.appendChild(holdBox);
+    loadHolds();
 
     var player = el('div', 'player');
     var audio = el('audio'); audio.controls = true;
@@ -306,6 +386,217 @@
     player.appendChild(tog);
     record.appendChild(player);
 
+    // The summary: the model's draft from the redacted words, kept once written, and
+    // rewritten by a person who may annotate. Labelled with who wrote it, never shown
+    // as part of the record.
+    var sum = el('div', 'summary');
+    var sb = text(el('button'), 'Summarize'); sb.type = 'button';
+    var st = el('div', 'meta vorpal-muted');
+    var sumUrl = api + '/' + encodeURIComponent(hit.id) + '/summary';
+    function showSummary(b) {
+      sum.innerHTML = '';
+      var who = b.source === 'PERSON'
+        ? 'edited by ' + b.author + ' · ' + fmtWhen(b.written).slice(0, 16) + (b.model ? ' · first drafted by ' + b.model : '')
+        : 'written by ' + (b.model || 'the in-network model') + ' from the redacted transcript'
+          + (b.millis != null ? ' in ' + (b.millis / 1000).toFixed(1) + ' s' : '');
+      sum.appendChild(text(el('div', 'meta vorpal-muted'), 'Summary · ' + who + ' · not part of the record'));
+      var p = text(el('p'), b.summary || b.note || '');
+      sum.appendChild(p);
+      if (!b.canEdit || !b.summary) return;
+      var eb = text(el('button'), 'Edit'); eb.type = 'button';
+      eb.addEventListener('click', function () {
+        var ta = el('textarea', 'vorpal-input'); ta.value = b.summary; ta.rows = 5; ta.style.width = '100%';
+        var save = text(el('button'), 'Save'); save.type = 'button';
+        var cancel = text(el('button'), 'Cancel'); cancel.type = 'button';
+        var msg = el('span', 'meta vorpal-muted');
+        sum.replaceChild(ta, p); eb.remove();
+        sum.appendChild(save); sum.appendChild(cancel); sum.appendChild(msg);
+        cancel.addEventListener('click', function () { showSummary(b); });
+        save.addEventListener('click', function () {
+          save.disabled = true;
+          fetch(sumUrl, { method: 'PUT', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ text: ta.value }) })
+            .then(function (r) {
+              if (r.status === 403) throw new Error('You may not edit this summary.');
+              if (!r.ok) return r.json().catch(function () { return {}; }).then(function (x) { throw new Error(x.error || ('refused (' + r.status + ')')); });
+              return r.json();
+            })
+            .then(showSummary)
+            .catch(function (e) { save.disabled = false; text(msg, e.message); });
+        });
+      });
+      sum.appendChild(eb);
+    }
+    sb.addEventListener('click', function () {
+      sb.disabled = true; text(st, 'Writing a summary…');
+      fetch(sumUrl, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) {
+          if (r.status === 404) throw new Error('Summaries are not configured.');
+          if (r.status === 403) throw new Error('You may not read this transcript.');
+          if (!r.ok) throw new Error('The summary could not be written (' + r.status + ').');
+          return r.json();
+        })
+        .then(showSummary)
+        .catch(function (e) { sb.disabled = false; text(st, e.message); });
+    });
+    sum.appendChild(sb); sum.appendChild(st);
+    record.appendChild(sum);
+
+    // ---- Quality: scores against a form, appeals, calibration -----------------
+    var qa = el('div', 'quality');
+    record.appendChild(qa);
+    var qaUrl = api + '/' + encodeURIComponent(hit.id) + '/evaluations';
+    function qsend(method, url, body) {
+      return fetch(url, { method: method, credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: body == null ? undefined : JSON.stringify(body) })
+        .then(function (r) {
+          if (r.status === 403) throw new Error('You may not do that here.');
+          if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.error || ('refused (' + r.status + ')')); });
+          return r.status === 204 ? null : r.json();
+        });
+    }
+    function answerText(q, a) {
+      if (!a) return '—';
+      var v = String(a.answer);
+      if (q.kind === 'SCALE' && v !== 'na') v = v + ' of ' + q.scale;
+      return v + (a.comment ? ' · ' + a.comment : '');
+    }
+    function loadQuality() {
+      fetch(qaUrl, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(renderQuality)
+        .catch(function () { qa.innerHTML = ''; });
+    }
+    function renderQuality(b) {
+      qa.innerHTML = '';
+      if (!b.evaluations.length && !b.canEvaluate) return;
+      qa.appendChild(text(el('div', 'meta vorpal-muted'), 'Quality' + (b.agent ? ' · agent ' + b.agent : ' · no agent on this call')));
+      b.evaluations.forEach(function (e) {
+        var c = el('div', 'eval');
+        var head = el('div');
+        head.appendChild(text(el('span', 'who'), e.form + ' · ' + (e.score == null ? 'no score' : e.score + '%')));
+        head.appendChild(text(el('span', 'meta vorpal-muted'), ' · ' + e.state.toLowerCase() + (e.agent ? ' · agent ' + e.agent : '') + ' · by ' + e.evaluator
+          + (e.calibration ? ' · calibration “' + e.calibration + '”' : '') + ' · ' + fmtWhen(e.submitted || e.created).slice(0, 16)));
+        c.appendChild(head);
+        var dl = el('div', 'answers');
+        (e.questions || []).forEach(function (sec) {
+          (sec.questions || []).forEach(function (q) {
+            var row = el('div');
+            row.appendChild(text(el('span', 'vorpal-muted'), q.text + ' '));
+            row.appendChild(text(el('span'), answerText(q, (e.answers || {})[q.id])));
+            dl.appendChild(row);
+          });
+        });
+        c.appendChild(dl);
+        if (e.appeal) c.appendChild(text(el('div'), 'Appealed by ' + e.agent + ': ' + e.appeal));
+        if (e.decision) c.appendChild(text(el('div'), 'Decided by ' + e.decidedBy + ': ' + e.decision));
+        var bar = el('div');
+        var msg = el('span', 'meta vorpal-muted');
+        function act(label, run) { var x = text(el('button'), label); x.type = 'button'; x.addEventListener('click', run); bar.appendChild(x); return x; }
+        function reason(label, field, url) {
+          return function () {
+            var ta = el('textarea', 'vorpal-input'); ta.rows = 3; ta.style.width = '100%';
+            var go = text(el('button'), label); go.type = 'button';
+            bar.innerHTML = ''; bar.appendChild(ta); bar.appendChild(go); bar.appendChild(msg);
+            go.addEventListener('click', function () {
+              var body = {}; body[field] = ta.value;
+              qsend('POST', url, body).then(loadQuality).catch(function (x) { text(msg, x.message); });
+            });
+          };
+        }
+        if (e.state === 'DRAFT' && e.evaluator === b.me) {
+          act('Continue', function () { editor(b, e); });
+          act('Discard', function () { qsend('DELETE', qaUrl + '/' + e.id).then(loadQuality).catch(function (x) { text(msg, x.message); }); });
+        }
+        if (e.state === 'SUBMITTED' && !e.calibration && e.agent === b.me) act('Appeal', reason('Send appeal', 'reason', qaUrl + '/' + e.id + '/appeal'));
+        if (e.state === 'APPEALED' && b.canEvaluate && e.evaluator !== b.me && e.agent !== b.me)
+          act('Decide the appeal', reason('Decide (the score stands)', 'decision', qaUrl + '/' + e.id + '/decide'));
+        bar.appendChild(msg);
+        c.appendChild(bar);
+        qa.appendChild(c);
+      });
+      (b.calibration || []).forEach(function (cal) {
+        var c = el('div', 'eval');
+        c.appendChild(text(el('div', 'who'), 'Calibration “' + cal.session + '” · ' + cal.scores.length + ' evaluators · spread '
+          + (cal.spread == null ? '—' : cal.spread + ' points')));
+        cal.scores.forEach(function (x) { c.appendChild(text(el('div', 'vorpal-muted'), x.evaluator + ': ' + (x.score == null ? '—' : x.score + '%'))); });
+        cal.questions.filter(function (q) { return q.agree < q.of; }).forEach(function (q) {
+          c.appendChild(text(el('div'), q.question + ': ' + q.agree + ' of ' + q.of + ' answered ' + q.mostCommon));
+        });
+        qa.appendChild(c);
+      });
+      if (b.canEvaluate && b.forms.length) {
+        var nb = text(el('button'), 'Evaluate this call'); nb.type = 'button';
+        nb.addEventListener('click', function () { editor(b, null); });
+        qa.appendChild(nb);
+      }
+    }
+    // The form, filled in: one choice per question, a comment beside each.
+    function editor(b, draft) {
+      qa.innerHTML = '';
+      var form = draft ? { name: draft.form, sections: draft.questions } : b.forms[0];
+      var box = el('div', 'eval');
+      if (!draft && b.forms.length > 1) {
+        var pick = el('select', 'vorpal-input');
+        b.forms.forEach(function (f, i) { var o = text(el('option'), f.name); o.value = i; pick.appendChild(o); });
+        pick.addEventListener('change', function () { b.forms.unshift(b.forms.splice(pick.value, 1)[0]); editor(b, null); });
+        box.appendChild(pick);
+      } else {
+        box.appendChild(text(el('div', 'who'), form.name));
+      }
+      var ag = null;
+      if (!b.agent && !draft) { ag = el('input', 'vorpal-input'); ag.placeholder = 'agent on this call (the recording names none)'; box.appendChild(ag); }
+      var cal = el('input', 'vorpal-input'); cal.placeholder = 'calibration session (optional)';
+      if (draft && draft.calibration) cal.value = draft.calibration;
+      box.appendChild(cal);
+      var inputs = {};
+      (form.sections || []).forEach(function (sec) {
+        box.appendChild(text(el('div', 'sec'), sec.title));
+        sec.questions.forEach(function (q) {
+          var row = el('div', 'q');
+          row.appendChild(text(el('div'), q.text + (q.fatal ? ' (fails the call if missed)' : '')));
+          var choices = q.kind === 'SCALE' ? Array.from({ length: q.scale + 1 }, function (_, i) { return String(i); }) : ['yes', 'no'];
+          if (q.allowNa) choices.push('na');
+          var prior = draft && draft.answers && draft.answers[q.id];
+          choices.forEach(function (v) {
+            var l = el('label'); var r = el('input'); r.type = 'radio'; r.name = 'q-' + q.id; r.value = v;
+            if (prior && String(prior.answer) === v) r.checked = true;
+            l.appendChild(r); l.appendChild(document.createTextNode(' ' + v + ' ')); row.appendChild(l);
+          });
+          var cm = el('input', 'vorpal-input'); cm.placeholder = 'comment'; if (prior && prior.comment) cm.value = prior.comment;
+          row.appendChild(cm);
+          inputs[q.id] = { q: q, comment: cm };
+          box.appendChild(row);
+        });
+      });
+      function gather() {
+        var answers = {};
+        Object.keys(inputs).forEach(function (id) {
+          var r = box.querySelector('input[name="q-' + id + '"]:checked');
+          if (!r) return;
+          var v = r.value;
+          answers[id] = { answer: (inputs[id].q.kind === 'SCALE' && v !== 'na') ? Number(v) : v };
+          if (inputs[id].comment.value) answers[id].comment = inputs[id].comment.value;
+        });
+        return answers;
+      }
+      var msg = el('span', 'meta vorpal-muted');
+      function save(submit) {
+        var body = { form: form.name, answers: gather(), calibration: cal.value, submit: submit };
+        if (ag && ag.value) body.agent = ag.value;
+        (draft ? qsend('PUT', qaUrl + '/' + draft.id, body) : qsend('POST', qaUrl, body))
+          .then(loadQuality).catch(function (x) { text(msg, x.message); });
+      }
+      var sd = text(el('button'), 'Save draft'); sd.type = 'button'; sd.addEventListener('click', function () { save(false); });
+      var sm = text(el('button'), 'Submit'); sm.type = 'button'; sm.addEventListener('click', function () { save(true); });
+      var cn = text(el('button'), 'Cancel'); cn.type = 'button'; cn.addEventListener('click', loadQuality);
+      box.appendChild(sd); box.appendChild(sm); box.appendChild(cn); box.appendChild(msg);
+      qa.appendChild(box);
+    }
+    loadQuality();
+
     var box = el('div', 'transcript');
     text(box, 'Loading transcript…');
     record.appendChild(box);
@@ -318,8 +609,24 @@
       })
       .then(function (t) {
         box.innerHTML = '';
+        if ((t.heard || []).length) {
+          var tbl = el('table', 'levels');
+          var hr = el('tr');
+          ['Party', 'Heard', 'Spoke', 'Speech level', 'Peak', ''].forEach(function (c) { hr.appendChild(text(el('th'), c)); });
+          tbl.appendChild(hr);
+          t.heard.forEach(function (h) {
+            var tr = el('tr');
+            var db = function (v) { return v <= -120 ? 'silence' : Math.round(v) + ' dBFS'; };
+            [h.party, fmtLen(h.heardMillis), fmtLen(h.speechMillis), db(h.speechDbfs), db(h.peakDbfs)].forEach(function (c) { tr.appendChild(text(el('td'), c)); });
+            var flag = el('td');
+            if (!h.speechMillis) flag.appendChild(text(el('span', 'vorpal-badge'), h.peakDbfs <= -80 ? 'no audio' : 'no speech'));
+            tr.appendChild(flag);
+            tbl.appendChild(tr);
+          });
+          box.appendChild(tbl);
+        }
         var lines = [];
-        (t.transcripts || []).forEach(function (tr) { (tr.utterances || []).forEach(function (u) { lines.push(u); }); });
+        (t.transcripts || []).forEach(function (tr) { (tr.utterances || []).forEach(function (u) { u.transcript = tr.id; lines.push(u); }); });
         lines.sort(function (a, b) { return a.startMillis - b.startMillis; });
         if (!lines.length) { text(box, 'The transcript is empty.'); return; }
         lines.forEach(function (u) {
@@ -330,16 +637,282 @@
           row.appendChild(tm);
           row.appendChild(text(el('span', 'p ' + (u.party === 'callee' ? 'callee' : '')), u.party));
           var x = el('span', 'x');
-          // A protected span arrives as [kind]; render it as a tag, not as colour.
-          String(u.text || '').split(/(\[[a-zA-Z]+\])/).forEach(function (part) {
-            if (/^\[[a-zA-Z]+\]$/.test(part)) { x.appendChild(text(el('span', 'vorpal-badge k'), part.slice(1, -1))); }
-            else { x.appendChild(document.createTextNode(part)); }
+          var notes = el('div', 'notes');
+          var ws = [];
+          if ((u.words || []).length) {
+            // Word by word, so a comment can be anchored to the words it is about.
+            // A protected value spoken as several words (a card number, digit by
+            // digit) is one tag, as in the line's text; every word index it covers
+            // points at that tag, so anchors still count words.
+            var prev = null, prevKind = null;
+            u.words.forEach(function (w, i) {
+              var m = /^\[([a-zA-Z]+)\]$/.exec(w.text || '');
+              if (m && prev && prevKind === m[1]) { prev.dataset.j = i; ws.push(prev); return; }
+              if (i) x.appendChild(document.createTextNode(' '));
+              var sp = m ? text(el('span', 'w vorpal-badge k'), m[1]) : text(el('span', 'w'), w.text);
+              sp.dataset.i = i; sp.dataset.j = i;
+              x.appendChild(sp); ws.push(sp);
+              prev = m ? sp : null; prevKind = m ? m[1] : null;
+            });
+          } else {
+            // A protected span arrives as [kind]; render it as a tag, not as colour.
+            String(u.text || '').split(/(\[[a-zA-Z]+\])/).forEach(function (part) {
+              if (/^\[[a-zA-Z]+\]$/.test(part)) { x.appendChild(text(el('span', 'vorpal-badge k'), part.slice(1, -1))); }
+              else { x.appendChild(document.createTextNode(part)); }
+            });
+          }
+          // The misheard-word list: the words as heard stay (a comment anchors to them),
+          // muted, with the reading after them.
+          (u.misheard || []).forEach(function (m) {
+            var last = ws[m.lastWord];
+            if (!last) return;
+            for (var k = m.firstWord; k <= m.lastWord; k++) if (ws[k]) ws[k].classList.add('mh');
+            var r = text(el('span', 'mhr'), m.reads);
+            r.title = 'heard as “' + m.heard + '” · from the misheard-word list, not the record';
+            last.parentNode.insertBefore(r, last.nextSibling);
           });
+          var tools = el('span', 'tools');
+          x.appendChild(tools);
           row.appendChild(x);
+          row.appendChild(notes);
           box.appendChild(row);
+          rows[u.transcript + '/' + u.sequence] = { u: u, x: x, ws: ws, notes: notes, tools: tools };
         });
+        found();
+        loadNotes();
       })
       .catch(function (e) { text(box, e.message); });
+
+    // ---- The line the search found -----------------------------------------
+    // A word search lands on the call; this lands on the line. The first line
+    // holding the most of the searched words is marked, by an outline and the
+    // word "found", and scrolled into view; its time plays from there.
+    function found() {
+      var q = String(new FormData(form).get('q') || '').toLowerCase().split(/\s+/).filter(function (w) { return w.length > 2; });
+      if (!q.length) return;
+      var best = null, bestN = 0;
+      Object.keys(rows).forEach(function (k) {
+        var t = String(rows[k].u.text || '').toLowerCase();
+        var n = q.filter(function (w) { return t.indexOf(w) >= 0; }).length;
+        if (n > bestN || (n === bestN && n && rows[k].u.startMillis < best.u.startMillis)) { best = rows[k]; bestN = n; }
+      });
+      if (!best) return;
+      var row = best.x.parentNode;
+      row.classList.add('match');
+      best.x.insertBefore(text(el('span', 'vorpal-badge found'), 'found'), best.x.firstChild);
+      row.scrollIntoView({ block: 'center' });
+    }
+
+    // ---- Legal hold --------------------------------------------------------
+    // Anyone who may see the call sees that it is held; the matter, and the
+    // controls, only for a holder of phi:hold.
+    function loadHolds() {
+      var url = api + '/' + encodeURIComponent(hit.id) + '/holds';
+      fetch(url, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (b) {
+          holdBox.innerHTML = '';
+          if (!b) return;
+          if (b.held) holdBox.appendChild(text(el('span', 'vorpal-badge'), 'legal hold'));
+          (b.holds || []).forEach(function (h) {
+            var line = el('div', 'meta vorpal-muted');
+            text(line, (h.released ? 'Released: ' : 'Held: ') + h.matter + ' · ' + h.placedBy + ' ' + fmtWhen(h.placed).slice(0, 16)
+              + (h.released ? ' · released by ' + h.releasedBy + ' ' + fmtWhen(h.released).slice(0, 16) : ''));
+            if (!h.released) {
+              var rel = text(el('button'), 'Release'); rel.type = 'button';
+              rel.addEventListener('click', function () {
+                if (confirm('Release the hold for ' + h.matter + '?')) send('POST', url + '/' + h.id + '/release').then(loadHolds).catch(function (e) { alert(e.message); });
+              });
+              line.appendChild(rel);
+            }
+            holdBox.appendChild(line);
+          });
+          if (b.canHold) {
+            var put = text(el('button'), 'Place legal hold'); put.type = 'button';
+            put.addEventListener('click', function () {
+              var m = prompt('Matter (case name or number)');
+              if (m) send('POST', url, { matter: m }).then(loadHolds).catch(function (e) { alert(e.message); });
+            });
+            holdBox.appendChild(put);
+          }
+        })
+        .catch(function () {});
+    }
+
+    // ---- Annotations -------------------------------------------------------
+    var rows = {};
+    var notesUrl = api + '/' + encodeURIComponent(hit.id) + '/annotations';
+    var me = null, myGroups = [], canWrite = false;
+
+    function send(method, url, body) {
+      return fetch(url, { method: method, credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: body == null ? '{}' : JSON.stringify(body) })
+        .then(function (r) {
+          if (r.status === 403) throw new Error('You may not annotate this call.');
+          if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.error || ('refused (' + r.status + ')')); });
+        });
+    }
+
+    function loadNotes() {
+      fetch(notesUrl + (verbatim ? '?verbatim=true' : ''), { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (b) { if (b) drawNotes(b); })
+        .catch(function () {});
+    }
+
+    function drawNotes(b) {
+      me = b.me; myGroups = b.groups || []; canWrite = !!b.canAnnotate;
+      Object.keys(rows).forEach(function (k) {
+        var r = rows[k];
+        r.notes.innerHTML = '';
+        r.x.querySelectorAll('sup.mk, .ins').forEach(function (n) { n.remove(); });
+        r.ws.forEach(function (w) { w.classList.remove('ann', 'done', 'fix'); });
+        r.tools.innerHTML = '';
+        if (canWrite) {
+          var c = text(el('button'), 'Comment'); c.type = 'button';
+          c.title = 'Comment on the selected words, or on the whole line';
+          c.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+          c.addEventListener('click', function () { compose(r, 'COMMENT'); });
+          var f = text(el('button'), 'Suggest'); f.type = 'button';
+          f.title = 'Suggest how the selected words should read';
+          f.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+          f.addEventListener('click', function () { compose(r, 'CORRECTION'); });
+          r.tools.appendChild(c); r.tools.appendChild(f);
+        }
+      });
+      var roots = b.annotations.filter(function (a) { return !a.thread; });
+      roots.forEach(function (a, n) {
+        var r = rows[a.transcript + '/' + a.sequence];
+        if (!r) return;
+        var replies = b.annotations.filter(function (x) { return x.thread === a.id; });
+        mark(r, a, n + 1);
+        r.notes.appendChild(card(a, n + 1, replies));
+      });
+    }
+
+    // Underline (or strike) the anchored words and number the span.
+    function mark(r, a, n) {
+      var lo = a.firstWord, hi = a.lastWord;
+      var span = (lo == null || !r.ws.length) ? r.ws : r.ws.slice(lo, hi + 1);
+      span.forEach(function (w) {
+        w.classList.add(a.kind === 'CORRECTION' ? 'fix' : 'ann');
+        if (a.resolved) w.classList.add('done');
+      });
+      var last = span.length ? span[span.length - 1] : r.tools;
+      if (a.kind === 'CORRECTION' && !a.resolved) {
+        var ins = text(el('span', 'ins'), a.body);
+        ins.title = 'suggested by ' + a.author;
+        last.parentNode.insertBefore(ins, last.nextSibling);
+        last = ins;
+      }
+      var mk = text(el('sup', 'mk'), String(n));
+      last.parentNode.insertBefore(mk, last.nextSibling);
+    }
+
+    function card(a, n, replies) {
+      var c = el('div', 'note' + (a.resolved ? ' done' : ''));
+      var top = el('div');
+      top.appendChild(text(el('span', 'who'), n + ' · ' + a.author));
+      top.appendChild(text(el('span', 'meta vorpal-muted'), ' · ' + visLabel(a) + ' · ' + fmtWhen(a.created).slice(0, 16)));
+      c.appendChild(top);
+      if (a.quote) c.appendChild(text(el('div', 'q vorpal-muted'), '“' + a.quote + '”'));
+      c.appendChild(tagged(el('div'), (a.kind === 'CORRECTION' ? 'Should read: ' : '') + a.body + (a.edited ? ' (edited)' : '')));
+      if (a.resolved) c.appendChild(text(el('div', 'meta vorpal-muted'), 'Resolved by ' + a.resolvedBy));
+      replies.forEach(function (x) {
+        var r = el('div', 'r');
+        r.appendChild(text(el('span', 'who'), x.author));
+        r.appendChild(tagged(el('span'), ': ' + x.body + (x.edited ? ' (edited)' : '')));
+        if (canWrite && x.author === me) r.appendChild(owner(x, true));
+        c.appendChild(r);
+      });
+      if (canWrite) {
+        var bar = el('div');
+        if (!a.resolved) {
+          var rp = text(el('button'), 'Reply'); rp.type = 'button';
+          rp.addEventListener('click', function () {
+            var f = el('div'); var ta = el('textarea'); f.appendChild(ta);
+            var go = text(el('button'), 'Post reply'); go.type = 'button';
+            go.addEventListener('click', function () { send('POST', notesUrl, { thread: a.id, body: ta.value }).then(loadNotes).catch(function (e) { alert(e.message); }); });
+            f.appendChild(go); c.appendChild(f); ta.focus(); rp.disabled = true;
+          });
+          bar.appendChild(rp);
+        }
+        var rs = text(el('button'), a.resolved ? 'Reopen' : 'Resolve'); rs.type = 'button';
+        rs.addEventListener('click', function () { send('POST', notesUrl + '/' + a.id + (a.resolved ? '/reopen' : '/resolve')).then(loadNotes).catch(function (e) { alert(e.message); }); });
+        bar.appendChild(rs);
+        if (a.author === me) bar.appendChild(owner(a, false));
+        c.appendChild(bar);
+      }
+      return c;
+    }
+
+    // Edit and Delete: the author's own only.
+    function owner(a, small) {
+      var s = el('span');
+      var ed = text(el('button'), 'Edit'); ed.type = 'button';
+      ed.addEventListener('click', function () {
+        var t = prompt('Edit', a.body);
+        if (t != null && t !== a.body) send('PUT', notesUrl + '/' + a.id, { body: t }).then(loadNotes).catch(function (e) { alert(e.message); });
+      });
+      var del = text(el('button'), 'Delete'); del.type = 'button';
+      del.addEventListener('click', function () {
+        if (confirm(small ? 'Delete this reply?' : 'Delete this comment and its replies?'))
+          send('DELETE', notesUrl + '/' + a.id).then(loadNotes).catch(function (e) { alert(e.message); });
+      });
+      s.appendChild(ed); s.appendChild(del);
+      return s;
+    }
+
+    function visLabel(a) {
+      return a.visibility === 'PUBLIC' ? 'everyone' : a.visibility === 'GROUP' ? 'team ' + a.group : 'private';
+    }
+
+    // The words selected inside this line, as indexes; null for none.
+    function selected(r) {
+      var sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !r.ws.length) return null;
+      function idx(node) {
+        var e = node && (node.nodeType === 1 ? node : node.parentNode);
+        var w = e && e.closest ? e.closest('.w') : null;
+        return (w && r.x.contains(w)) ? [Number(w.dataset.i), Number(w.dataset.j)] : null;
+      }
+      var a = idx(sel.anchorNode), b = idx(sel.focusNode);
+      if (a == null || b == null) return null;
+      return [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
+    }
+
+    function compose(r, kind) {
+      var range = selected(r);
+      if (kind === 'CORRECTION' && !range && r.ws.length) { alert('Select the words that are wrong first.'); return; }
+      var quote = range ? r.ws.slice(range[0], range[1] + 1).filter(function (w, k, all) { return all.indexOf(w) === k; })
+        .map(function (w) { return w.textContent; }).join(' ') : r.u.text;
+      var f = el('div', 'compose');
+      f.appendChild(text(el('div', 'q vorpal-muted'), '“' + quote + '”'));
+      var ta = el('textarea');
+      ta.placeholder = kind === 'CORRECTION' ? 'How it should read' : 'Comment';
+      if (kind === 'CORRECTION') ta.value = quote;
+      f.appendChild(ta);
+      var vis = el('select');
+      [['PRIVATE', 'Only me']].concat(myGroups.map(function (g) { return ['GROUP:' + g, 'Team ' + g]; }))
+        .concat([['PUBLIC', 'Everyone who may read it']]).forEach(function (o) {
+          var op = text(el('option'), o[1]); op.value = o[0]; vis.appendChild(op);
+        });
+      f.appendChild(vis);
+      var go = text(el('button'), kind === 'CORRECTION' ? 'Suggest' : 'Comment'); go.type = 'button';
+      var no = text(el('button'), 'Cancel'); no.type = 'button';
+      no.addEventListener('click', function () { f.remove(); });
+      go.addEventListener('click', function () {
+        var v = vis.value, g = null;
+        if (v.indexOf('GROUP:') === 0) { g = v.slice(6); v = 'GROUP'; }
+        var body = { kind: kind, transcript: r.u.transcript, sequence: r.u.sequence, quote: quote, body: ta.value, visibility: v, group: g };
+        if (range) { body.firstWord = range[0]; body.lastWord = range[1]; }
+        send('POST', notesUrl, body).then(loadNotes).catch(function (e) { alert(e.message); });
+      });
+      f.appendChild(go); f.appendChild(no);
+      r.notes.insertBefore(f, r.notes.firstChild);
+      ta.focus();
+    }
   }
 
   // Who is signed in, and Sign out: the shared frame's account menu (shell.js).

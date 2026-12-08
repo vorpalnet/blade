@@ -234,6 +234,93 @@ CREATE TABLE BLADE_LABEL (
 );
 CREATE INDEX BLADE_LABEL_LABEL ON BLADE_LABEL (LABEL);
 
+-- Annotations on a call's transcript: comments and suggested corrections a
+-- reviewer anchors to words, as in a word processor. A separate layer: the
+-- recording, its manifest and its transcript are never changed by them.
+-- An anchor is a transcript id, a line (SEQUENCE) and a word range; no word
+-- range means the whole line. THREAD names the root of a reply. A delete
+-- only sets DELETED, so replies and the access record keep their anchor.
+CREATE TABLE BLADE_ANNOTATION (
+   ID           VARCHAR(36) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR(64) NOT NULL,
+   TRANSCRIPT   VARCHAR(32) NOT NULL,
+   SEQUENCE     BIGINT NOT NULL,
+   FIRST_WORD   BIGINT,
+   LAST_WORD    BIGINT,
+   QUOTE        VARCHAR(1000),
+   KIND         VARCHAR(16) NOT NULL,
+   BODY         VARCHAR(4000),
+   THREAD       VARCHAR(36),
+   AUTHOR       VARCHAR(128) NOT NULL,
+   VISIBILITY   VARCHAR(16) NOT NULL,
+   VIS_GROUP    VARCHAR(128),
+   CREATED      DATETIME(3) NOT NULL,
+   EDITED       DATETIME(3),
+   RESOLVED     DATETIME(3),
+   RESOLVED_BY  VARCHAR(128),
+   DELETED      DATETIME(3)
+);
+CREATE INDEX BLADE_ANNOTATION_CONV ON BLADE_ANNOTATION (CONVERSATION);
+
+-- Legal holds: a call that must not be deleted while a matter is open. One row
+-- per hold; a hold is released, never deleted, so the history of who held a
+-- call and why survives the release. Anything that deletes recordings refuses a
+-- conversation with an unreleased hold.
+CREATE TABLE BLADE_HOLD (
+   ID           VARCHAR(36) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR(64) NOT NULL,
+   MATTER       VARCHAR(200) NOT NULL,
+   PLACED_BY    VARCHAR(128) NOT NULL,
+   PLACED       DATETIME(3) NOT NULL,
+   RELEASED_BY  VARCHAR(128),
+   RELEASED     DATETIME(3)
+);
+CREATE INDEX BLADE_HOLD_CONV ON BLADE_HOLD (CONVERSATION);
+
+-- Call summaries: the model's draft and every edit a person made to it. One row
+-- per version; the newest is the summary shown. A summary is a reading of the
+-- call, not the record, so editing it changes nothing recorded, and the rows
+-- keep who wrote each version and when.
+-- applied-if: table BLADE_SUMMARY
+CREATE TABLE BLADE_SUMMARY (
+   ID           VARCHAR(36) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR(64) NOT NULL,
+   TEXT         VARCHAR(4000) NOT NULL,
+   SOURCE       VARCHAR(16) NOT NULL,
+   AUTHOR       VARCHAR(128) NOT NULL,
+   CREATED      DATETIME(3) NOT NULL
+);
+CREATE INDEX BLADE_SUMMARY_CONV ON BLADE_SUMMARY (CONVERSATION);
+
+-- Quality evaluations: a call scored against a form. FORM holds the form as it
+-- was when scored, so editing a form never changes a score already given.
+-- ANSWERS is JSON, one entry per question. STATE runs DRAFT, SUBMITTED,
+-- APPEALED, DECIDED; a discarded draft sets DELETED. CALIBRATION names a session
+-- in which several evaluators score the same call to compare their judgement.
+-- applied-if: table BLADE_EVALUATION
+CREATE TABLE BLADE_EVALUATION (
+   ID           VARCHAR(36) NOT NULL PRIMARY KEY,
+   CONVERSATION VARCHAR(64) NOT NULL,
+   FORM_NAME    VARCHAR(200) NOT NULL,
+   FORM         JSON NOT NULL,
+   ANSWERS      JSON,
+   SCORE        DECIMAL(5,1),
+   STATE        VARCHAR(16) NOT NULL,
+   AGENT        VARCHAR(128),
+   EVALUATOR    VARCHAR(128) NOT NULL,
+   CALIBRATION  VARCHAR(200),
+   CREATED      DATETIME(3) NOT NULL,
+   SUBMITTED    DATETIME(3),
+   APPEAL       VARCHAR(4000),
+   APPEALED     DATETIME(3),
+   DECISION     VARCHAR(4000),
+   DECIDED_BY   VARCHAR(128),
+   DECIDED      DATETIME(3),
+   DELETED      DATETIME(3)
+);
+CREATE INDEX BLADE_EVALUATION_CONV ON BLADE_EVALUATION (CONVERSATION);
+CREATE INDEX BLADE_EVALUATION_AGENT ON BLADE_EVALUATION (AGENT);
+
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- The block list (services/proxy-block, written by proto/agent)

@@ -60,6 +60,26 @@ public enum DataPermission {
 	/// still hear a redacted call.
 	UNREDACT("phi:unredact"),
 
+	/// Write on a transcript: comment on words, suggest a correction, reply,
+	/// resolve. Reading those annotations needs only [#TRANSCRIPT], as the words
+	/// they sit on do. Separate because writing is an act a review program grants
+	/// to its reviewers and not to everyone who may read, and because what is
+	/// written is new content about a call, kept beside the record.
+	ANNOTATE("phi:annotate"),
+
+	/// Place or release a legal hold: keep a call from deletion while a matter is
+	/// open. Held by legal and compliance, not by reviewers. Separate from
+	/// [#EXPORT] because a hold discloses nothing, yet it overrides the retention
+	/// policy, and who may override retention is its own question.
+	HOLD("phi:hold"),
+
+	/// Score a call against a quality form, and decide an agent's appeal of a
+	/// score. Held by quality evaluators. Separate from [#ANNOTATE] because a score
+	/// is a judgement of a person's work that follows them into coaching and pay
+	/// reviews: who may make one is a narrower question than who may comment. The
+	/// agent a score is about reads it and may appeal it without this permission.
+	EVALUATE("phi:evaluate"),
+
 	/// Read the access log. Held by the people who audit, and deliberately
 	/// **not** by the people being audited — an access log the audited party can
 	/// read is a map of what they got away with, and one they can write is not

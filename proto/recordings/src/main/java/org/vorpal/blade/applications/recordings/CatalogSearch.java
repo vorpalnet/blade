@@ -32,7 +32,17 @@ import org.vorpal.blade.framework.v3.jdbc.Dialect;
 /// redacted rendition through the database's full-text index when the
 /// catalog built one, and by a scan of the same column when it did not. A
 /// protected value is searched by its keyed hash, never by its text, and only
-/// the review API decides who may ask that.
+/// the review API decides who may ask that. A tag (`#billing`) is a word a
+/// reviewer wrote in a comment on the call ([AnnotationStore]).
+///
+/// A tag narrows by text alone here, so a longer tag (`#billingerror`) and a
+/// comment the caller may not see both pass. The review API drops those per
+/// hit ([AnnotationsAPI#tags]), the way it drops a hit the policy hides.
+///
+/// The catalog holds the words as the recognizer wrote them. A word on the
+/// administrator's misheard-word list ([Misheard]) is searched as itself or as
+/// what the recognizer writes for it, so "Humira" finds a call stored as "who
+/// mira". Only a single searched word is widened this way.
 ///
 /// ## What comes back
 ///
@@ -57,6 +67,11 @@ final class CatalogSearch {
 		String call;
 		final Map<String, String> attributes = new LinkedHashMap<>();
 		final List<String> kinds = new ArrayList<>();
+		/// Tags without their `#`, lower case: every one must be on the call.
+		final List<String> tags = new ArrayList<>();
+		/// From the misheard-word list: a word searched for, lower case, and what the
+		/// recognizer writes for it. A searched word matches either.
+		final Map<String, List<String>> alternatives = new LinkedHashMap<>();
 		String protectedDigest;
 		int limit = MAX_HITS;
 	}
@@ -132,6 +147,11 @@ final class CatalogSearch {
 			params.add("%," + kind);
 			params.add("%," + kind + ",%");
 		}
+		for (String tag : q.tags) {
+			sql.append(" AND EXISTS (SELECT 1 FROM BLADE_ANNOTATION n WHERE n.CONVERSATION = c.CONVERSATION"
+					+ " AND n.DELETED IS NULL AND LOWER(n.BODY) LIKE ? ESCAPE '!')");
+			params.add("%#" + tag.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
+		}
 		if (q.protectedDigest != null && !q.protectedDigest.isEmpty()) {
 			sql.append(" AND EXISTS (SELECT 1 FROM BLADE_PROTECTED p WHERE p.CONVERSATION = c.CONVERSATION AND p.DIGEST = ?)");
 			params.add(q.protectedDigest);
@@ -140,12 +160,18 @@ final class CatalogSearch {
 			if (fullText) {
 				sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION AND ")
 						.append(matches(d, "u.TEXT")).append(')');
-				params.add(textQuery(d, q.words));
+				params.add(textQuery(d, q.words, q.alternatives));
 			} else {
 				for (String word : words(q.words)) {
-					sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION"
-							+ " AND UPPER(u.TEXT) LIKE ?)");
-					params.add("%" + word.toUpperCase(Locale.ROOT) + "%");
+					List<String> each = new ArrayList<>();
+					each.add(word);
+					each.addAll(q.alternatives.getOrDefault(word.toLowerCase(Locale.ROOT), List.of()));
+					sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION AND (");
+					for (int k = 0; k < each.size(); k++) {
+						sql.append(k == 0 ? "" : " OR ").append("UPPER(u.TEXT) LIKE ?");
+						params.add("%" + each.get(k).toUpperCase(Locale.ROOT) + "%");
+					}
+					sql.append("))");
 				}
 			}
 		}
@@ -175,12 +201,39 @@ final class CatalogSearch {
 	/// The full-text form of a search: every word required, each quoted so
 	/// the query language's own operators inside a word are just characters.
 	static String textQuery(Dialect d, String text) {
+		return textQuery(d, text, Map.of());
+	}
+
+	/// The same, where a word with [Query#alternatives] matches any of them: what
+	/// was said, or the words the recognizer writes for it, each a phrase.
+	static String textQuery(Dialect d, String text, Map<String, List<String>> alternatives) {
 		StringBuilder q = new StringBuilder();
 		for (String w : words(text)) {
+			List<String> each = new ArrayList<>();
+			each.add(w);
+			each.addAll(alternatives.getOrDefault(w.toLowerCase(Locale.ROOT), List.of()));
 			if (d == Dialect.MYSQL) {
-				q.append(q.length() > 0 ? " " : "").append("+\"").append(w.replace("\"", "")).append('"');
+				q.append(q.length() > 0 ? " " : "").append('+');
+				if (each.size() > 1) {
+					q.append('(');
+				}
+				for (int k = 0; k < each.size(); k++) {
+					q.append(k == 0 ? "" : " ").append('"').append(each.get(k).replace("\"", "")).append('"');
+				}
+				if (each.size() > 1) {
+					q.append(')');
+				}
 			} else {
-				q.append(q.length() > 0 ? " AND " : "").append('{').append(w.replace("}", "")).append('}');
+				q.append(q.length() > 0 ? " AND " : "");
+				if (each.size() > 1) {
+					q.append('(');
+				}
+				for (int k = 0; k < each.size(); k++) {
+					q.append(k == 0 ? "" : " OR ").append('{').append(each.get(k).replace("}", "")).append('}');
+				}
+				if (each.size() > 1) {
+					q.append(')');
+				}
 			}
 		}
 		return q.toString();
@@ -240,7 +293,7 @@ final class CatalogSearch {
 			if (q.words != null && !q.words.trim().isEmpty()) {
 				String snippetSql = "SELECT SEQUENCE, START_MS, TEXT FROM BLADE_UTTERANCE WHERE CONVERSATION = ? AND "
 						+ (fullText ? matches(d, "TEXT") : "UPPER(TEXT) LIKE ?") + " ORDER BY SEQUENCE" + d.firstRows("1");
-				String needle = fullText ? textQuery(d, q.words)
+				String needle = fullText ? textQuery(d, q.words, q.alternatives)
 						: "%" + (words(q.words).isEmpty() ? "" : words(q.words).get(0).toUpperCase(Locale.ROOT)) + "%";
 				try (PreparedStatement s = c.prepareStatement(snippetSql)) {
 					for (Hit h : hits) {
