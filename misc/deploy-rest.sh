@@ -83,6 +83,102 @@ print_messages() {  # concise: the last few distinct deploy messages + any failu
         | sed -E 's/.*"detail"[^"]*"([^"]*)".*/    \1/'
 }
 
+# A library's identity as WebLogic names a deployed version (Name#Spec@Impl), read
+# from the WAR's manifest, and the contents digest the build wrote (libs/shared).
+# The same rules as deploy-wls.sh: each build is its own version and goes in
+# beside the deployed ones, a version or contents already deployed is skipped,
+# and the newest KEEP versions stay.
+LIB_ID=""; LIB_DIGEST=""
+if [ "$LIBRARY" = true ] && [ -f "$SOURCE" ]; then
+    _mf="$(unzip -p "$SOURCE" META-INF/MANIFEST.MF 2>/dev/null | tr -d '\r')"
+    _ext="$(printf  '%s' "$_mf" | sed -n 's/^Extension-Name:[[:space:]]*//p'        | head -1)"
+    _spec="$(printf '%s' "$_mf" | sed -n 's/^Specification-Version:[[:space:]]*//p'  | head -1)"
+    _impl="$(printf '%s' "$_mf" | sed -n 's/^Implementation-Version:[[:space:]]*//p' | head -1)"
+    if [ -n "$_ext" ]; then
+        LIB_ID="$_ext${_spec:+#$_spec}${_impl:+@$_impl}"
+        LIB_IMPL="$_impl"
+    fi
+    LIB_DIGEST="$(unzip -p "$SOURCE" META-INF/blade-shared.digest 2>/dev/null | tr -cd '0-9a-f')"
+fi
+KEEP=2
+
+# A library identity in a REST path: # and @ escaped.
+lib_path() { local x="${1//#/%23}"; printf '%s' "${x//@/%40}"; }
+
+# The deployed versions of library $NAME, one per line: "<name> <notes>", from
+# the pretty JSON the list returns (notes before name in each item).
+lib_versions() {
+    req "$BASE/edit/libraries?fields=name,notes&links=none" >/dev/null
+    awk -F'"' -v base="$NAME" '
+        /"notes":/ { nt = ($0 ~ /null/) ? "" : $4; next }
+        /"name":/  { n = $4; b = n; sub(/#.*/, "", b); if (b == base) print n " " nt; nt = "" }
+    ' "$body"
+}
+
+# The newest version first, by Implementation-Version (WebLogic compares them as numbers).
+newest_first() { awk '{ i = $1; sub(/.*@/, "", i); print i " " $1 }' | sort -V -r | awk '{ print $2 }'; }
+
+# A deployed library's targets as edit-tree identities, the way the create body takes them.
+lib_targets() {
+    req "$BASE/edit/libraries/$(lib_path "$1")?fields=targets&links=none" >/dev/null
+    awk -F'"' '
+        /"identity"/ { want = 2; k = ""; next }
+        want == 2 && NF >= 3 { k = $2; want = 1; next }
+        want == 1 && NF >= 3 { out = out (out == "" ? "" : ",") "{\"identity\":[\"" k "\",\"" $2 "\"]}"; want = 0 }
+        END { printf "[%s]", out }
+    ' "$body"
+}
+
+deploy_library() {
+    [ -n "$LIB_ID" ] || { echo "  $SOURCE has no Extension-Name in its manifest" >&2; exit 1; }
+    local versions same held tg code old
+    versions=$(lib_versions)
+    same=$(printf '%s\n' "$versions" | awk -v id="$LIB_ID" '$1 == id')
+    if [ -n "$same" ]; then
+        held=$(printf '%s' "$same" | awk '{ print $2 }'); held="${held#digest=}"
+        if [ -n "$LIB_DIGEST" ] && [ -n "$held" ] && [ "$held" != "$LIB_DIGEST" ]; then
+            echo "  $LIB_ID is deployed with different contents; rebuild and deploy again" >&2; exit 1
+        fi
+        echo "  $LIB_ID is already deployed"; exit 0
+    fi
+    if [ -n "$LIB_DIGEST" ]; then
+        same=$(printf '%s\n' "$versions" | awk -v d="digest=$LIB_DIGEST" '$2 == d { print $1; exit }')
+        [ -n "$same" ] && { echo "  $same holds the same contents as $LIB_ID (not deploying)"; exit 0; }
+    fi
+    refuse_if_full
+    # Without a target the new version takes the newest deployed version's targets.
+    if [ -n "$TARGETS" ]; then
+        tg=$(target_identities)
+    else
+        old=$(printf '%s\n' "$versions" | awk 'NF' | newest_first | head -1)
+        tg="[]"; [ -n "$old" ] && tg=$(lib_targets "$old")
+    fi
+    # The upload is named for its version. WebLogic stores a REST upload under the
+    # file name the request gives it, so a plain blade-shared-3.war is one file
+    # every version shares: each deploy overwrote the source of the versions
+    # before it, and a server that started after that refused them all.
+    code=$(req -F "model={\"name\":\"$NAME\",\"targets\":$tg};type=application/json" \
+               -F "sourcePath=@${SOURCE};filename=${NAME}-${LIB_IMPL:-${LIB_ID##*@}}.war" -X POST "$BASE/edit/libraries")
+    [ "$code" = 000 ] && { echo "  could not connect to $WLS_ADMINURL" >&2; exit 3; }
+    if [ "$code" -ge 400 ] || job_failed; then echo "  deploy $LIB_ID failed (HTTP $code)" >&2; print_messages >&2; exit 1; fi
+    echo "  deployed library $LIB_ID (apps bind to it when next deployed)"; print_messages
+    if [ -n "$LIB_DIGEST" ]; then
+        code=$(req -H 'Content-Type: application/json' -d "{\"notes\":\"digest=$LIB_DIGEST\"}" \
+                   -X POST "$BASE/edit/libraries/$(lib_path "$LIB_ID")")
+        [ "$code" -lt 400 ] || echo "  could not record the contents digest on $LIB_ID (HTTP $code)" >&2
+    fi
+    # Keep the newest KEEP versions for rollback; undeploy the older ones no
+    # application references. WebLogic refuses a referenced one, which is the
+    # guard: it stays until its applications move on.
+    local older; older=$(lib_versions | awk 'NF' | newest_first | tail -n +$((KEEP + 1)))
+    for old in $older; do
+        [ "$old" = "$LIB_ID" ] && continue
+        code=$(req -X DELETE "$BASE/edit/libraries/$(lib_path "$old")")
+        if [ "$code" -lt 400 ] && ! job_failed; then echo "  pruned library $old"; else echo "  kept library $old (still referenced)"; fi
+    done
+    exit 0
+}
+
 # Map a target NAME to its edit-tree identity (clusters vs servers): /edit/clusters/<n> is 200 for a cluster.
 target_identities() {
     local out="" t code
@@ -118,6 +214,8 @@ case "$ACTION" in
     exit 0 ;;
 
   undeploy)
+    # A library is undeployed by version: the one the given WAR's manifest names.
+    [ -n "$LIB_ID" ] && NAME=$(lib_path "$LIB_ID")
     code=$(req -X DELETE "$BASE/edit/$RES/$NAME")
     [ "$code" = 000 ] && { echo "  could not connect to $WLS_ADMINURL" >&2; exit 3; }
     if [ "$code" -ge 400 ] || job_failed; then echo "  undeploy $NAME failed (HTTP $code)" >&2; print_messages >&2; exit 1; fi
@@ -125,6 +223,7 @@ case "$ACTION" in
 
   deploy)
     [ -f "$SOURCE" ] || { echo "  source not found: $SOURCE" >&2; exit 1; }
+    [ "$LIBRARY" = true ] && deploy_library
     refuse_if_full
     # exists → redeploy (keeps targets); else create with the requested targets.
     code=$(req "$BASE/edit/$RES/$NAME?fields=name&links=none")
