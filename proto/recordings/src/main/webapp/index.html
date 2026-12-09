@@ -79,6 +79,13 @@
   .x .w.fix { text-decoration: line-through; }
   .x .w.mh { color: var(--vorpal-slate-600); text-decoration: line-through dotted; }
   .x .mhr { margin-left: 4px; border-bottom: 1px dotted currentColor; cursor: help; }
+  .suspect { border-top: 1px solid var(--vorpal-border, #ccc); padding: 10px 0; }
+  .suspect .line { margin: 6px 0; }
+  .suspect .unsure { border-bottom: 2px solid currentColor; padding: 0 2px; }
+  .suspect .unsure::before { content: '['; }
+  .suspect .unsure::after { content: ']'; }
+  .suspect .answer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .suspect .answer input { width: 16em; }
   .x .ins { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; margin-left: 4px; }
   .x sup.mk { font-size: 10px; font-weight: 700; margin: 0 2px; color: var(--vorpal-purple); }
   .x .tools { margin-left: 6px; visibility: hidden; }
@@ -101,6 +108,12 @@
   .summary p { margin: 4px 0 0; }
   .summary button { font: inherit; font-size: 12px; padding: 2px 8px; }
   .quality { flex: none; margin: 0 0 10px; font-size: 13px; max-width: 900px; }
+  .views { display: flex; gap: 8px; margin: 8px 0 0; }
+  .views button { font: inherit; padding: 2px 10px; }
+  .report table { border-collapse: collapse; margin: 6px 0 14px; }
+  .report th, .report td { text-align: left; padding: 3px 12px 3px 0; vertical-align: top; }
+  .report td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .report .coach { white-space: pre-wrap; }
   .quality .eval { border-left: 3px solid var(--vorpal-slate-600); padding: 4px 8px; margin: 6px 0; }
   .quality .answers { font-size: 12px; margin: 4px 0; }
   .quality .sec { font-weight: 600; margin-top: 8px; }
@@ -168,6 +181,7 @@
         </div>
       </details>
     </form>
+    <div class="views"><button type="button" id="mine">My scores</button><button type="button" id="report">Quality report</button><button type="button" id="suspects">Suspected words</button><button type="button" id="misheard">Misheard words</button></div>
     <div class="status vorpal-muted" id="status" aria-live="polite"></div>
     <div class="hits vorpal-list" id="hits" role="listbox" aria-label="Matching calls" hidden></div>
     <div class="vorpal-empty" id="empty" hidden>Nothing you may see matches.</div>
@@ -180,6 +194,38 @@
 <script>
 (function () {
   var api = 'api/v1/recordings';
+  var misheardApi = 'api/v1/misheard';
+  // Whether this caller may edit the misheard-word list (phi:misheard).
+  var misheardEdit = false;
+  fetch(misheardApi, { headers: { 'Accept': 'application/json' } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (b) { misheardEdit = !!(b && b.canEdit); })
+    .catch(function () {});
+  function sendJson(method, url, body) {
+    return fetch(url, { method: method, credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: body == null ? undefined : JSON.stringify(body) })
+      .then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.error || ('refused (' + r.status + ')')); });
+        return r.status === 204 ? null : r.json();
+      });
+  }
+  // The language a vote defaults to: the bare language of a regional tag (en-US -> en),
+  // which applies to every region; a media server whose tap names no language
+  // recognizes plain en, which an en-US entry would never match.
+  function bareLanguage(l) { return l ? String(l).split(/[-_]/)[0].toLowerCase() : '*'; }
+  // The fields of one misheard entry, for the transcript's form and the list's.
+  function misheardFields(m) {
+    var f = el('div', 'compose');
+    function field(label, input) { var l = el('label', 'vorpal-field'); l.appendChild(text(el('span', 'vorpal-label'), label)); l.appendChild(input); f.appendChild(l); return input; }
+    var heard = field('The recognizer writes', el('input', 'vorpal-input')); heard.value = m.heard || '';
+    var reads = field('What was said', el('input', 'vorpal-input')); reads.value = m.reads || '';
+    var lang = field('Language (en, es, or * for every language)', el('input', 'vorpal-input')); lang.value = m.language || '*';
+    var note = field('Note', el('input', 'vorpal-input')); note.value = m.note || '';
+    f.value = function () { return { heard: heard.value, reads: reads.value, language: lang.value, note: note.value || null }; };
+    f.focusFirst = function () { (m.heard ? reads : heard).focus(); };
+    return f;
+  }
   var statusEl = document.getElementById('status');
   var table = document.getElementById('hits');
   var empty = document.getElementById('empty');
@@ -272,6 +318,247 @@
   }
 
   form.addEventListener('submit', function (ev) { ev.preventDefault(); search(); });
+
+  // Opens a call another view names, the way a search hit opens it.
+  function openConversation(conversation) {
+    fetch(api + '/search?conversation=' + encodeURIComponent(conversation) + '&limit=1', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('refused (' + r.status + ')'); return r.json(); })
+      .then(function (b) { if (b.hits.length) show(b.hits[0], false); else text(record, 'That call is not one you may see.'); })
+      .catch(function (e) { text(record, e.message); });
+  }
+  function grid(head, rows) {
+    var t = el('table'), tr = el('tr');
+    head.forEach(function (h) { tr.appendChild(text(el('th', 'vorpal-label'), h)); });
+    t.appendChild(tr);
+    rows.forEach(function (r) {
+      var row = el('tr');
+      r.forEach(function (c) {
+        var td = el('td', typeof c === 'number' ? 'n' : '');
+        if (c instanceof Node) td.appendChild(c); else text(td, c == null ? '—' : c);
+        row.appendChild(td);
+      });
+      t.appendChild(row);
+    });
+    return t;
+  }
+  // An agent's own scores, with the coaching on each and a way to acknowledge it.
+  document.getElementById('mine').addEventListener('click', function () {
+    record.innerHTML = '';
+    var box = el('div', 'report'); record.appendChild(box);
+    fetch('api/v1/evaluations/mine', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('refused (' + r.status + ')'); return r.json(); })
+      .then(function (b) {
+        box.appendChild(text(el('h2', 'vorpal-panel-title'), 'Scores about ' + b.agent));
+        box.appendChild(text(el('div', 'vorpal-muted'), b.evaluations.length + ' scored · average ' + (b.average == null ? '—' : b.average + '%')));
+        box.appendChild(grid(['Submitted', 'Form', 'Score', 'Where it stands', 'Coaching', ''], b.evaluations.map(function (e) {
+          var open = text(el('button'), 'Open the call'); open.type = 'button';
+          open.addEventListener('click', function () { openConversation(e.conversation); });
+          var coach = text(el('span', 'coach'), e.coaching || '');
+          return [fmtWhen(e.submitted).slice(0, 16), e.form, e.score == null ? null : e.score,
+            e.state.toLowerCase() + (e.acknowledged ? ', acknowledged' : ''), coach, open];
+        })));
+      })
+      .catch(function (e) { text(box, e.message); });
+  });
+  // The team's quality: per agent, the questions missed most, and the trend.
+  document.getElementById('report').addEventListener('click', function () {
+    record.innerHTML = '';
+    var box = el('div', 'report'); record.appendChild(box);
+    var f = el('div', 'row');
+    var from = el('input', 'vorpal-input'); from.type = 'date';
+    var to = el('input', 'vorpal-input'); to.type = 'date';
+    var go = text(el('button', 'vorpal-btn'), 'Show'); go.type = 'button';
+    f.appendChild(text(el('span', 'vorpal-label'), 'From ')); f.appendChild(from);
+    f.appendChild(text(el('span', 'vorpal-label'), ' to ')); f.appendChild(to); f.appendChild(go);
+    box.appendChild(f);
+    var out = el('div'); box.appendChild(out);
+    function load() {
+      var p = new URLSearchParams(); if (from.value) p.set('from', from.value); if (to.value) p.set('to', to.value);
+      fetch('api/v1/evaluations/report?' + p.toString(), { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.error || ('refused (' + r.status + ')')); }); return r.json(); })
+        .then(function (b) {
+          out.innerHTML = '';
+          from.value = b.from; to.value = b.to;
+          out.appendChild(text(el('h2', 'vorpal-panel-title'), 'Quality, ' + b.from + ' to ' + b.to + ' · ' + b.scored + ' scored'));
+          if (!b.scored) { out.appendChild(text(el('div', 'vorpal-muted'), 'No scores you may see in this period.')); return; }
+          out.appendChild(text(el('div', 'vorpal-label'), 'By agent'));
+          out.appendChild(grid(['Agent', 'Scored', 'Average %', 'Lowest %', 'Failed a fatal question', 'Appealed', 'Acknowledged'],
+            b.agents.map(function (a) { return [a.agent || '(none named)', a.scored, a.average, a.lowest, a.failedFatal, a.appealed, a.acknowledged]; })));
+          out.appendChild(text(el('div', 'vorpal-label'), 'By question, least earned first'));
+          out.appendChild(grid(['Form', 'Question', 'Answered', 'Missed', 'Earned %'],
+            b.questions.map(function (q) { return [q.form, q.text, q.answered, q.missed, q.earned]; })));
+          out.appendChild(text(el('div', 'vorpal-label'), 'By week (starting Monday, UTC)'));
+          out.appendChild(grid(['Week', 'Scored', 'Average %'], b.weeks.map(function (w) { return [w.week, w.scored, w.average]; })));
+        })
+        .catch(function (e) { text(out, e.message); });
+    }
+    go.addEventListener('click', load);
+    load();
+  });
+
+  // Suspected misheard words: words the recognizer was unsure of on several calls.
+  // The reviewer plays the seconds around them and answers: what was said (a vote,
+  // as from a transcript) or "not misheard".
+  document.getElementById('suspects').addEventListener('click', function () {
+    record.innerHTML = '';
+    var box = el('div', 'report'); record.appendChild(box);
+    text(box, 'Reading…');
+    fetch(misheardApi + '/suspects', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('refused (' + r.status + ')'); return r.json(); })
+      .then(function (b) {
+        box.innerHTML = '';
+        box.appendChild(text(el('h2', 'vorpal-panel-title'), 'Suspected misheard words · ' + b.suspects.length));
+        box.appendChild(text(el('div', 'vorpal-muted'), 'The recognizer was unsure of these words on several calls. '
+          + 'Play the clip, then type what was said, or answer that the recognizer had it right. '
+          + (b.canDecide ? 'Your "not misheard" settles it for everyone.' : 'Enough reviewers answering "not misheard" settles it.')));
+        if (!b.suspects.length) box.appendChild(text(el('p'), 'Nothing to review.'));
+        b.suspects.forEach(function (g) { box.appendChild(suspect(g)); });
+      })
+      .catch(function (e) { text(box, e.message); });
+
+    function suspect(g) {
+      var row = el('div', 'suspect');
+      row.appendChild(text(el('div'), '“' + g.heard + '” · ' + g.language + ' · unsure on ' + g.calls + ' call' + (g.calls === 1 ? '' : 's')));
+      var lineEl = el('div', 'line'), note = el('span', 'vorpal-muted');
+      var audio = el('audio'), fed = null, at = 0;
+      var play = text(el('button'), 'Play clip'); play.type = 'button';
+      var other = text(el('button'), 'Another call'); other.type = 'button';
+      var says = el('input', 'vorpal-input'); says.placeholder = 'What was said';
+      var yes = text(el('button'), 'Misheard'); yes.type = 'button';
+      var no = text(el('button'), 'Not misheard'); no.type = 'button';
+      var answer = el('div', 'answer');
+      [play, other, says, yes, no, note].forEach(function (x) { answer.appendChild(x); });
+      row.appendChild(lineEl); row.appendChild(answer);
+
+      function place() { return g.places[at]; }
+      function showLine() {
+        var p = place();
+        lineEl.innerHTML = '';
+        lineEl.appendChild(text(el('span', 'vorpal-muted'), (p.party || '') + ' · ' + fmtLen(p.startMillis) + ' · '));
+        var t = p.text || '', i = t.toLowerCase().indexOf(g.heard);
+        if (i < 0) { lineEl.appendChild(document.createTextNode(t + ' ')); lineEl.appendChild(text(el('span', 'unsure'), g.heard)); }
+        else {
+          lineEl.appendChild(document.createTextNode(t.slice(0, i)));
+          lineEl.appendChild(text(el('span', 'unsure'), t.slice(i, i + g.heard.length)));
+          lineEl.appendChild(document.createTextNode(t.slice(i + g.heard.length)));
+        }
+        other.hidden = g.places.length < 2;
+        other.textContent = 'Another call (' + (at + 1) + ' of ' + g.places.length + ')';
+      }
+      // Play from a little before the words to a little after, then stop.
+      function clip() {
+        var p = place(), from = Math.max(0, p.startMillis - 700) / 1000, to = (p.endMillis + 700) / 1000;
+        function go() { audio.currentTime = from; audio.play().catch(function () {}); }
+        audio.ontimeupdate = function () { if (audio.currentTime >= to) audio.pause(); };
+        if (fed !== p.id) {
+          fed = p.id;
+          text(note, '');
+          audio.addEventListener('loadedmetadata', go, { once: true });
+          feed(audio, api + '/' + encodeURIComponent(p.id) + '/media', note);
+        } else go();
+      }
+      play.addEventListener('click', clip);
+      other.addEventListener('click', function () { audio.pause(); at = (at + 1) % g.places.length; showLine(); });
+      function done(msg) { answer.innerHTML = ''; answer.appendChild(text(el('span'), msg)); audio.pause(); }
+      yes.addEventListener('click', function () {
+        if (!says.value.trim()) { says.focus(); text(note, 'type what was said'); return; }
+        sendJson('POST', misheardApi + '/votes', { heard: g.heard, reads: says.value.trim(), language: bareLanguage(g.language), conversation: place().id })
+          .then(function (r) {
+            done(r.decision === 'PUBLISH' || (r.entry && r.entry.state === 'PUBLISHED') ? 'Published: “' + g.heard + '” reads “' + says.value.trim() + '”.'
+              : r.decision === 'HOLD' ? 'Held for a decision: ' + (r.reason || '')
+              : 'Vote counted: ' + r.votes + ' of ' + r.needed + ' votes, ' + r.reviewers + ' of ' + r.reviewersNeeded + ' reviewers.');
+          })
+          .catch(function (e) { text(note, e.message); });
+      });
+      no.addEventListener('click', function () {
+        sendJson('POST', misheardApi + '/suspects/dismiss', { heard: g.heard, language: g.language })
+          .then(function (r) { done(r.decided ? 'Not misheard: no one is asked about it again.' : 'Not misheard: you are not asked about it again.'); })
+          .catch(function (e) { text(note, e.message); });
+      });
+      says.addEventListener('keydown', function (e) { if (e.key === 'Enter') yes.click(); });
+      showLine();
+      return row;
+    }
+  });
+
+  // The misheard-word list: every entry, and for a holder of phi:misheard the
+  // controls to add, change and remove them.
+  document.getElementById('misheard').addEventListener('click', function () {
+    record.innerHTML = '';
+    var box = el('div', 'report'); record.appendChild(box);
+    function load() {
+      fetch(misheardApi, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) throw new Error('refused (' + r.status + ')'); return r.json(); })
+        .then(function (b) {
+          box.innerHTML = '';
+          misheardEdit = !!b.canEdit;
+          box.appendChild(text(el('h2', 'vorpal-panel-title'), 'Misheard words · ' + b.entries.length));
+          box.appendChild(text(el('div', 'vorpal-muted'), 'The media servers correct these words in every call they recognize, in the entry\'s language. '
+            + 'Reviewers vote with the Misheard button on a transcript, or answer the suspected words; enough agreeing votes publish an entry by themselves. '
+            + 'A new entry reaches the media servers within a day, and applies to calls from then on.'));
+          if (misheardEdit) {
+            var add = text(el('button'), 'Add'); add.type = 'button';
+            add.addEventListener('click', function () { edit({}, null); });
+            box.appendChild(add);
+          }
+          box.appendChild(grid(['Recognizer writes', 'What was said', 'Language', 'State', 'Note', 'Published', ''], b.entries.map(function (m) {
+            var tools = el('span');
+            if (misheardEdit) {
+              var ch = text(el('button'), 'Change'); ch.type = 'button';
+              ch.addEventListener('click', function () { edit(m, m.id); });
+              var rm = text(el('button'), 'Remove'); rm.type = 'button';
+              rm.addEventListener('click', function () {
+                if (confirm('Remove “' + m.heard + '” → “' + m.reads + '”? Every call reads as heard again.'))
+                  sendJson('DELETE', misheardApi + '/' + m.id).then(load).catch(function (e) { alert(e.message); });
+              });
+              if (m.state === 'HELD') {
+                var pb = text(el('button'), 'Publish'); pb.type = 'button';
+                pb.addEventListener('click', function () {
+                  sendJson('POST', misheardApi + '/' + m.id + '/publish').then(load).catch(function (e) { alert(e.message); });
+                });
+                tools.appendChild(pb);
+              }
+              tools.appendChild(ch); tools.appendChild(rm);
+            }
+            return [m.heard, m.reads, m.language, m.state === 'HELD' ? 'held: ' + (m.note || '') : 'published',
+              m.state === 'HELD' ? '' : m.note,
+              m.state === 'HELD' ? 'reviewers, waiting' : (m.publishedBy || m.createdBy || '') + ' ' + (m.publishedUtc ? fmtWhen(m.publishedUtc).slice(0, 16) : ''), tools];
+          })));
+          return fetch(misheardApi + '/votes', { headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : []; })
+            .then(function (votes) {
+              var groups = {}, order = [];
+              votes.forEach(function (v) {
+                var k = v.heard + ' · ' + v.language;
+                if (!groups[k]) { groups[k] = { heard: v.heard, language: v.language, reads: {}, who: {} }; order.push(k); }
+                groups[k].reads[v.reads] = (groups[k].reads[v.reads] || 0) + 1;
+                groups[k].who[v.reviewer] = true;
+              });
+              if (!order.length) return;
+              box.appendChild(text(el('h2', 'vorpal-panel-title'), 'Gathering votes · ' + order.length));
+              box.appendChild(grid(['Recognizer writes', 'Votes for', 'Language', 'Reviewers'], order.map(function (k) {
+                var g = groups[k];
+                return [g.heard, Object.keys(g.reads).map(function (r) { return r + ' (' + g.reads[r] + ')'; }).join(', '),
+                  g.language, Object.keys(g.who).length];
+              })));
+            });
+        })
+        .catch(function (e) { text(box, e.message); });
+    }
+    function edit(m, id) {
+      var f = misheardFields(m);
+      var go = text(el('button'), id ? 'Save' : 'Add'); go.type = 'button';
+      var no = text(el('button'), 'Cancel'); no.type = 'button';
+      no.addEventListener('click', function () { f.remove(); });
+      go.addEventListener('click', function () {
+        sendJson(id ? 'PUT' : 'POST', misheardApi + (id ? '/' + id : ''), f.value()).then(load).catch(function (e) { alert(e.message); });
+      });
+      f.appendChild(go); f.appendChild(no);
+      box.insertBefore(f, box.children[2] || null);
+      f.focusFirst();
+    }
+    load();
+  });
 
   function feed(audio, url, note) {
     var mime = 'audio/mp4; codecs="mp4a.40.2"';
@@ -490,6 +777,8 @@
           });
         });
         c.appendChild(dl);
+        if (e.coaching) c.appendChild(text(el('div'), 'Coaching: ' + e.coaching));
+        if (e.acknowledged) c.appendChild(text(el('div', 'meta vorpal-muted'), 'Acknowledged by ' + e.agent + ' · ' + fmtWhen(e.acknowledged).slice(0, 16)));
         if (e.appeal) c.appendChild(text(el('div'), 'Appealed by ' + e.agent + ': ' + e.appeal));
         if (e.decision) c.appendChild(text(el('div'), 'Decided by ' + e.decidedBy + ': ' + e.decision));
         var bar = el('div');
@@ -510,6 +799,8 @@
           act('Continue', function () { editor(b, e); });
           act('Discard', function () { qsend('DELETE', qaUrl + '/' + e.id).then(loadQuality).catch(function (x) { text(msg, x.message); }); });
         }
+        if (e.state !== 'DRAFT' && !e.calibration && e.agent === b.me && !e.acknowledged)
+          act('Acknowledge', function () { qsend('POST', qaUrl + '/' + e.id + '/acknowledge').then(loadQuality).catch(function (x) { text(msg, x.message); }); });
         if (e.state === 'SUBMITTED' && !e.calibration && e.agent === b.me) act('Appeal', reason('Send appeal', 'reason', qaUrl + '/' + e.id + '/appeal'));
         if (e.state === 'APPEALED' && b.canEvaluate && e.evaluator !== b.me && e.agent !== b.me)
           act('Decide the appeal', reason('Decide (the score stands)', 'decision', qaUrl + '/' + e.id + '/decide'));
@@ -582,9 +873,13 @@
         });
         return answers;
       }
+      var coach = el('textarea', 'vorpal-input'); coach.rows = 3; coach.style.width = '100%';
+      coach.placeholder = 'coaching for the agent (optional): what to do differently';
+      if (draft && draft.coaching) coach.value = draft.coaching;
+      box.appendChild(coach);
       var msg = el('span', 'meta vorpal-muted');
       function save(submit) {
-        var body = { form: form.name, answers: gather(), calibration: cal.value, submit: submit };
+        var body = { form: form.name, answers: gather(), calibration: cal.value, coaching: coach.value, submit: submit };
         if (ag && ag.value) body.agent = ag.value;
         (draft ? qsend('PUT', qaUrl + '/' + draft.id, body) : qsend('POST', qaUrl, body))
           .then(loadQuality).catch(function (x) { text(msg, x.message); });
@@ -626,7 +921,7 @@
           box.appendChild(tbl);
         }
         var lines = [];
-        (t.transcripts || []).forEach(function (tr) { (tr.utterances || []).forEach(function (u) { u.transcript = tr.id; lines.push(u); }); });
+        (t.transcripts || []).forEach(function (tr) { (tr.utterances || []).forEach(function (u) { u.transcript = tr.id; u.language = tr.language; lines.push(u); }); });
         lines.sort(function (a, b) { return a.startMillis - b.startMillis; });
         if (!lines.length) { text(box, 'The transcript is empty.'); return; }
         lines.forEach(function (u) {
@@ -668,7 +963,7 @@
             if (!last) return;
             for (var k = m.firstWord; k <= m.lastWord; k++) if (ws[k]) ws[k].classList.add('mh');
             var r = text(el('span', 'mhr'), m.reads);
-            r.title = 'heard as “' + m.heard + '” · from the misheard-word list, not the record';
+            r.title = 'heard as “' + m.heard + '” · corrected by the misheard-word list as the call was recognized';
             last.parentNode.insertBefore(r, last.nextSibling);
           });
           var tools = el('span', 'tools');
@@ -769,6 +1064,13 @@
         r.x.querySelectorAll('sup.mk, .ins').forEach(function (n) { n.remove(); });
         r.ws.forEach(function (w) { w.classList.remove('ann', 'done', 'fix'); });
         r.tools.innerHTML = '';
+        if (r.ws.length) {
+          var mh = text(el('button'), 'Misheard'); mh.type = 'button';
+          mh.title = 'The recognizer got the selected words wrong: vote to add them to the misheard-word list';
+          mh.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+          mh.addEventListener('click', function () { misheard(r); });
+          r.tools.appendChild(mh);
+        }
         if (canWrite) {
           var c = text(el('button'), 'Comment'); c.type = 'button';
           c.title = 'Comment on the selected words, or on the whole line';
@@ -880,6 +1182,41 @@
       var a = idx(sel.anchorNode), b = idx(sel.focusNode);
       if (a == null || b == null) return null;
       return [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
+    }
+
+    // Vote that the selected words were misheard. Enough agreeing votes from different
+    // reviewers publish the entry by themselves; a holder of phi:misheard may also add it now.
+    function misheard(r) {
+      var range = selected(r);
+      if (!range) { alert('Select the words the recognizer got wrong first.'); return; }
+      var heard = r.u.words.slice(range[0], range[1] + 1).map(function (w) { return w.text; }).join(' ');
+      // the vote is for the language this transcript was recognized in, when it says
+      var f = misheardFields({ heard: heard, language: bareLanguage(r.u.language) });
+      var go = text(el('button'), 'Vote'); go.type = 'button';
+      var no = text(el('button'), 'Cancel'); no.type = 'button';
+      var said = el('div', 'vorpal-muted');
+      no.addEventListener('click', function () { f.remove(); });
+      go.addEventListener('click', function () {
+        var v = f.value();
+        sendJson('POST', misheardApi + '/votes', { heard: v.heard, reads: v.reads, language: v.language, conversation: hit.id })
+          .then(function (b) {
+            if (b.decision === 'PUBLISH' || (b.entry && b.entry.state === 'PUBLISHED')) { show(hit, verbatim); return; }
+            text(said, b.decision === 'HOLD' ? 'Enough votes, held for a person: ' + b.reason
+              : b.entry ? 'Already on the list (' + b.entry.state.toLowerCase() + ').'
+              : 'Vote counted: ' + b.votes + ' of ' + b.needed + ' votes, ' + b.reviewers + ' of ' + b.reviewersNeeded + ' reviewers.');
+          }).catch(function (e) { alert(e.message); });
+      });
+      f.appendChild(go);
+      if (misheardEdit) {
+        var now = text(el('button'), 'Add to the list now'); now.type = 'button';
+        now.addEventListener('click', function () {
+          sendJson('POST', misheardApi, f.value()).then(function () { show(hit, verbatim); }).catch(function (e) { alert(e.message); });
+        });
+        f.appendChild(now);
+      }
+      f.appendChild(no); f.appendChild(said);
+      r.notes.insertBefore(f, r.notes.firstChild);
+      f.focusFirst();
     }
 
     function compose(r, kind) {

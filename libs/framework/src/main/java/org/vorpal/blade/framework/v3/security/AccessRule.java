@@ -202,7 +202,7 @@ public class AccessRule implements Serializable {
 		this.match = (match == null) ? new LinkedHashMap<>() : match;
 	}
 
-	@JsonPropertyDescription("What this rule grants: phi:list, phi:transcript, phi:play, phi:export, phi:unredact, phi:annotate, phi:hold, phi:evaluate, phi:audit, phi:breakglass. Grant the least that does the job; a name that is not one of these grants nothing.")
+	@JsonPropertyDescription("What this rule grants: phi:list, phi:transcript, phi:play, phi:export, phi:unredact, phi:annotate, phi:hold, phi:evaluate, phi:misheard, phi:audit, phi:breakglass. Grant the least that does the job; a name that is not one of these grants nothing.")
 	public LinkedList<String> getPermit() {
 		return permit;
 	}

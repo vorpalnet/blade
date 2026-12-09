@@ -308,7 +308,7 @@ public class RecordingsAPI {
 					utterances.put(ref.getId(), transcripts.read(conversation, ref.getId()));
 				}
 			}
-			return Response.ok(TranscriptView.of(manifest, utterances, verbatim, misheard())).build();
+			return Response.ok(TranscriptView.of(manifest, utterances, verbatim)).build();
 		} catch (IOException e) {
 			return Response.serverError().entity("{\"error\":\"the transcript could not be read\"}").build();
 		}
@@ -356,21 +356,21 @@ public class RecordingsAPI {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response search(@javax.ws.rs.QueryParam("q") String words, @javax.ws.rs.QueryParam("from") String from,
 			@javax.ws.rs.QueryParam("to") String to, @javax.ws.rs.QueryParam("number") String number,
-			@javax.ws.rs.QueryParam("call") String call, @javax.ws.rs.QueryParam("kind") List<String> kinds,
+			@javax.ws.rs.QueryParam("call") String call,
+			@javax.ws.rs.QueryParam("conversation") String conversation, @javax.ws.rs.QueryParam("kind") List<String> kinds,
 			@javax.ws.rs.QueryParam("tag") List<String> tags,
 			@javax.ws.rs.QueryParam("value") String value, @javax.ws.rs.QueryParam("limit") @javax.ws.rs.DefaultValue("50") int limit,
 			@Context javax.ws.rs.core.UriInfo uri) {
 		SubjectAttributes caller = caller();
 		RecordingsSettings settings = RecordingsServlet.settings();
-		String dataSource = (settings == null || settings.getCatalogDataSource() == null) ? "jdbc/BladeAnalytics"
-				: settings.getCatalogDataSource();
+		String dataSource = catalogDataSource();
 
 		CatalogSearch.Query query = new CatalogSearch.Query();
 		query.words = words;
 		query.number = number;
 		query.call = call;
+		query.conversation = conversation;
 		query.limit = limit;
-		query.alternatives.putAll(Misheard.alternatives(misheard()));
 		try {
 			query.from = (from == null || from.isEmpty()) ? null : java.time.LocalDate.parse(from);
 			query.to = (to == null || to.isEmpty()) ? null : java.time.LocalDate.parse(to);
@@ -439,7 +439,6 @@ public class RecordingsAPI {
 		// A tag must be whole and in a comment this caller may see: the query matched
 		// its text anywhere. A call that fails here was never a candidate for them.
 		int candidates = hits.size();
-		List<Misheard> misheard = misheard();
 		Map<String, java.util.Set<String>> tagsOf = new java.util.HashMap<>();
 		if (!query.tags.isEmpty()) {
 			List<CatalogSearch.Hit> tagged = new ArrayList<>();
@@ -489,8 +488,7 @@ public class RecordingsAPI {
 				row.put("tags", tagsOf.get(hit.conversation));
 			}
 			if (hit.snippet != null) {
-				// The line reads as the transcript does, with the misheard list applied.
-				row.put("snippet", Misheard.apply(misheard, hit.snippet));
+				row.put("snippet", hit.snippet);
 				row.put("snippetSequence", hit.snippetSequence);
 				row.put("snippetMillis", hit.snippetMillis);
 			}
@@ -503,10 +501,10 @@ public class RecordingsAPI {
 		return Response.ok(body).build();
 	}
 
-	/// The administrator's misheard-word list, empty when there are no settings yet.
-	static List<Misheard> misheard() {
+	/// The data source holding the catalog, the evaluations and the misheard list.
+	static String catalogDataSource() {
 		RecordingsSettings s = RecordingsServlet.settings();
-		return (s == null || s.getMisheard() == null) ? List.of() : s.getMisheard();
+		return (s == null || s.getCatalogDataSource() == null) ? "jdbc/BladeAnalytics" : s.getCatalogDataSource();
 	}
 
 	/// The query as the audit log may carry it: filters named, words with any
@@ -521,6 +519,9 @@ public class RecordingsAPI {
 		}
 		if (q.call != null && !q.call.isEmpty()) {
 			d.append("call=").append(q.call).append(' ');
+		}
+		if (q.conversation != null && !q.conversation.isEmpty()) {
+			d.append("conversation=").append(q.conversation).append(' ');
 		}
 		for (Map.Entry<String, String> e : q.attributes.entrySet()) {
 			d.append(e.getKey()).append('=').append(e.getValue()).append(' ');

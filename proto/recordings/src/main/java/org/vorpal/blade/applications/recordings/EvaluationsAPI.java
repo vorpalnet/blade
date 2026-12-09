@@ -106,8 +106,8 @@ public class EvaluationsAPI {
 		}
 	}
 
-	/// Score the call: `{"form": "<name>", "answers": {...}, "calibration": "<session>",
-	/// "submit": true}`. Without `submit` it is a draft.
+	/// Score the call: `{"form": "<name>", "answers": {...}, "coaching": "<text>",
+	/// "calibration": "<session>", "submit": true}`. Without `submit` it is a draft.
 	@POST
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
@@ -258,6 +258,37 @@ public class EvaluationsAPI {
 		}
 	}
 
+	/// The agent acknowledges a score and its coaching. Only the agent named on it,
+	/// once, and not on a calibration score, which is not about them.
+	@POST
+	@Path("{eid}/acknowledge")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response acknowledge(@PathParam("id") String id, @PathParam("eid") String eid) {
+		SubjectAttributes caller = RecordingsAPI.caller(request);
+		Map<String, String> attributes = attributes(id);
+		if (attributes == null) {
+			return unavailable();
+		}
+		AccessDecision listing = RecordingsAPI.evaluator().evaluate(caller, DataPermission.LIST, attributes);
+		RecordingsAPI.publish(request, caller, listing, "evaluation-acknowledge", id);
+		if (!listing.isAllowed()) {
+			return Response.status(Response.Status.FORBIDDEN).build();
+		}
+		try {
+			EvaluationStore.Evaluation e = store().get(eid);
+			if (e == null || !e.conversation.equals(TranscriptView.conversationOf(id)) || e.calibration != null
+					|| e.agent == null || !e.agent.equals(caller.name())) {
+				return Response.status(Response.Status.FORBIDDEN).build();
+			}
+			if (!store().acknowledge(eid, caller.name(), Instant.now())) {
+				return conflict("only a submitted score can be acknowledged, once");
+			}
+			return Response.ok(view(store().get(eid))).build();
+		} catch (SQLException x) {
+			return failed("acknowledge", id, x);
+		}
+	}
+
 	/// Decide an appeal: `{"decision": "<reason>", "answers": {...}}`. Answers are
 	/// optional: without them the score stands.
 	@POST
@@ -319,6 +350,13 @@ public class EvaluationsAPI {
 		}
 		if (answers != null) {
 			e.answers = answers;
+		}
+		if (in.has("coaching")) {
+			String coaching = in.path("coaching").asText("").trim();
+			if (coaching.length() > MAX_TEXT) {
+				return "coaching is at most " + MAX_TEXT + " characters";
+			}
+			e.coaching = coaching.isEmpty() ? null : coaching;
 		}
 		Evaluations.Score s = Evaluations.score(e.form, e.answers);
 		e.score = s.percent;
@@ -391,6 +429,8 @@ public class EvaluationsAPI {
 		m.put("submitted", str(e.submitted));
 		m.put("answers", e.answers);
 		m.put("questions", e.form == null ? null : e.form.getSections());
+		m.put("coaching", e.coaching);
+		m.put("acknowledged", str(e.acknowledged));
 		if (e.appeal != null) {
 			m.put("appeal", e.appeal);
 			m.put("appealed", str(e.appealed));

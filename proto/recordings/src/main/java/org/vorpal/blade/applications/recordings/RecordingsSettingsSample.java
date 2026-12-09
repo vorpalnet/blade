@@ -47,9 +47,6 @@ public class RecordingsSettingsSample extends RecordingsSettings {
 				new LinkedList<>(Arrays.asList("EXAMPLE-COMPLIANCE")), null,
 				Arrays.asList("phi:list", "phi:transcript", "phi:play", "phi:export", "phi:unredact")));
 
-		// One word the recognizer gets wrong, to show the shape.
-		getMisheard().add(new Misheard("who mira", "Humira"));
-
 		// A small form, to show the shape: weighted yes/no and scale questions, one
 		// that may be N/A, and one compliance statement that fails the call if missed.
 		EvaluationForm form = new EvaluationForm();

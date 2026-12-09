@@ -80,6 +80,15 @@ public enum DataPermission {
 	/// agent a score is about reads it and may appeal it without this permission.
 	EVALUATE("phi:evaluate"),
 
+	/// Edit and publish the misheard-word list (`framework.v3.misheard`) by hand:
+	/// the words the recognizer gets wrong and what was said. Separate from
+	/// [#ANNOTATE] because an entry is not about one call: the media servers apply
+	/// it to every call they recognize, and applications act on the corrected
+	/// words. Voting on a call's misheard words needs only reading its transcript.
+	/// Granted by a rule about the caller alone, since no one recording is in
+	/// question.
+	MISHEARD("phi:misheard"),
+
 	/// Read the access log. Held by the people who audit, and deliberately
 	/// **not** by the people being audited — an access log the audited party can
 	/// read is a map of what they got away with, and one they can write is not

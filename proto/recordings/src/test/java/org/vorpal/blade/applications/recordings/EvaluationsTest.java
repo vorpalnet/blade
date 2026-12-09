@@ -114,6 +114,60 @@ class EvaluationsTest {
 		assertEquals(2, ((List<?>) b.get("history")).size());
 	}
 
+	@Test
+	@SuppressWarnings("unchecked")
+	void theReportGroupsByAgentQuestionAndWeek() throws Exception {
+		// alice: 63.3 (Mon 2026-12-07) and 0, a fatal miss (Sat 2026-12-12), appealed; bob: 100 (Tue 2026-12-15), acknowledged.
+		EvaluationStore.Evaluation a1 = scored("alice", "2026-12-07T10:00:00Z",
+				"{'greeting':{'answer':'yes'},'disclosure':{'answer':'yes'},'resolved':{'answer':3},'hold':{'answer':'no'}}");
+		EvaluationStore.Evaluation a2 = scored("alice", "2026-12-12T23:00:00Z",
+				"{'greeting':{'answer':'yes'},'disclosure':{'answer':'no'},'resolved':{'answer':5},'hold':{'answer':'yes'}}");
+		a2.appeal = "I said it";
+		EvaluationStore.Evaluation b1 = scored("bob", "2026-12-15T09:00:00Z",
+				"{'greeting':{'answer':'yes'},'disclosure':{'answer':'yes'},'resolved':{'answer':5},'hold':{'answer':'na'}}");
+		b1.acknowledged = Instant.parse("2026-12-16T00:00:00Z");
+		Map<String, Object> r = Evaluations.report(Arrays.asList(a1, a2, b1));
+		assertEquals(3, r.get("scored"));
+
+		List<Map<String, Object>> agents = (List<Map<String, Object>>) r.get("agents");
+		Map<String, Object> alice = agents.get(0);
+		assertEquals("alice", alice.get("agent"));
+		assertEquals(2, alice.get("scored"));
+		assertEquals(31.7, alice.get("average")); // (63.3 + 0) / 2
+		assertEquals(0.0, alice.get("lowest"));
+		assertEquals(1, alice.get("failedFatal"));
+		assertEquals(1, alice.get("appealed"));
+		assertEquals(0, alice.get("acknowledged"));
+		assertEquals(1, agents.get(1).get("acknowledged"));
+
+		// Least earned first: disclosure and hold were each missed once in the answers that count.
+		List<Map<String, Object>> questions = (List<Map<String, Object>>) r.get("questions");
+		Map<String, Object> first = questions.get(0);
+		assertEquals(50.0, first.get("earned"));
+		Map<String, Object> hold = questions.stream().filter(q -> "hold".equals(q.get("question"))).findFirst().get();
+		assertEquals(2, hold.get("answered")); // bob's N/A is left out
+		assertEquals(1, hold.get("missed"));
+
+		List<Map<String, Object>> weeks = (List<Map<String, Object>>) r.get("weeks");
+		assertEquals(2, weeks.size());
+		assertEquals("2026-12-07", weeks.get(0).get("week")); // the Saturday falls in the week of Monday the 7th
+		assertEquals(2, weeks.get(0).get("scored"));
+		assertEquals("2026-12-14", weeks.get(1).get("week"));
+		assertEquals(100.0, weeks.get(1).get("average"));
+	}
+
+	private static EvaluationStore.Evaluation scored(String agent, String submitted, String answers) throws Exception {
+		EvaluationStore.Evaluation e = new EvaluationStore.Evaluation();
+		e.agent = agent;
+		e.formName = FORM.getName();
+		e.form = FORM;
+		e.answers = answers(answers);
+		e.score = Evaluations.score(FORM, e.answers).percent;
+		e.state = EvaluationStore.SUBMITTED;
+		e.submitted = Instant.parse(submitted);
+		return e;
+	}
+
 	private static SummaryStore.Version version(String source, String author, String text) {
 		SummaryStore.Version v = new SummaryStore.Version();
 		v.source = source;

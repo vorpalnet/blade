@@ -36,7 +36,7 @@ final class EvaluationStore {
 	private static final ObjectMapper JSON = new ObjectMapper();
 	private static final Calendar UTC = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
 	private static final String COLUMNS = "ID, CONVERSATION, FORM_NAME, FORM, ANSWERS, SCORE, STATE, AGENT, EVALUATOR, "
-			+ "CALIBRATION, CREATED, SUBMITTED, APPEAL, APPEALED, DECISION, DECIDED_BY, DECIDED";
+			+ "CALIBRATION, CREATED, SUBMITTED, APPEAL, APPEALED, DECISION, DECIDED_BY, DECIDED, COACHING, ACKNOWLEDGED";
 
 	static final class Evaluation {
 		String id;
@@ -56,6 +56,10 @@ final class EvaluationStore {
 		String decision;
 		String decidedBy;
 		Instant decided;
+		/// What the evaluator tells the agent to do differently.
+		String coaching;
+		/// When the agent acknowledged the score and its coaching.
+		Instant acknowledged;
 	}
 
 	private final String dataSource;
@@ -84,6 +88,25 @@ final class EvaluationStore {
 				+ "AND STATE <> 'DRAFT' ORDER BY CREATED DESC, ID", agent);
 	}
 
+	/// The scores submitted from `from` up to `to`, oldest first: past draft, not
+	/// discarded, and not calibration, which measures the evaluators, not the agents.
+	List<Evaluation> submittedBetween(Instant from, Instant to) throws SQLException {
+		List<Evaluation> out = new ArrayList<>();
+		try (Connection c = connect();
+				PreparedStatement s = c.prepareStatement("SELECT " + COLUMNS + " FROM BLADE_EVALUATION WHERE "
+						+ "DELETED IS NULL AND STATE <> 'DRAFT' AND CALIBRATION IS NULL AND SUBMITTED >= ? AND SUBMITTED < ? "
+						+ "ORDER BY SUBMITTED, ID")) {
+			time(s, 1, from);
+			time(s, 2, to);
+			try (ResultSet rs = s.executeQuery()) {
+				while (rs.next()) {
+					out.add(read(rs));
+				}
+			}
+		}
+		return out;
+	}
+
 	/// One evaluation not discarded, or null.
 	Evaluation get(String id) throws SQLException {
 		List<Evaluation> one = query("SELECT " + COLUMNS + " FROM BLADE_EVALUATION WHERE ID = ? AND DELETED IS NULL", id);
@@ -106,7 +129,7 @@ final class EvaluationStore {
 	void add(Evaluation e) throws SQLException {
 		try (Connection c = connect();
 				PreparedStatement s = c.prepareStatement("INSERT INTO BLADE_EVALUATION (" + COLUMNS
-						+ ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+						+ ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
 			s.setString(1, e.id);
 			s.setString(2, e.conversation);
 			s.setString(3, e.formName);
@@ -124,6 +147,8 @@ final class EvaluationStore {
 			s.setString(15, null);
 			s.setString(16, null);
 			time(s, 17, null);
+			s.setString(18, e.coaching);
+			time(s, 19, null);
 			s.executeUpdate();
 		}
 	}
@@ -131,15 +156,16 @@ final class EvaluationStore {
 	/// A draft's answers, score and state, by its evaluator only; false when it is
 	/// not theirs or no longer a draft.
 	boolean saveDraft(Evaluation e, String by) throws SQLException {
-		return update("UPDATE BLADE_EVALUATION SET ANSWERS = ?, SCORE = ?, STATE = ?, SUBMITTED = ?, CALIBRATION = ? "
-				+ "WHERE ID = ? AND EVALUATOR = ? AND STATE = 'DRAFT' AND DELETED IS NULL", s -> {
+		return update("UPDATE BLADE_EVALUATION SET ANSWERS = ?, SCORE = ?, STATE = ?, SUBMITTED = ?, CALIBRATION = ?, "
+				+ "COACHING = ? WHERE ID = ? AND EVALUATOR = ? AND STATE = 'DRAFT' AND DELETED IS NULL", s -> {
 					s.setString(1, json(e.answers));
 					setScore(s, 2, e.score);
 					s.setString(3, e.state);
 					time(s, 4, e.submitted);
 					s.setString(5, e.calibration);
-					s.setString(6, e.id);
-					s.setString(7, by);
+					s.setString(6, e.coaching);
+					s.setString(7, e.id);
+					s.setString(8, by);
 				});
 	}
 
@@ -160,6 +186,16 @@ final class EvaluationStore {
 					time(s, 2, when);
 					s.setString(3, id);
 					s.setString(4, agent);
+				});
+	}
+
+	/// The agent acknowledges a score and its coaching, once.
+	boolean acknowledge(String id, String agent, Instant when) throws SQLException {
+		return update("UPDATE BLADE_EVALUATION SET ACKNOWLEDGED = ? WHERE ID = ? AND AGENT = ? AND STATE <> 'DRAFT' "
+				+ "AND ACKNOWLEDGED IS NULL AND DELETED IS NULL", s -> {
+					time(s, 1, when);
+					s.setString(2, id);
+					s.setString(3, agent);
 				});
 	}
 
@@ -213,6 +249,8 @@ final class EvaluationStore {
 		e.decision = rs.getString(15);
 		e.decidedBy = rs.getString(16);
 		e.decided = instant(rs.getTimestamp(17, (Calendar) UTC.clone()));
+		e.coaching = rs.getString(18);
+		e.acknowledged = instant(rs.getTimestamp(19, (Calendar) UTC.clone()));
 		return e;
 	}
 

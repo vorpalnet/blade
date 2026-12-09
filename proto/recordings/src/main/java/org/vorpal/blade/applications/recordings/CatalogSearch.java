@@ -39,10 +39,10 @@ import org.vorpal.blade.framework.v3.jdbc.Dialect;
 /// comment the caller may not see both pass. The review API drops those per
 /// hit ([AnnotationsAPI#tags]), the way it drops a hit the policy hides.
 ///
-/// The catalog holds the words as the recognizer wrote them. A word on the
-/// administrator's misheard-word list ([Misheard]) is searched as itself or as
-/// what the recognizer writes for it, so "Humira" finds a call stored as "who
-/// mira". Only a single searched word is widened this way.
+/// The catalog holds each line as the media server sent it: with the
+/// misheard-word list applied when the call was recognized
+/// (`framework.v3.misheard`). A call recognized before a word was on the list
+/// holds the word as heard.
 ///
 /// ## What comes back
 ///
@@ -65,13 +65,12 @@ final class CatalogSearch {
 		LocalDate to;
 		String number;
 		String call;
+		/// One conversation, by its catalog id: how a page opens a call it names.
+		String conversation;
 		final Map<String, String> attributes = new LinkedHashMap<>();
 		final List<String> kinds = new ArrayList<>();
 		/// Tags without their `#`, lower case: every one must be on the call.
 		final List<String> tags = new ArrayList<>();
-		/// From the misheard-word list: a word searched for, lower case, and what the
-		/// recognizer writes for it. A searched word matches either.
-		final Map<String, List<String>> alternatives = new LinkedHashMap<>();
 		String protectedDigest;
 		int limit = MAX_HITS;
 	}
@@ -133,6 +132,10 @@ final class CatalogSearch {
 			sql.append(" AND c.CALL_ID = ?");
 			params.add(q.call);
 		}
+		if (q.conversation != null && !q.conversation.isEmpty()) {
+			sql.append(" AND c.CONVERSATION = ?");
+			params.add(q.conversation);
+		}
 		for (Map.Entry<String, String> e : q.attributes.entrySet()) {
 			sql.append(" AND EXISTS (SELECT 1 FROM BLADE_CONVERSATION_ATTR a WHERE a.CONVERSATION = c.CONVERSATION"
 					+ " AND a.NAME = ? AND a.VALUE = ?)");
@@ -160,18 +163,12 @@ final class CatalogSearch {
 			if (fullText) {
 				sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION AND ")
 						.append(matches(d, "u.TEXT")).append(')');
-				params.add(textQuery(d, q.words, q.alternatives));
+				params.add(textQuery(d, q.words));
 			} else {
 				for (String word : words(q.words)) {
-					List<String> each = new ArrayList<>();
-					each.add(word);
-					each.addAll(q.alternatives.getOrDefault(word.toLowerCase(Locale.ROOT), List.of()));
-					sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION AND (");
-					for (int k = 0; k < each.size(); k++) {
-						sql.append(k == 0 ? "" : " OR ").append("UPPER(u.TEXT) LIKE ?");
-						params.add("%" + each.get(k).toUpperCase(Locale.ROOT) + "%");
-					}
-					sql.append("))");
+					sql.append(" AND EXISTS (SELECT 1 FROM BLADE_UTTERANCE u WHERE u.CONVERSATION = c.CONVERSATION AND "
+							+ "UPPER(u.TEXT) LIKE ?)");
+					params.add("%" + word.toUpperCase(Locale.ROOT) + "%");
 				}
 			}
 		}
@@ -201,39 +198,12 @@ final class CatalogSearch {
 	/// The full-text form of a search: every word required, each quoted so
 	/// the query language's own operators inside a word are just characters.
 	static String textQuery(Dialect d, String text) {
-		return textQuery(d, text, Map.of());
-	}
-
-	/// The same, where a word with [Query#alternatives] matches any of them: what
-	/// was said, or the words the recognizer writes for it, each a phrase.
-	static String textQuery(Dialect d, String text, Map<String, List<String>> alternatives) {
 		StringBuilder q = new StringBuilder();
 		for (String w : words(text)) {
-			List<String> each = new ArrayList<>();
-			each.add(w);
-			each.addAll(alternatives.getOrDefault(w.toLowerCase(Locale.ROOT), List.of()));
 			if (d == Dialect.MYSQL) {
-				q.append(q.length() > 0 ? " " : "").append('+');
-				if (each.size() > 1) {
-					q.append('(');
-				}
-				for (int k = 0; k < each.size(); k++) {
-					q.append(k == 0 ? "" : " ").append('"').append(each.get(k).replace("\"", "")).append('"');
-				}
-				if (each.size() > 1) {
-					q.append(')');
-				}
+				q.append(q.length() > 0 ? " " : "").append("+\"").append(w.replace("\"", "")).append('"');
 			} else {
-				q.append(q.length() > 0 ? " AND " : "");
-				if (each.size() > 1) {
-					q.append('(');
-				}
-				for (int k = 0; k < each.size(); k++) {
-					q.append(k == 0 ? "" : " OR ").append('{').append(each.get(k).replace("}", "")).append('}');
-				}
-				if (each.size() > 1) {
-					q.append(')');
-				}
+				q.append(q.length() > 0 ? " AND " : "").append('{').append(w.replace("}", "")).append('}');
 			}
 		}
 		return q.toString();
@@ -293,7 +263,7 @@ final class CatalogSearch {
 			if (q.words != null && !q.words.trim().isEmpty()) {
 				String snippetSql = "SELECT SEQUENCE, START_MS, TEXT FROM BLADE_UTTERANCE WHERE CONVERSATION = ? AND "
 						+ (fullText ? matches(d, "TEXT") : "UPPER(TEXT) LIKE ?") + " ORDER BY SEQUENCE" + d.firstRows("1");
-				String needle = fullText ? textQuery(d, q.words, q.alternatives)
+				String needle = fullText ? textQuery(d, q.words)
 						: "%" + (words(q.words).isEmpty() ? "" : words(q.words).get(0).toUpperCase(Locale.ROOT)) + "%";
 				try (PreparedStatement s = c.prepareStatement(snippetSql)) {
 					for (Hit h : hits) {
@@ -316,6 +286,34 @@ final class CatalogSearch {
 	/// Whether the catalog built its full-text index, asked of the database
 	/// once per process.
 	private static volatile Boolean fullTextIndexed;
+
+	/// The catalog attributes of each conversation named, for judging access to it
+	/// without reading its manifest. A conversation not in the catalog maps to an
+	/// empty map.
+	static Map<String, Map<String, String>> attributes(String dataSource, List<String> conversations)
+			throws java.sql.SQLException {
+		Map<String, Map<String, String>> out = new java.util.HashMap<>();
+		if (conversations.isEmpty()) {
+			return out;
+		}
+		try (Connection c = ((DataSource) new InitialContext().lookup(dataSource)).getConnection();
+				PreparedStatement s = c.prepareStatement(
+						"SELECT NAME, VALUE FROM BLADE_CONVERSATION_ATTR WHERE CONVERSATION = ?")) {
+			for (String conversation : conversations) {
+				Map<String, String> a = new java.util.LinkedHashMap<>();
+				s.setString(1, conversation);
+				try (ResultSet rs = s.executeQuery()) {
+					while (rs.next()) {
+						a.put(rs.getString(1), rs.getString(2));
+					}
+				}
+				out.put(conversation, a);
+			}
+		} catch (javax.naming.NamingException e) {
+			throw new java.sql.SQLException("no data source " + dataSource, e);
+		}
+		return out;
+	}
 
 	static boolean fullText(String dataSource) {
 		Boolean known = fullTextIndexed;

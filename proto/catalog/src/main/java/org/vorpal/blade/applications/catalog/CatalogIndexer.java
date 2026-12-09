@@ -16,6 +16,7 @@ import javax.sql.DataSource;
 
 import org.vorpal.blade.framework.v3.events.CloudEvent;
 import org.vorpal.blade.framework.v3.events.EventSubscriber;
+import org.vorpal.blade.framework.v3.misheard.MisheardSuspect;
 import org.vorpal.blade.framework.v3.media.manifest.ConversationManifest;
 import org.vorpal.blade.framework.v3.media.manifest.ManifestArchive;
 import org.vorpal.blade.framework.v3.media.manifest.TranscriptArchive;
@@ -106,7 +107,9 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 				}
 			}
 		}
-		CatalogRecord record = CatalogRecord.of(manifest, utterances, key);
+		CatalogSettings settings = CatalogSubscription.settings();
+		CatalogRecord record = CatalogRecord.of(manifest, utterances, key,
+				settings == null ? MisheardSuspect.THRESHOLD : settings.getMisheardSuspectScore());
 		RecordingVerification.Verdict verdict = RecordingVerification.of(manifest, record.to, verificationPattern,
 				verificationMillis);
 		if (verdict != null) {
@@ -117,7 +120,7 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 	}
 
 	static void write(Connection c, CatalogRecord r) throws SQLException {
-		for (String table : new String[] { "BLADE_LABEL", "BLADE_PROTECTED", "BLADE_UTTERANCE", "BLADE_CONVERSATION_ATTR",
+		for (String table : new String[] { "BLADE_LABEL", "BLADE_MISHEARD_SUSPECT", "BLADE_PROTECTED", "BLADE_UTTERANCE", "BLADE_CONVERSATION_ATTR",
 				"BLADE_CONVERSATION" }) {
 			try (PreparedStatement d = c.prepareStatement("DELETE FROM " + table + " WHERE CONVERSATION = ?")) {
 				d.setString(1, r.conversation);
@@ -168,6 +171,22 @@ public class CatalogIndexer implements EventSubscriber.Handler {
 				p.setLong(6, line.endMillis);
 				p.setString(7, clip(line.text, 4000));
 				p.setString(8, clip(line.kinds, 200));
+				p.addBatch();
+			}
+			p.executeBatch();
+		}
+		try (PreparedStatement p = c.prepareStatement("INSERT INTO BLADE_MISHEARD_SUSPECT (CONVERSATION, TRANSCRIPT, "
+				+ "SEQUENCE, WORD, HEARD, LANGUAGE, START_MS, END_MS, SCORE) VALUES (?,?,?,?,?,?,?,?,?)")) {
+			for (CatalogRecord.Suspect s : r.suspects) {
+				p.setString(1, r.conversation);
+				p.setString(2, clip(s.transcript, 32));
+				p.setInt(3, s.sequence);
+				p.setInt(4, s.words.word);
+				p.setString(5, clip(s.words.heard, 200));
+				p.setString(6, clip(s.language, 16));
+				p.setLong(7, s.words.startMillis);
+				p.setLong(8, s.words.endMillis);
+				p.setDouble(9, Math.max(s.words.score, -99999.0));
 				p.addBatch();
 			}
 			p.executeBatch();

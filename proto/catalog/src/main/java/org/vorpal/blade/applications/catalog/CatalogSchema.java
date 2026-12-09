@@ -11,7 +11,7 @@ import org.vorpal.blade.framework.v3.jdbc.Dialect;
 
 /// The catalog's tables, and the one piece of them the catalog makes itself.
 ///
-/// Five tables, all keyed by conversation, all rebuildable from the archive:
+/// Six tables, all keyed by conversation, all rebuildable from the archive:
 ///
 /// | table                       | one row per                                   |
 /// |-----------------------------|-----------------------------------------------|
@@ -20,10 +20,11 @@ import org.vorpal.blade.framework.v3.jdbc.Dialect;
 /// | `BLADE_UTTERANCE`           | utterance, redacted text                      |
 /// | `BLADE_PROTECTED`           | protected value found, as a keyed hash        |
 /// | `BLADE_LABEL`               | category a classifier assigned, with evidence |
+/// | `BLADE_MISHEARD_SUSPECT`    | run of words the recognizer was unsure of     |
 ///
 /// The tables belong to the analytics schema
 /// (`services/analytics/sql/<Dialect>-database-schema.sql`, migration
-/// `003-call-catalog`), which `upgrade.sh` applies; the catalog only checks
+/// `003-call-catalog`; the suspects, `016-misheard`), which `upgrade.sh` applies; the catalog only checks
 /// they are there. The full-text index is the exception, because it is
 /// optional and a setting turns it on: Oracle Text on Oracle, a FULLTEXT index
 /// on MySQL. SQL Server's full-text search is a separate server component and

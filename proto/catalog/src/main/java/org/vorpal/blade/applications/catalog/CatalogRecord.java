@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.TreeMap;
 
 
+import org.vorpal.blade.framework.v3.misheard.MisheardSuspect;
 import org.vorpal.blade.framework.v3.media.manifest.ConversationManifest;
 import org.vorpal.blade.framework.v3.media.manifest.Redactor;
 import org.vorpal.blade.framework.v3.media.manifest.MediaGap;
@@ -50,6 +51,9 @@ public final class CatalogRecord {
 	public final Map<String, Integer> kinds;
 	public final List<Line> lines;
 	public final List<Protected> protectedValues;
+	/// Words the recognizer was unsure of, line by line, for the reviewers'
+	/// list of suspected misheard words.
+	public final List<Suspect> suspects;
 	public final String node;
 
 	/// One utterance as searched: the redacted rendition and the kinds in it.
@@ -73,6 +77,22 @@ public final class CatalogRecord {
 		}
 	}
 
+	/// A run of words the recognizer was unsure of in one line
+	/// ([MisheardSuspect]), with the line and the transcript's language.
+	public static final class Suspect {
+		public final String transcript;
+		public final int sequence;
+		public final String language;
+		public final MisheardSuspect words;
+
+		Suspect(String transcript, int sequence, String language, MisheardSuspect words) {
+			this.transcript = transcript;
+			this.sequence = sequence;
+			this.language = language;
+			this.words = words;
+		}
+	}
+
 	/// A protected value's kind and keyed hash. The value itself is not here.
 	public static final class Protected {
 		public final String kind;
@@ -84,7 +104,8 @@ public final class CatalogRecord {
 		}
 	}
 
-	private CatalogRecord(ConversationManifest m, Map<String, List<Utterance>> byTranscript, String key) {
+	private CatalogRecord(ConversationManifest m, Map<String, List<Utterance>> byTranscript, String key,
+			double unsure) {
 		this.conversation = m.getConversation();
 		this.call = m.getCall();
 		this.epochUtc = m.getEpochUtc();
@@ -117,6 +138,7 @@ public final class CatalogRecord {
 		Map<String, Integer> found = new TreeMap<>();
 		List<Line> text = new ArrayList<>();
 		List<Protected> hashes = new ArrayList<>();
+		List<Suspect> unsureWords = new ArrayList<>();
 		Set<String> seen = new LinkedHashSet<>();
 		int count = 0;
 		for (TranscriptRef ref : m.getTranscripts()) {
@@ -125,8 +147,14 @@ public final class CatalogRecord {
 				continue;
 			}
 			boolean redacted = ref.getRedaction() == TranscriptRef.Redaction.REDACTED;
+			// A tap given no language recognizes English.
+			String language = (ref.getLanguage() == null || ref.getLanguage().trim().isEmpty()) ? "en"
+					: ref.getLanguage().trim();
 			for (Utterance u : list) {
 				count++;
+				for (MisheardSuspect w : MisheardSuspect.find(u, unsure)) {
+					unsureWords.add(new Suspect(ref.getId(), u.getSequence(), language, w));
+				}
 				// What is searchable is what a reader without phi:unredact sees.
 				// A transcript the recorder never redacted has nothing withheld.
 				String line = (redacted && u.getRedacted() != null) ? u.getRedacted()
@@ -152,12 +180,20 @@ public final class CatalogRecord {
 		this.kinds = found;
 		this.lines = text;
 		this.protectedValues = hashes;
+		this.suspects = unsureWords;
 	}
 
 	/// The record for a committed conversation. `key` is the protected-value
 	/// key, or null or empty to store no hashes.
 	public static CatalogRecord of(ConversationManifest manifest, Map<String, List<Utterance>> utterances, String key) {
-		return new CatalogRecord(manifest, utterances == null ? new LinkedHashMap<>() : utterances, key);
+		return of(manifest, utterances, key, MisheardSuspect.THRESHOLD);
+	}
+
+	/// As [#of(ConversationManifest, Map, String)], a word scored below `unsure`
+	/// counting as one the recognizer was unsure of.
+	public static CatalogRecord of(ConversationManifest manifest, Map<String, List<Utterance>> utterances, String key,
+			double unsure) {
+		return new CatalogRecord(manifest, utterances == null ? new LinkedHashMap<>() : utterances, key, unsure);
 	}
 
 	/// See [Redactor#normalise].

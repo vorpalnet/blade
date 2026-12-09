@@ -1,5 +1,8 @@
 package org.vorpal.blade.applications.recordings;
 
+import org.vorpal.blade.framework.v3.misheard.Misheard;
+import org.vorpal.blade.framework.v3.misheard.MisheardList;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,9 +22,10 @@ import org.vorpal.blade.framework.v3.media.manifest.WordTime;
 /// engine and model that produced it, and where the text was corrected toward
 /// an expected name, both the correction and what was heard.
 ///
-/// The administrator's misheard-word list ([Misheard]) is applied here, on the
-/// way out: a line's `text` reads corrected, its timed words stay as heard, and
-/// `misheard` names the words each entry replaced, so the page can show both.
+/// The media server applies the misheard-word list as it recognizes a line
+/// (`framework.v3.misheard`): the stored `text` reads corrected, the timed words
+/// stay as heard, and `misheard` names the words each entry replaced, so the page
+/// can show both ([#noted]).
 ///
 /// ## The recording id and the conversation id differ in case
 ///
@@ -63,12 +67,6 @@ final class TranscriptView {
 	/// has nothing to withhold and is rendered as stored either way.
 	static Map<String, Object> of(ConversationManifest manifest, Map<String, List<Utterance>> utterancesByTranscript,
 			boolean verbatim) {
-		return of(manifest, utterancesByTranscript, verbatim, List.of());
-	}
-
-	/// The response body with the misheard-word list applied to every line.
-	static Map<String, Object> of(ConversationManifest manifest, Map<String, List<Utterance>> utterancesByTranscript,
-			boolean verbatim, List<Misheard> misheard) {
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("conversation", manifest.getConversation());
 		body.put("call", manifest.getCall());
@@ -110,7 +108,7 @@ final class TranscriptView {
 				List<Utterance> ordered = new ArrayList<>(utterances);
 				ordered.sort((a, b) -> Long.compare(a.getStartMillis(), b.getStartMillis()));
 				for (Utterance u : ordered) {
-					lines.add(reread(withhold ? redactedLine(u) : line(u), misheard));
+					lines.add(noted(withhold ? redactedLine(u) : line(u), u));
 				}
 			}
 			t.put("utterances", lines);
@@ -120,23 +118,26 @@ final class TranscriptView {
 		return body;
 	}
 
-	/// A line with the misheard-word list applied: its text as it should read, and
-	/// which of its timed words each entry replaced.
+	/// A line with the words the media server replaced from the misheard-word list
+	/// marked: the text already reads corrected, while the timed words are the
+	/// recognizer's, so each replacement noted in the recognizer's result
+	/// (`misheard`: heard, reads) is found among them for the page to show.
 	@SuppressWarnings("unchecked")
-	static Map<String, Object> reread(Map<String, Object> line, List<Misheard> misheard) {
-		if (misheard == null || misheard.isEmpty()) {
+	static Map<String, Object> noted(Map<String, Object> line, Utterance u) {
+		JsonNode notes = (u.getWords() == null) ? null : u.getWords().path("misheard");
+		if (notes == null || !notes.isArray() || notes.size() == 0) {
 			return line;
 		}
-		Object text = line.get("text");
-		if (text != null) {
-			line.put("text", Misheard.apply(misheard, text.toString()));
+		List<Misheard> replaced = new ArrayList<>();
+		for (JsonNode n : notes) {
+			replaced.add(new Misheard(n.path("heard").asText(), n.path("reads").asText()));
 		}
 		List<String> words = new ArrayList<>();
 		for (Map<String, Object> w : (List<Map<String, Object>>) line.getOrDefault("words", List.of())) {
 			words.add(String.valueOf(w.get("text")));
 		}
 		List<Map<String, Object>> hits = new ArrayList<>();
-		for (Misheard.Hit h : Misheard.find(misheard, words)) {
+		for (MisheardList.Hit h : new MisheardList(replaced).find(words)) {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("firstWord", h.first);
 			m.put("lastWord", h.last);

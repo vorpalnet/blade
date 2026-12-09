@@ -48,10 +48,13 @@ public class MyEvaluationsAPI {
 				Map<String, Object> m = new LinkedHashMap<>();
 				m.put("id", e.id);
 				m.put("recording", CatalogSearch.recordingIdOf(e.conversation));
+				m.put("conversation", e.conversation);
 				m.put("form", e.formName);
 				m.put("score", e.score);
 				m.put("state", e.state);
 				m.put("submitted", e.submitted == null ? null : e.submitted.toString());
+				m.put("coaching", e.coaching);
+				m.put("acknowledged", e.acknowledged == null ? null : e.acknowledged.toString());
 				out.add(m);
 				if (e.score != null) {
 					total += e.score;

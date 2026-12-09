@@ -26,10 +26,12 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 
 	private AccessPolicy access = new AccessPolicy();
 	private String catalogDataSource = "jdbc/BladeAnalytics";
+	private int misheardVotes = 3;
+	private int misheardReviewers = 2;
+	private int misheardSuspectCalls = 2;
 	private String protectedValueKey = "";
 	private String summaryUrl = "";
 	private int summarySlot = -1;
-	private java.util.List<Misheard> misheard = new java.util.ArrayList<>();
 	private java.util.List<EvaluationForm> forms = new java.util.ArrayList<>();
 
 	@JsonPropertyDescription("Who may see, hear, export or unredact recordings. An ordered list; the first rule that is about this caller, about this recording, and grants the permission asked for decides. An empty list refuses everything; leaving access out keeps these rules, and access set to null leaves it to the WebLogic administrators.")
@@ -45,6 +47,37 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 
 	public void setCatalogDataSource(String catalogDataSource) {
 		this.catalogDataSource = catalogDataSource;
+	}
+
+	@JsonPropertyDescription("Reviewers' marks of the same misheard words, all reading the same, that put the "
+			+ "entry on the misheard list by themselves. Default 3.")
+	public int getMisheardVotes() {
+		return misheardVotes;
+	}
+
+	public void setMisheardVotes(int misheardVotes) {
+		this.misheardVotes = misheardVotes;
+	}
+
+	@JsonPropertyDescription("Different reviewers among those marks. Never fewer than 2, whatever is set: one person "
+			+ "marking the same words on many calls is one opinion. Default 2.")
+	public int getMisheardReviewers() {
+		return misheardReviewers;
+	}
+
+	public void setMisheardReviewers(int misheardReviewers) {
+		this.misheardReviewers = misheardReviewers;
+	}
+
+	@JsonPropertyDescription("The calls the recognizer must have been unsure of the same words on before reviewers "
+			+ "are asked whether they are misheard. One call is a cough or an accent; the same words on several calls "
+			+ "is a word the recognizer gets wrong. Counted among the calls the reviewer may read. Default 2.")
+	public int getMisheardSuspectCalls() {
+		return misheardSuspectCalls;
+	}
+
+	public void setMisheardSuspectCalls(int misheardSuspectCalls) {
+		this.misheardSuspectCalls = Math.max(1, misheardSuspectCalls);
 	}
 
 	@JsonPropertyDescription("The same secret key blade-catalog uses to hash protected values. A search for a member "
@@ -80,17 +113,6 @@ public class RecordingsSettings extends Configuration implements Serializable, o
 
 	public void setSummarySlot(int summarySlot) {
 		this.summarySlot = summarySlot;
-	}
-
-	@JsonPropertyDescription("Words the recognizer gets wrong on every call, and how they should read: who mira for "
-			+ "Humira. Applied when a transcript is read and to its summary, never to the record, so a change here "
-			+ "reaches every call at once. A search for the reading also finds what was heard.")
-	public java.util.List<Misheard> getMisheard() {
-		return misheard;
-	}
-
-	public void setMisheard(java.util.List<Misheard> misheard) {
-		this.misheard = (misheard == null) ? new java.util.ArrayList<>() : misheard;
 	}
 
 	@JsonPropertyDescription("Quality forms evaluators score calls against: sections of weighted questions. An "

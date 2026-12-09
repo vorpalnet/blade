@@ -117,7 +117,7 @@ public class SummaryAPI {
 					utterances.put(ref.getId(), transcripts.read(conversation, ref.getId()));
 				}
 			}
-			String text = transcript(TranscriptView.of(manifest, utterances, false, RecordingsAPI.misheard()));
+			String text = transcript(TranscriptView.of(manifest, utterances, false));
 			if (text.isEmpty()) {
 				Map<String, Object> body = new LinkedHashMap<>();
 				body.put("summary", "");

@@ -86,6 +86,105 @@ final class Evaluations {
 		}
 	}
 
+	/// The team's quality over a period, from submitted scores (calibration left out
+	/// by the caller): for each agent, how many calls were scored, the average and
+	/// the lowest, how many failed a fatal question, were appealed, and were
+	/// acknowledged; for each question, how often it was answered and the share of
+	/// its weight earned on average, so the questions a team misses stand out; and
+	/// the average week by week, so a trend shows. Weeks start on Monday, UTC.
+	static Map<String, Object> report(List<EvaluationStore.Evaluation> scored) {
+		Map<String, Map<String, Object>> agents = new java.util.TreeMap<>();
+		Map<String, double[]> agentSums = new HashMap<>();
+		Map<String, Map<String, Object>> questions = new LinkedHashMap<>();
+		Map<String, double[]> questionSums = new HashMap<>();
+		Map<String, double[]> weeks = new java.util.TreeMap<>();
+		for (EvaluationStore.Evaluation e : scored) {
+			String agent = (e.agent == null) ? "" : e.agent;
+			Map<String, Object> a = agents.computeIfAbsent(agent, k -> {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("agent", k.isEmpty() ? null : k);
+				m.put("scored", 0);
+				m.put("average", null);
+				m.put("lowest", null);
+				m.put("failedFatal", 0);
+				m.put("appealed", 0);
+				m.put("acknowledged", 0);
+				return m;
+			});
+			a.merge("scored", 1, (x, y) -> (Integer) x + (Integer) y);
+			if (e.appeal != null) {
+				a.merge("appealed", 1, (x, y) -> (Integer) x + (Integer) y);
+			}
+			if (e.acknowledged != null) {
+				a.merge("acknowledged", 1, (x, y) -> (Integer) x + (Integer) y);
+			}
+			if (e.form != null && score(e.form, e.answers).failedFatal) {
+				a.merge("failedFatal", 1, (x, y) -> (Integer) x + (Integer) y);
+			}
+			if (e.score != null) {
+				double[] sum = agentSums.computeIfAbsent(agent, k -> new double[2]);
+				sum[0] += e.score;
+				sum[1]++;
+				a.put("average", Math.round(10.0 * sum[0] / sum[1]) / 10.0);
+				Double low = (Double) a.get("lowest");
+				a.put("lowest", (low == null) ? e.score : Math.min(low, e.score));
+				if (e.submitted != null) {
+					String week = e.submitted.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+							.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString();
+					double[] w = weeks.computeIfAbsent(week, k -> new double[2]);
+					w[0] += e.score;
+					w[1]++;
+				}
+			}
+			if (e.form == null) {
+				continue;
+			}
+			for (EvaluationForm.Question q : e.form.questions()) {
+				String key = e.formName + "\u0000" + q.getId();
+				Map<String, Object> m = questions.computeIfAbsent(key, k -> {
+					Map<String, Object> n = new LinkedHashMap<>();
+					n.put("form", e.formName);
+					n.put("question", q.getId());
+					n.put("text", q.getText());
+					n.put("answered", 0);
+					n.put("missed", 0);
+					n.put("earned", null);
+					return n;
+				});
+				Double share = share(q, (e.answers == null) ? null : e.answers.path(q.getId()).path("answer"));
+				if (share == null) {
+					continue;
+				}
+				m.merge("answered", 1, (x, y) -> (Integer) x + (Integer) y);
+				if (share == 0.0) {
+					m.merge("missed", 1, (x, y) -> (Integer) x + (Integer) y);
+				}
+				double[] sum = questionSums.computeIfAbsent(key, k -> new double[2]);
+				sum[0] += share;
+				sum[1]++;
+				m.put("earned", Math.round(1000.0 * sum[0] / sum[1]) / 10.0);
+			}
+		}
+		List<Map<String, Object>> byWeek = new ArrayList<>();
+		for (Map.Entry<String, double[]> w : weeks.entrySet()) {
+			Map<String, Object> m = new LinkedHashMap<>();
+			m.put("week", w.getKey());
+			m.put("scored", (int) w.getValue()[1]);
+			m.put("average", Math.round(10.0 * w.getValue()[0] / w.getValue()[1]) / 10.0);
+			byWeek.add(m);
+		}
+		List<Map<String, Object>> byQuestion = new ArrayList<>(questions.values());
+		// The questions earned least come first: they are where coaching goes.
+		byQuestion.sort((x, y) -> Double.compare(x.get("earned") == null ? 101 : (Double) x.get("earned"),
+				y.get("earned") == null ? 101 : (Double) y.get("earned")));
+		Map<String, Object> out = new LinkedHashMap<>();
+		out.put("scored", scored.size());
+		out.put("agents", new ArrayList<>(agents.values()));
+		out.put("questions", byQuestion);
+		out.put("weeks", byWeek);
+		return out;
+	}
+
 	/// One calibration session on one call: the submitted scores of each evaluator,
 	/// how far apart they are, and for each question how many gave the most common
 	/// answer. Agreement is what calibration is for: a question evaluators answer

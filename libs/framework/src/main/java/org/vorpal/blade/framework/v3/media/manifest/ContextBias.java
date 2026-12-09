@@ -50,6 +50,13 @@ public final class ContextBias {
 			+ "three five six seven eight nine ten zero oh hundred thousand yes yeah okay ok right please thanks thank hello hi "
 			+ "car card cars phone number account member id name last week next this that here there").split(" ")));
 
+	/// Whether `word`, lower case, is one of the everyday words no correction may
+	/// turn into a name. The misheard-word votes use it too: everyday words do not
+	/// publish themselves ([org.vorpal.blade.framework.v3.misheard.MisheardTally]).
+	public static boolean isCommonWord(String word) {
+		return word != null && COMMON.contains(word.toLowerCase(Locale.ROOT));
+	}
+
 	private final List<Hint> hints = new ArrayList<>();
 
 	private ContextBias(Collection<String> phrases) {

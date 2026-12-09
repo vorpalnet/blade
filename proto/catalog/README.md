@@ -31,7 +31,9 @@ On start it can also re-index the last few days straight from the archive
   engines and the AdminServer (the review application reads the same tables
   from the AdminServer). Oracle, MySQL and SQL Server all work. Its tables,
   `BLADE_CONVERSATION`, `BLADE_CONVERSATION_ATTR`, `BLADE_UTTERANCE`,
-  `BLADE_PROTECTED` and `BLADE_LABEL`, are part of the analytics schema, so
+  `BLADE_PROTECTED`, `BLADE_LABEL` and `BLADE_MISHEARD_SUSPECT` (words the
+  recognizer was unsure of, for the reviewers' suspected misheard words), are
+  part of the analytics schema, so
   `./upgrade.sh <env>` makes them. The catalog itself makes only the optional
   full-text index.
 - **Events turned on** in its configuration, `blade-catalog.json`.
@@ -49,6 +51,7 @@ Edited in the Configurator under `blade-catalog`:
 | `fullText` | index utterance text for word search: Oracle Text on Oracle, FULLTEXT on MySQL; SQL Server searches by scan |
 | `protectedValueKey` | key for the hash of each protected value the redactor found (card, member id, phone), so a reviewer with the right permission can search for an exact value the catalog never stores; empty turns it off |
 | `rebuildDays` | on start, re-index this many days from the archive, in the background |
+| `misheardSuspectScore` | a word the recognizer scored below this (natural log of its probability, default -0.7) counts as unsure, for the suspected misheard words |
 
 ## Status
 

@@ -17,6 +17,7 @@ public class CatalogSettings extends Configuration implements Serializable {
 	private int rebuildDays = 0;
 	private String verificationPattern = "";
 	private long verificationMillis = 20_000L;
+	private double misheardSuspectScore = org.vorpal.blade.framework.v3.misheard.MisheardSuspect.THRESHOLD;
 
 	@JsonPropertyDescription("JNDI name of the datasource the catalog writes to. The review application reads the same "
 			+ "tables through the same name, so the datasource must be targeted at the admin server as well as the "
@@ -82,5 +83,17 @@ public class CatalogSettings extends Configuration implements Serializable {
 
 	public void setVerificationMillis(long verificationMillis) {
 		this.verificationMillis = Math.max(0L, verificationMillis);
+	}
+
+	@JsonPropertyDescription("A word the recognizer scored below this is one it was unsure of, and goes on the "
+			+ "reviewers' list of suspected misheard words once it is unsure on enough calls. The score is the natural "
+			+ "log of the recognizer's probability for the word's least likely piece: -0.7 is about one chance in two. "
+			+ "Lower finds fewer suspects.")
+	public double getMisheardSuspectScore() {
+		return misheardSuspectScore;
+	}
+
+	public void setMisheardSuspectScore(double misheardSuspectScore) {
+		this.misheardSuspectScore = Math.min(0.0, misheardSuspectScore);
 	}
 }
