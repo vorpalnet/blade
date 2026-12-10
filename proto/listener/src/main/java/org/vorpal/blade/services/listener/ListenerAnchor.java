@@ -176,7 +176,7 @@ public class ListenerAnchor extends MediaCallflow {
 			final NetworkConnection fresh = anchor.ms.createNetworkConnection(NetworkConnection.BASIC);
 			final NetworkConnection old = callerMoved ? anchor.caller : anchor.callee;
 			join(fresh, Joinable.Direction.DUPLEX, anchor.mixer);
-			offer(fresh, newOffer, negotiated -> {
+			processOffer(fresh, newOffer, negotiated -> {
 				if (callerMoved) {
 					anchor.caller = fresh;
 				} else {
@@ -296,7 +296,7 @@ public class ListenerAnchor extends MediaCallflow {
 			return;
 		}
 
-		offer(anchor.caller, callerOffer, callerAnswer -> {
+		processOffer(anchor.caller, callerOffer, callerAnswer -> {
 			anchor.answerForCaller = callerAnswer.getMediaServerSdp();
 			generateOffer(anchor.callee, calleeOffer -> onCalleeOffer.accept(calleeOffer.getMediaServerSdp()));
 		});

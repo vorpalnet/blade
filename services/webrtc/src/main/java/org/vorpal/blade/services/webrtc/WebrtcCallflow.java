@@ -32,19 +32,23 @@ public abstract class WebrtcCallflow extends MediaCallflow {
 	/// Forward every digit the browser presses to the far end for the rest of the call, as a SIP
 	/// `INFO`.
 	///
-	/// **Repeating, not one-shot.** Digits recur — a caller keying an account number sends a dozen —
+	/// **Repeating, not one-shot.** Digits recur (a caller keying an account number sends a dozen),
 	/// and re-arming after each would leave a window in which one is dropped. [BrowserSignals] names
 	/// this exact case.
 	///
-	/// Signaling-plane by necessity: no JSR-309 driver behind this framework implements tone
-	/// generation, so there is no media-plane alternative. That is also why it works identically on
-	/// both media paths — a relayed call has no media session to inject into and never will, its
-	/// audio being encrypted end to end, and the INFO rides the dialog either way.
+	/// Signaling-plane because it has to work on both media paths: a relayed call has no media
+	/// session to inject a tone into, its audio being encrypted end to end, and the INFO rides the
+	/// dialog either way. A far end that refuses INFO digits is logged; the browser keeps the call.
 	protected void expectDtmf(SipApplicationSession app, SipSession dialog) {
 		BrowserSignals.expectRepeating(app, SignalProtocol.CALL_DTMF, event -> {
 			String digit = SignalProtocol.field(event, "digit");
 			if (digit != null) {
-				sendInfoDtmf(dialog, digit, DTMF_DURATION_MS);
+				sendInfoDtmf(dialog, digit, DTMF_DURATION_MS, response -> {
+					if (response.getStatus() >= 300) {
+						sipLogger.warning(response, "webrtc: far end refused DTMF '" + digit + "': "
+								+ response.getStatus() + " " + response.getReasonPhrase());
+					}
+				});
 			}
 		});
 	}
@@ -82,18 +86,43 @@ public abstract class WebrtcCallflow extends MediaCallflow {
 			NetworkConnection networkLeg) throws Exception {
 
 		expectReoffer(app, reinvite.getSession(), aor, callId, networkLeg);
-		byte[] reoffer = rawContent(reinvite);
+		byte[] reoffer = sdpOf(reinvite);
 
 		if (networkLeg != null) {
 			// Anchored: this belongs to the network dialog alone. The browser's dialog is untouched, so it
 			// is not told and does not re-key — the point of anchoring is that the two negotiations
 			// are independent of each other.
 			if (reoffer == null) {
-				answerWithLateMedia(reinvite, networkLeg, negotiated -> {
-					// Nothing further; the dialog is as the media server just set it.
+				// No SDP: the media server offers in the 200 OK, and the answer comes back in the ACK.
+				generateOffer(networkLeg, offered -> {
+					if (!offered.isSuccessful()) {
+						sipLogger.warning(reinvite, "webrtc: the media server made no offer for the re-INVITE: "
+								+ offered.getErrorText());
+						sendResponse(reinvite.createResponse(500, "Server Internal Error"));
+						return;
+					}
+					SipServletResponse ok = reinvite.createResponse(200);
+					ok.setContent(offered.getMediaServerSdp(), SDP_TYPE);
+					sendResponse(ok, ack -> {
+						byte[] answer = sdpOf(ack);
+						if (answer != null) {
+							processAnswer(networkLeg, answer, processed -> {
+								if (!processed.isSuccessful()) {
+									sipLogger.warning(ack, "webrtc: the media server refused the answer in the ACK: "
+											+ processed.getErrorText());
+								}
+							});
+						}
+					});
 				});
 			} else {
-				offer(networkLeg, reoffer, answerEvent -> {
+				processOffer(networkLeg, reoffer, answerEvent -> {
+					if (!answerEvent.isSuccessful()) {
+						sipLogger.warning(reinvite, "webrtc: the media server refused the re-INVITE's offer: "
+								+ answerEvent.getErrorText());
+						sendResponse(reinvite.createResponse(488, "Not Acceptable Here"));
+						return;
+					}
 					SipServletResponse ok = reinvite.createResponse(200);
 					ok.setContent(answerEvent.getMediaServerSdp(), SDP_TYPE);
 					sendResponse(ok);

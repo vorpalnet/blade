@@ -172,7 +172,7 @@ public class PlayerServlet extends AsyncSipServlet {
 		case "CANCEL":
 			return new PlayerBye();
 		case "INFO":
-			return new PlayerInfo(); // DTMF-over-INFO into an active prompt() collect
+			return new PlayerInfo(); // DTMF-over-INFO into an active receiveSignals() collect
 		default:
 			return null; // ACK and everything else: nothing to do
 		}

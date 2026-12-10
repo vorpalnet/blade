@@ -119,7 +119,7 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 		NetworkConnection networkLeg = media.createNetworkConnection(MediaConfigs.RTP);
 
 		// Answer the browser now so its audio reaches the media server during alerting.
-		offer(browserLeg, browserOffer.getBytes(StandardCharsets.UTF_8), browserAnswer -> {
+		processOffer(browserLeg, browserOffer.getBytes(StandardCharsets.UTF_8), browserAnswer -> {
 			join(browserLeg, Joinable.Direction.DUPLEX, networkLeg);
 			BrowserRegistry.deliver(aor, SignalProtocol.event(SignalProtocol.CALL_PROGRESS, callId,
 					SignalProtocol.data()
@@ -199,7 +199,8 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 
 	/// The far end responded to a pass-through offer: forward its SDP verbatim and keep the
 	/// browser's picture of the call current.
-	private void onPassThroughResponse(SipServletResponse response, String aor, String callId) {
+	private void onPassThroughResponse(SipServletResponse response, String aor, String callId)
+			throws java.io.IOException {
 		SipApplicationSession app = response.getApplicationSession();
 		int status = response.getStatus();
 
@@ -234,7 +235,7 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 		// or forging SDP cannot fix an endpoint that did not do the handshake; only enabling
 		// SRTP/ICE on it, or anchoring on a media server, can. Say that, hang up, and leave the
 		// diagnosis in both the log and the browser instead of a silent dead call.
-		byte[] content = rawContent(response);
+		byte[] content = sdpOf(response);
 		if (content != null && !InboundToBrowser.isWebrtcOffer(content)) {
 			sipLogger.warning("webrtc: " + callId + " answered without DTLS (no a=fingerprint) — "
 					+ "tearing down; enable SRTP/ICE on the far endpoint or install a media server to interwork");
@@ -267,7 +268,8 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 						Boolean.TRUE.equals(app.getAttribute(ANSWER_FORWARDED)))));
 	}
 
-	private ObjectNode progressData(SipServletResponse response, SipApplicationSession app, int status) {
+	private ObjectNode progressData(SipServletResponse response, SipApplicationSession app, int status)
+			throws java.io.IOException {
 		ObjectNode data = SignalProtocol.data().put("status", status == 180 ? "ringing" : "progress");
 		String answer = firstAnswer(response, app);
 		if (answer != null) {
@@ -280,8 +282,8 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 	/// is not a WebRTC answer — handing the browser a fingerprint-less SDP would make its
 	/// `setRemoteDescription` throw, which is a worse failure report than the teardown the 200
 	/// path produces.
-	private String firstAnswer(SipServletResponse response, SipApplicationSession app) {
-		byte[] content = rawContent(response);
+	private String firstAnswer(SipServletResponse response, SipApplicationSession app) throws java.io.IOException {
+		byte[] content = sdpOf(response);
 		if (content == null || Boolean.TRUE.equals(app.getAttribute(ANSWER_FORWARDED))
 				|| !InboundToBrowser.isWebrtcOffer(content)) {
 			return null;
@@ -324,7 +326,7 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 
 	/// The far end responded: ring, answer, or refuse.
 	private void onNetworkResponse(SipServletResponse response, NetworkConnection networkLeg, String aor,
-			String callId) throws MsControlException {
+			String callId) throws MsControlException, java.io.IOException {
 
 		SipApplicationSession app = response.getApplicationSession();
 		int status = response.getStatus();
@@ -332,7 +334,7 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 		if (status < 200) {
 			// 180/183. Any SDP here is early media and belongs to the network dialog only; the browser
 			// is already negotiated and hears whatever the media server relays.
-			byte[] early = rawContent(response);
+			byte[] early = sdpOf(response);
 			if (early != null && firstNetworkAnswer(app)) {
 				processAnswer(networkLeg, early, done -> {
 					// nothing further; the media path is now open for ringback
@@ -353,7 +355,7 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 		}
 
 		// 200 OK: the call is answered. Applying the answer and acknowledging it come next.
-		byte[] answer = rawContent(response);
+		byte[] answer = sdpOf(response);
 		CallEvents.answered(response, CallEvents.OUTBOUND);
 		BrowserRegistry.deliver(aor,
 				SignalProtocol.event(SignalProtocol.CALL_ESTABLISHED, callId, SignalProtocol.data()));

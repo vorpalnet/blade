@@ -200,7 +200,7 @@ public class ListenerRehome extends MediaCallflow {
 			return;
 		}
 		NetworkConnection leg = (i == 0) ? anchor.caller : anchor.callee;
-		offer(leg, response.getRawContent(), answered -> {
+		processOffer(leg, response.getRawContent(), answered -> {
 			ack.setContent(answered.getMediaServerSdp(), "application/sdp");
 			ack.send();
 			if (i == 0) {
@@ -227,7 +227,7 @@ public class ListenerRehome extends MediaCallflow {
 			return;
 		}
 		ListenerAnchor.Party party = anchor.parties.get(anchor.streams.get(i));
-		offer(party.leg, offer.streamOffer(i).getBytes(StandardCharsets.UTF_8), answered -> {
+		processOffer(party.leg, offer.streamOffer(i).getBytes(StandardCharsets.UTF_8), answered -> {
 			answers.add(new String(answered.getMediaServerSdp(), StandardCharsets.UTF_8));
 			negotiate(appId, ack, offer, i + 1, answers);
 		});

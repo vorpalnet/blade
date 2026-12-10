@@ -12,6 +12,7 @@ import java.util.List;
 import javax.media.mscontrol.EventType;
 import javax.media.mscontrol.MediaErr;
 import javax.media.mscontrol.MediaEvent;
+import javax.media.mscontrol.mediagroup.PlayerEvent;
 import javax.media.mscontrol.mediagroup.RecorderEvent;
 import javax.media.mscontrol.mediagroup.signals.SignalDetectorEvent;
 import javax.media.mscontrol.resource.AllocationEvent;
@@ -35,11 +36,16 @@ class MediaCallflowOutOfBandTest {
 		MediaCallflow.setMediaLostListener(null);
 	}
 
+	/// Queue a collect the way `prompt` does.
+	private static void queueCollect(DetachedApplicationSession app, int digits, Callback<SignalDetectorEvent> onDigits) {
+		List<MediaCallflow.Pending> queue = MediaCallflow.queue(app, COLLECT_KEY);
+		queue.add(new MediaCallflow.Pending(onDigits, digits));
+		app.setAttribute(COLLECT_KEY, queue);
+	}
+
 	private static DetachedApplicationSession pendingCollect(int digits, String[] got) {
 		DetachedApplicationSession app = new DetachedApplicationSession("t");
-		Callback<SignalDetectorEvent> onDigits = event -> got[0] = event.getSignalString();
-		app.setAttribute(COLLECT_KEY, onDigits);
-		app.setAttribute(COLLECT_KEY + ".wanted", digits);
+		queueCollect(app, digits, event -> got[0] = event.getSignalString());
 		return app;
 	}
 
@@ -50,13 +56,12 @@ class MediaCallflowOutOfBandTest {
 
 		assertTrue(MediaCallflow.deliverDtmf(app, "12"));
 		assertNull(got[0], "not complete until the 4th digit");
-		assertEquals("12", app.getAttribute(COLLECT_KEY + ".heard"), "the digits so far ride the app session");
+		assertEquals("12", MediaCallflow.queue(app, COLLECT_KEY).get(0).heard,
+				"the digits so far ride the app session");
 
 		assertTrue(MediaCallflow.deliverDtmf(app, "34"));
 		assertEquals("1234", got[0]);
 		assertNull(app.getAttribute(COLLECT_KEY), "one-shot, like a response callback");
-		assertNull(app.getAttribute(COLLECT_KEY + ".wanted"));
-		assertNull(app.getAttribute(COLLECT_KEY + ".heard"));
 
 		assertFalse(MediaCallflow.deliverDtmf(app, "5"), "nothing collecting any more");
 	}
@@ -81,15 +86,53 @@ class MediaCallflowOutOfBandTest {
 	void theCompletionLooksLikeTheDetectorsOwn() {
 		SignalDetectorEvent[] got = new SignalDetectorEvent[1];
 		DetachedApplicationSession app = new DetachedApplicationSession("t");
-		Callback<SignalDetectorEvent> onDigits = event -> got[0] = event;
-		app.setAttribute(COLLECT_KEY, onDigits);
-		app.setAttribute(COLLECT_KEY + ".wanted", 1);
+		queueCollect(app, 1, event -> got[0] = event);
 
 		MediaCallflow.deliverDtmf(app, "7");
 
 		assertEquals(SignalDetectorEvent.RECEIVE_SIGNALS_COMPLETED, got[0].getEventType());
 		assertTrue(got[0].isSuccessful());
 		assertEquals(MediaEvent.NO_ERROR, got[0].getError());
+	}
+
+	@Test
+	void eachCollectTakesItsOwnDigitsInOrder() {
+		List<String> got = new ArrayList<>();
+		DetachedApplicationSession app = new DetachedApplicationSession("t");
+		queueCollect(app, 2, event -> got.add("first " + event.getSignalString()));
+		queueCollect(app, 1, event -> got.add("second " + event.getSignalString()));
+
+		MediaCallflow.deliverDtmf(app, "12");
+		assertEquals(List.of("first 12"), got, "the older collect completes first, and alone");
+		MediaCallflow.deliverDtmf(app, "3");
+		assertEquals(List.of("first 12", "second 3"), got);
+		assertNull(app.getAttribute(COLLECT_KEY));
+	}
+
+	@Test
+	void pendingContinuationsLeaveOldestFirst() {
+		DetachedApplicationSession app = new DetachedApplicationSession("t");
+		String key = "org.vorpal.blade.v3.media.cb.media:session:x:PLAY";
+		Callback<Object> first = event -> { };
+		Callback<Object> second = event -> { };
+		List<MediaCallflow.Pending> queue = MediaCallflow.queue(app, key);
+		queue.add(new MediaCallflow.Pending(first, 0));
+		queue.add(new MediaCallflow.Pending(second, 0));
+		app.setAttribute(key, queue);
+
+		assertTrue(MediaCallflow.dequeue(app, key).callback == first, "the old play's end is the old play's");
+		assertTrue(MediaCallflow.dequeue(app, key).callback == second);
+		assertNull(MediaCallflow.dequeue(app, key));
+		assertNull(app.getAttribute(key), "an empty queue leaves nothing on the session");
+	}
+
+	@Test
+	void aContinuationStoredBeforeTheQueueStillRuns() {
+		DetachedApplicationSession app = new DetachedApplicationSession("t");
+		Callback<Object> stored = event -> { };
+		app.setAttribute(COLLECT_KEY, stored); // what a node on the old framework replicated
+
+		assertTrue(MediaCallflow.dequeue(app, COLLECT_KEY).callback == stored);
 	}
 
 	@Test
@@ -121,6 +164,15 @@ class MediaCallflowOutOfBandTest {
 		assertTrue(MediaCallflow.isProgress(event(RecorderEvent.PAUSED)));
 		assertTrue(MediaCallflow.isProgress(event(RecorderEvent.RESUMED)));
 		assertTrue(MediaCallflow.isProgress(event(SignalDetectorEvent.SIGNAL_DETECTED)));
+		assertTrue(MediaCallflow.isProgress(event(PlayerEvent.PAUSED)));
+		assertTrue(MediaCallflow.isProgress(event(PlayerEvent.RESUMED)));
+		assertTrue(MediaCallflow.isProgress(event(PlayerEvent.SPEED_CHANGED)));
+		assertTrue(MediaCallflow.isProgress(event(PlayerEvent.VOLUME_CHANGED)));
+		assertTrue(MediaCallflow.isProgress(event(SignalDetectorEvent.FLUSH_BUFFER_COMPLETED)),
+				"a flush is not the end of the collect");
+		assertTrue(MediaCallflow.isProgress(event(SignalDetectorEvent.OVERFLOWED)));
+		assertTrue(MediaCallflow.isProgress(event(SignalDetectorEvent.PATTERN_MATCHED[3])));
+		assertFalse(MediaCallflow.isProgress(event(PlayerEvent.PLAY_COMPLETED)));
 		assertFalse(MediaCallflow.isProgress(event(RecorderEvent.RECORD_COMPLETED)));
 		assertFalse(MediaCallflow.isProgress(event(SignalDetectorEvent.RECEIVE_SIGNALS_COMPLETED)));
 	}

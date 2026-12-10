@@ -114,7 +114,7 @@ public class SiprecSession extends ListenerAnchor {
 		if (party == null) {
 			return;
 		}
-		offer(party.leg, offer.streamOffer(i).getBytes(StandardCharsets.UTF_8), answered -> {
+		processOffer(party.leg, offer.streamOffer(i).getBytes(StandardCharsets.UTF_8), answered -> {
 			answers.add(new String(answered.getMediaServerSdp(), StandardCharsets.UTF_8));
 			if (i + 1 < legs.size()) {
 				negotiate(invite, offer, legs, i + 1, answers);

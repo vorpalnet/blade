@@ -39,7 +39,7 @@ import org.vorpal.blade.framework.v3.media.MediaConfigs;
 ///
 /// - **INVITE with SDP** — the media server answers it, and that answer goes in the `200 OK`.
 /// - **INVITE with no SDP** — late media. The media server offers in the `200 OK` and the caller's
-///   answer arrives in the `ACK`: [MediaCallflow#answerWithLateMedia]. This is the case the prior
+///   answer arrives in the `ACK`: [MediaCallflow#generateOffer], then [MediaCallflow#processAnswer]. This is the case the prior
 ///   art dropped; its published default script forwarded an empty message and engaged no media.
 ///   Late media cannot pass through — there is no offer to forward — so it always anchors.
 ///
@@ -55,7 +55,20 @@ public class InboundToBrowser extends WebrtcCallflow {
 
 	@Override
 	public void process(SipServletRequest invite) {
-		byte[] content = rawContent(invite);
+		byte[] content;
+		try {
+			content = sdpOf(invite);
+		} catch (java.io.IOException e) {
+			// An offer that cannot be read is not late media: taking it as one would answer a caller
+			// who did offer with an offer of our own.
+			sipLogger.severe(invite, "webrtc: unreadable INVITE body: " + e.getMessage());
+			try {
+				sendResponse(invite.createResponse(400, "Unreadable Body"));
+			} catch (Exception ignore) {
+				// The caller is already gone; nothing left to tell.
+			}
+			return;
+		}
 		if (content != null && isWebrtcOffer(content)) {
 			try {
 				passThroughAndRing(invite, content);
@@ -207,11 +220,11 @@ public class InboundToBrowser extends WebrtcCallflow {
 		NetworkConnection browserLeg = media.createNetworkConnection(MediaConfigs.WEBRTC);
 		NetworkConnection networkLeg = media.createNetworkConnection(MediaConfigs.RTP);
 
-		if (isLateMedia(invite)) {
+		if (sdpOf(invite) == null) {
 			// Ask the browser first; the caller is offered from the media server in the 200 OK.
 			ringBrowser(invite, app, aor, callId, browserLeg, networkLeg, null);
 		} else {
-			offer(networkLeg, rawContent(invite), answerEvent ->
+			processOffer(networkLeg, sdpOf(invite), answerEvent ->
 					ringBrowser(invite, app, aor, callId, browserLeg, networkLeg,
 							answerEvent.getMediaServerSdp()));
 		}
@@ -275,9 +288,34 @@ public class InboundToBrowser extends WebrtcCallflow {
 				// Late media: the media server offers in the 200 OK, the caller answers in the ACK.
 				// This is the one path where answered and connected are genuinely different moments,
 				// and the only one where the ACK can arrive owing an answer it does not carry.
-				answerWithLateMedia(invite, networkLeg,
-						ok -> established(ok, aor, callId),
-						ack -> connected(ack, aor, callId, rawContent(ack) != null));
+				generateOffer(networkLeg, offered -> {
+					if (!offered.isSuccessful()) {
+						sipLogger.warning(invite, "webrtc: the media server made no offer for the caller: "
+								+ offered.getErrorText());
+						BrowserRegistry.deliver(aor, SignalProtocol.reason(SignalProtocol.ERROR, callId,
+								"the media server made no offer for the caller"));
+						releaseMedia(app);
+						sendResponse(invite.createResponse(500, "Server Internal Error"));
+						return;
+					}
+					SipServletResponse ok = invite.createResponse(200);
+					ok.setContent(offered.getMediaServerSdp(), SDP_TYPE);
+					established(ok, aor, callId);
+					sendResponse(ok, ack -> {
+						byte[] answer = sdpOf(ack);
+						if (answer == null) {
+							connected(ack, aor, callId, false);
+							return;
+						}
+						processAnswer(networkLeg, answer, applied -> {
+							if (!applied.isSuccessful()) {
+								sipLogger.warning(ack, "webrtc: the media server refused the caller's answer: "
+										+ applied.getErrorText());
+							}
+							connected(ack, aor, callId, applied.isSuccessful());
+						});
+					});
+				});
 			}
 		});
 	}

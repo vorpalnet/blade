@@ -71,7 +71,14 @@ public class PlayerCallflow extends MediaCallflow {
 			final boolean conference = (room != null);
 
 			// Feed the caller's offer to the media server; its answer goes in our 200 OK.
-			offer(nc, callerSdp, answerEvent -> {
+			processOffer(nc, callerSdp, answerEvent -> {
+				if (!answerEvent.isSuccessful()) {
+					sipLogger.warning(invite, "PlayerCallflow: the media server refused the caller's offer: "
+							+ answerEvent.getErrorText());
+					PlayerBye.teardown(appId);
+					sendResponse(invite.createResponse(488, "Not Acceptable Here"));
+					return;
+				}
 				SipServletResponse ok = invite.createResponse(200);
 				ok.setContent(answerEvent.getMediaServerSdp(), "application/sdp");
 

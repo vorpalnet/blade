@@ -175,7 +175,7 @@ public class QueueCallflow extends MediaCallflow {
 	private void answerWithMedia(Expectation cancelWhileRinging) throws ServletException, IOException {
 		SipApplicationSession app = aliceRequest.getApplicationSession();
 		String appId = app.getId();
-		byte[] callerOffer = rawContent(aliceRequest);
+		byte[] callerOffer = sdpOf(aliceRequest);
 		if (callerOffer == null || callerOffer.length == 0) {
 			sipLogger.warning(aliceRequest, "QueueCallflow: the caller's INVITE has no offer; ringing instead of playing media");
 			if (destinationHolds()) {
@@ -188,7 +188,7 @@ public class QueueCallflow extends MediaCallflow {
 			NetworkConnection nc = ms.createNetworkConnection(NetworkConnection.BASIC);
 			QueueServlet.LIVE.put(appId, new QueueServlet.Waiting(ms, nc));
 			setState(QueueState.MEDIA_RINGING);
-			offer(nc, callerOffer, (answer) -> {
+			processOffer(nc, callerOffer, (answer) -> {
 				if (!stateEquals(QueueState.MEDIA_RINGING)) {
 					return; // released, or hung up, while the media server answered
 				}
