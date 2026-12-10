@@ -665,6 +665,15 @@ if [ "$NEEDS_WLS" = true ]; then
     fi
 fi
 
+# A shared library deployed as an application is not just refused: WebLogic stores
+# the upload over the source of a library version already deployed under that name,
+# and every server that restarts afterwards refuses that version and comes up in
+# ADMIN mode. So an archive whose manifest names an Extension-Name needs --library.
+if [ "$MODE" = "app" ] && [ "$ACTION" = "deploy" ] && [ -f "$ART" ] && command -v unzip >/dev/null 2>&1 \
+        && unzip -p "$ART" META-INF/MANIFEST.MF 2>/dev/null | grep -q '^Extension-Name:'; then
+    die "${ART_BASE} is a shared library (its manifest names an Extension-Name). Deploy it with --library."
+fi
+
 # --- Header ---
 log "${C_BOLD}BLADE deploy${C_RESET}"
 log "  environment:  ${ENV_NAME}  (${CONF_FILE})"

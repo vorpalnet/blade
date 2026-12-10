@@ -139,6 +139,19 @@ public class PlayerCallflow extends MediaCallflow {
 		try {
 			MediaGroup mg = ms.createMediaGroup(MediaGroup.PLAYER_RECORDER_SIGNALDETECTOR);
 			anchor.mg = mg;
+			if (wantsMenu(invite)) {
+				// The digit menu joins asynchronously, the way an app that waits on the media server would.
+				join(mg, Joinable.Direction.DUPLEX, nc, joined -> {
+					if (!joined.isSuccessful()) {
+						sipLogger.severe(invite, "PlayerCallflow: menu join failed: " + joined.getErrorText());
+						hangup(invite);
+						return;
+					}
+					sipLogger.info(invite, "PlayerCallflow: menu joined " + joined.getEventType());
+					menuFirst(appId, invite);
+				});
+				return;
+			}
 			join(mg, Joinable.Direction.DUPLEX, nc); // player -> caller, caller -> recorder
 
 			if (cfg.isRecord() && cfg.getRecordUri() != null && !cfg.getRecordUri().isEmpty()) {
@@ -210,6 +223,76 @@ public class PlayerCallflow extends MediaCallflow {
 				hangup(invite);
 			}
 		});
+	}
+
+	/// Whether the call asked for the digit menu: a `menu` parameter on its Request-URI.
+	static boolean wantsMenu(SipServletRequest invite) {
+		return (invite.getRequestURI() instanceof javax.servlet.sip.SipURI)
+				&& ((javax.servlet.sip.SipURI) invite.getRequestURI()).getParameter("menu") != null;
+	}
+
+	/// The digit menu, first round: the prompt with barge-in, and a one-key collect beside it. A key
+	/// stops the prompt and is the collect's digit.
+	///
+	/// The menu exercises the JSR-309 verbs a real IVR leans on, end to end, from any phone: barge-in
+	/// (`MediaGroup.SIGDET_STOPPLAY`), digit collects with patterns and timeouts, the signal buffer
+	/// (keys pressed between collects wait for the next one), and the async `join`/`unjoin`.
+	private void menuFirst(String appId, SipServletRequest invite) throws MsControlException {
+		PlayerServlet.Anchor anchor = PlayerServlet.LIVE.get(appId);
+		if (anchor == null || anchor.mg == null) {
+			return;
+		}
+		URI prompt = URI.create(cfg.mediaUriFor(promptName(invite)));
+		play(anchor.mg, new URI[] { prompt }, new javax.media.mscontrol.resource.RTC[] { MediaGroup.SIGDET_STOPPLAY },
+				javax.media.mscontrol.Parameters.NO_PARAMETER, played -> sipLogger.info(invite,
+						"PlayerCallflow: menu prompt ended " + played.getQualifier()
+								+ (played.getRTCTrigger() == null ? "" : " by " + played.getRTCTrigger())));
+		receiveSignals(anchor.mg, 1, javax.media.mscontrol.mediagroup.signals.SignalDetector.NO_PATTERN, null,
+				timeouts(anchor.mg), first -> {
+					sipLogger.info(invite, "PlayerCallflow: menu first key '" + first.getSignalString() + "' ("
+							+ first.getQualifier() + ")");
+					menuSecond(appId, invite, prompt);
+				});
+	}
+
+	/// Second round: the prompt again, without barge-in; keys pressed while it plays wait in the
+	/// detector's buffer, and the collect that starts when it ends takes them at once (typeahead).
+	/// Two keys or `#` end it.
+	private void menuSecond(String appId, SipServletRequest invite, URI prompt) throws MsControlException {
+		PlayerServlet.Anchor anchor = PlayerServlet.LIVE.get(appId);
+		if (anchor == null || anchor.mg == null) {
+			return;
+		}
+		play(anchor.mg, prompt, played -> {
+			PlayerServlet.Anchor a = PlayerServlet.LIVE.get(appId);
+			if (a == null || a.mg == null) {
+				return;
+			}
+			javax.media.mscontrol.Parameters p = timeouts(a.mg);
+			p.put(javax.media.mscontrol.mediagroup.signals.SignalDetector.PATTERN[0], "#");
+			receiveSignals(a.mg, 2, new javax.media.mscontrol.Parameter[] {
+					javax.media.mscontrol.mediagroup.signals.SignalDetector.PATTERN[0] }, null, p, second -> {
+						sipLogger.info(invite, "PlayerCallflow: menu second keys '" + second.getSignalString()
+								+ "' (" + second.getQualifier() + ")");
+						PlayerServlet.Anchor b = PlayerServlet.LIVE.get(appId);
+						if (b == null || b.mg == null) {
+							return;
+						}
+						unjoin(b.mg, b.nc, unjoined -> {
+							sipLogger.info(invite, "PlayerCallflow: menu unjoined " + unjoined.getEventType()
+									+ (unjoined.isSuccessful() ? "" : " " + unjoined.getErrorText()));
+							hangup(invite);
+						});
+					});
+		});
+	}
+
+	/// Ten seconds for the first key, five between keys.
+	private static javax.media.mscontrol.Parameters timeouts(MediaGroup mg) {
+		javax.media.mscontrol.Parameters p = mg.createParameters();
+		p.put(javax.media.mscontrol.mediagroup.signals.SignalDetector.INITIAL_TIMEOUT, 10000);
+		p.put(javax.media.mscontrol.mediagroup.signals.SignalDetector.INTER_SIG_TIMEOUT, 5000);
+		return p;
 	}
 
 	/// The prompt this call asked for: the `play` parameter of its Request-URI, or null.

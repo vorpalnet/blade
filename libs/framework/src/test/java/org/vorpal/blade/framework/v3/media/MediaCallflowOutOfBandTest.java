@@ -67,13 +67,31 @@ class MediaCallflowOutOfBandTest {
 	}
 
 	@Test
-	void aHashEndsAVariableLengthCollect() {
+	void aPatternEndsTheCollectTheWayTheDriverWould() {
 		String[] got = new String[1];
-		DetachedApplicationSession app = pendingCollect(0, got);
+		int[] index = new int[1];
+		DetachedApplicationSession app = new DetachedApplicationSession("t");
+		List<MediaCallflow.Pending> queue = MediaCallflow.queue(app, COLLECT_KEY);
+		MediaCallflow.Pending collect = new MediaCallflow.Pending((Callback<SignalDetectorEvent>) event -> {
+			got[0] = event.getSignalString();
+			index[0] = event.getPatternIndex();
+		}, -1);
+		collect.patterns = new java.util.TreeMap<>(java.util.Map.of(1, "#"));
+		queue.add(collect);
+		app.setAttribute(COLLECT_KEY, queue);
 
 		MediaCallflow.deliverDtmf(app, "678#9");
 
-		assertEquals("678", got[0], "the # ends the collect and is not part of it");
+		assertEquals("678#", got[0], "a pattern takes every digit, the pattern's included");
+		assertEquals(1, index[0]);
+	}
+
+	@Test
+	void aHashIsADigitWithoutAPattern() {
+		String[] got = new String[1];
+		DetachedApplicationSession app = pendingCollect(3, got);
+		MediaCallflow.deliverDtmf(app, "1#2");
+		assertEquals("1#2", got[0]);
 	}
 
 	@Test

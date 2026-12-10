@@ -54,13 +54,13 @@ import org.vorpal.blade.framework.v3.Callflow;
 import org.vorpal.blade.framework.v3.media.manifest.Utterance;
 
 /// A [Callflow] with **JSR-309 media-server verbs written in the lambda-continuation
-/// style of [Callflow#sendRequest]** — so a media conversation reads top-to-bottom
+/// style of [Callflow#sendRequest]**: a media conversation reads top-to-bottom
 /// instead of scattered across `MediaEventListener.onEvent` handlers plus a
 /// hand-rolled Coherence cache.
 ///
 /// ## What this replaces
 ///
-/// The traditional JSR-309 app (see the Oracle/USAA `multiparty` conference sample)
+/// A traditional JSR-309 conference app
 /// smears one media conversation across many callbacks and keeps its state by hand
 /// in a distributed cache: a singleton `ConferenceManager` holding
 /// `com.tangosol.net.NamedCache` replicas, `ParticipantInfo`/`ConferenceSessionInfo`
@@ -86,8 +86,8 @@ import org.vorpal.blade.framework.v3.media.manifest.Utterance;
 /// });
 /// ```
 ///
-/// and the framework carries the continuation across the media round-trip — and
-/// across cluster failover — the same way `sendRequest` carries a response
+/// and the framework carries the continuation across the media round-trip, and
+/// across cluster failover, the same way `sendRequest` carries a response
 /// continuation.
 ///
 /// ## How the continuation survives (the mechanism, mirrored from `sendRequest`)
@@ -103,20 +103,22 @@ import org.vorpal.blade.framework.v3.media.manifest.Utterance;
 ///    MediaSession (`event.getSource().getMediaSession()`), so from any event we
 ///    can recover the owning app session.
 /// 2. **Continuation store + dispatcher.** Each verb stashes its `Callback` on the
-///    **[SipApplicationSession]** (replicated, survives failover — NOT on the
+///    **[SipApplicationSession]** (replicated, survives failover; NOT on the
 ///    MediaSession, whose attributes are driver-local), keyed by MediaSession URI +
 ///    verb, and registers ONE framework listener ([MediaDispatcher]). When the 309
-///    event fires — typically on a media/driver thread, outside the SIP lock — the
+///    event fires (typically on a media/driver thread, outside the SIP lock), the
 ///    dispatcher re-enters the app-session lock ([WlssSipApplicationSession#doAction],
-///    the same primitive the old sample used for out-of-band sends), pulls the
+///    the same primitive such apps use for out-of-band sends), pulls the
 ///    stashed `Callback`, and runs it. Continuations therefore execute under the
 ///    SAS lock exactly like a SIP continuation, and read/modify replicated call
 ///    state safely.
 ///
 /// Only serializable state is stored (the `Callback` is [Serializable]; the
-/// dispatcher holds only id/uri/verb strings). Live 309 objects are never stored —
-/// like `sendRequest` stores no live transaction. Inside a continuation you can
-/// re-resolve a live object by URI via [MsControlFactory#getMediaObject].
+/// dispatcher holds only id/uri/verb strings). Live 309 objects are never stored:
+/// like `sendRequest` stores no live transaction. A continuation should capture the
+/// same: ids, not JSR-309 objects. Keep the live objects in a node-local map by
+/// app-session id (the player's `Anchor` is the pattern) and look them up inside the
+/// continuation; after a failover, [#reattach] rebuilds the media session.
 ///
 /// ## Verification status
 ///
@@ -125,7 +127,7 @@ import org.vorpal.blade.framework.v3.media.manifest.Utterance;
 /// **lock re-entry on a media/driver thread** ([MediaDispatcher#onEvent]): whether
 /// a given driver fires `onEvent` already under the SAS lock (in which case
 /// `doAction` is a cheap re-entrant no-op) or on a foreign thread (where `doAction`
-/// must acquire it). The JSR-309 media controller driver — which we control — will fire
+/// must acquire it). The JSR-309 media controller driver, which we control, will fire
 /// events under the lock; this defensive `doAction` makes the API correct for
 /// arbitrary drivers too. **Failover re-attach** is [#reattach]: the continuations
 /// survive in the replicated SAS, and the driver rebuilds the live media session from
@@ -162,7 +164,7 @@ public abstract class MediaCallflow extends Callflow {
 	public static final String RECOVERY_ATTRIBUTE = "org.vorpal.blade.v3.media.recovery";
 
 	/// [MediaObject] parameter (String value): the id of the [SipApplicationSession] that owns one
-	/// resource container — a [NetworkConnection] or [MediaGroup] — when several calls share a
+	/// resource container (a [NetworkConnection] or [MediaGroup]) when several calls share a
 	/// [MediaSession]. Stamped by [#bindMediaObject]; consulted by the verbs before the session-level
 	/// binding. `Parameter` is an empty interface in JSR-309, so a framework constant is a legal key.
 	public static final javax.media.mscontrol.Parameter SIP_APP_SESSION_ID_PARAMETER = new javax.media.mscontrol.Parameter() {
@@ -262,7 +264,7 @@ public abstract class MediaCallflow extends Callflow {
 		return ms;
 	}
 
-	/// Bind an existing [MediaSession] to its owning [SipApplicationSession] — the
+	/// Bind an existing [MediaSession] to its owning [SipApplicationSession]: the
 	/// prerequisite for using any media verb on resources of this session. Records
 	/// the app-session id on the MediaSession (see [#SIP_APP_SESSION_ID]), and a
 	/// reverse marker on the (replicated) app session so [#reattach] can find this
@@ -276,13 +278,13 @@ public abstract class MediaCallflow extends Callflow {
 		app.setAttribute(MEDIA_MS_ + ms.getURI(), ms.getURI().toString());
 	}
 
-	/// Bind one resource container — a [NetworkConnection] or [MediaGroup] — to the
+	/// Bind one resource container (a [NetworkConnection] or [MediaGroup]) to the
 	/// [SipApplicationSession] of the call it serves, for the case where several calls
 	/// share one [MediaSession]: a conference. In JSR-309 a [javax.media.mscontrol.mixer.MediaMixer]
 	/// and every leg joined to it belong to the same MediaSession (one media-server context), so
 	/// the session-level binding of [#bindMediaSession] would name only one of the callers. With
-	/// this binding, an event on the container's resources — the SDP answer for its leg, a play
-	/// completion on its group — continues under *its* caller's app session, and the continuation
+	/// this binding, an event on the container's resources (the SDP answer for its leg, a play
+	/// completion on its group) continues under *its* caller's app session, and the continuation
 	/// is keyed by the container's URI, so concurrent verbs on different legs of one session never
 	/// collide.
 	///
@@ -365,7 +367,7 @@ public abstract class MediaCallflow extends Callflow {
 	/// INFO the app hands to [#deliverDtmf] / [#deliverInfoDtmf]. Either way the driver's detector counts
 	/// them, so the patterns and timeouts apply to every caller however the phone carries DTMF. A driver
 	/// that does not take SIP digits (it does not advertise [#DTMF_RELAY_PATTERN]) leaves BLADE
-	/// counting them itself, against `numSignals` only, with a `#` ending the collect.
+	/// counting them itself, against `numSignals` and the DTMF-string patterns.
 	///
 	/// @param patterns which of `params`' `SignalDetector.PATTERN[i]` end the collect, or
 	///                 `SignalDetector.NO_PATTERN`. A pattern is a string of DTMF keys pressed in a
@@ -378,14 +380,36 @@ public abstract class MediaCallflow extends Callflow {
 		SignalDetector detector = mediaGroup.getSignalDetector();
 		// BLADE's own count of SIP digits, for a driver that does not take them: replicated with the
 		// continuation, a half-entered PIN survives a failover.
-		Armed armed = arm(detector, COLLECT, new Pending(onCollected, numSignals));
+		Pending pending = new Pending(onCollected, numSignals);
+		pending.patterns = dtmfPatterns(patterns, params);
+		Armed armed = arm(detector, COLLECT, pending);
 		COLLECTORS.put(armed.key, detector);
+		LAST_DETECTOR.put(armed.app.getId(), detector);
 		try {
 			detector.receiveSignals(numSignals, patterns, rtcs, params);
 		} catch (MsControlException | RuntimeException e) {
 			armed.withdraw();
 			throw e;
 		}
+	}
+
+	/// The patterns of a collect that are strings of DTMF keys, by `PATTERN` index, or null when none
+	/// is: what BLADE matches SIP digits against when it counts them itself. A grammar is the
+	/// driver's alone.
+	private static java.util.TreeMap<Integer, String> dtmfPatterns(Parameter[] patterns, Parameters params) {
+		if (patterns == null || params == null) {
+			return null;
+		}
+		java.util.TreeMap<Integer, String> out = new java.util.TreeMap<>();
+		List<Parameter> all = java.util.Arrays.asList(SignalDetector.PATTERN);
+		for (Parameter key : patterns) {
+			int index = all.indexOf(key);
+			Object value = params.get(key);
+			if (index >= 0 && value instanceof String && ((String) value).matches("[0-9*#A-Da-d]+")) {
+				out.put(index, ((String) value).toUpperCase(java.util.Locale.ROOT));
+			}
+		}
+		return out.isEmpty() ? null : out;
 	}
 
 	/// @deprecated Renamed [#receiveSignals(MediaGroup, int, Callback)], after the JSR-309 call it makes.
@@ -408,6 +432,19 @@ public abstract class MediaCallflow extends Callflow {
 	/// digits. Node-local, like the live detector; on a node that took the call over after a failover
 	/// there is none, and BLADE counts the digits itself.
 	private static final Map<String, SignalDetector> COLLECTORS = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/// The detector each call last collected on, by app-session id: where [#deliverDtmf] hands SIP
+	/// digits pressed between collects, so they wait in its signal buffer as typeahead. Node-local;
+	/// an entry leaves when its app session ends ([#sessionEnded]).
+	private static final Map<String, SignalDetector> LAST_DETECTOR = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/// Forget node-local media state kept for the app session `appId`. The framework calls this
+	/// when an app session ends; nothing else needs to.
+	public static void sessionEnded(String appId) {
+		if (appId != null) {
+			LAST_DETECTOR.remove(appId);
+		}
+	}
 
 	/// Record the mix reaching `mediaGroup` to `destination`, then run `onComplete`.
 	///
@@ -655,11 +692,19 @@ public abstract class MediaCallflow extends Callflow {
 	///   becomes a [TranscriberEvent.Type#LEVEL]. Only an arming that asks gets levels: a framework
 	///   that predates them would read one as an utterance with no words.
 	/// - Everything else is a [TranscriberEvent.Type#UTTERANCE].
-	/// - A pause is [SignalDetector#STOP], and a resume is the same arming again; the driver keeps
-	///   the transcription's clock across it. The end is [SignalDetector#CANCEL].
+	/// - A pause is a `receiveSignals` whose `PATTERN[0]` is [#TRANSCRIPTION_PAUSE], and a resume is
+	///   the same arming again; the driver keeps the transcription's clock across it. The end is
+	///   [#TRANSCRIPTION_END]. Neither touches a digit collect on the same detector: JSR-309's
+	///   [SignalDetector#STOP] and [SignalDetector#CANCEL] belong to the collect.
 	///
 	/// A driver that cannot transcribe refuses the pattern, and [#transcribe] returns false.
 	public static final String TRANSCRIPTION_PATTERN = "builtin:transcription";
+
+	/// `PATTERN[0]` that pauses the group's transcription. See [#TRANSCRIPTION_PATTERN].
+	public static final String TRANSCRIPTION_PAUSE = "builtin:transcription-pause";
+
+	/// `PATTERN[0]` that ends the group's transcription. See [#TRANSCRIPTION_PATTERN].
+	public static final String TRANSCRIPTION_END = "builtin:transcription-end";
 
 	/// `PATTERN[2]` of a transcription arming that asks for party levels. See [#TRANSCRIPTION_PATTERN].
 	public static final String TRANSCRIPTION_LEVELS = "levels";
@@ -751,7 +796,7 @@ public abstract class MediaCallflow extends Callflow {
 		}
 		transcription.detector.removeListener(transcription);
 		try {
-			mediaGroup.triggerAction(SignalDetector.CANCEL);
+			transcription.send(TRANSCRIPTION_END);
 		} catch (Exception e) {
 			sipLogger.warning("the transcription would not stop: " + e);
 		}
@@ -821,10 +866,17 @@ public abstract class MediaCallflow extends Callflow {
 			}
 			paused = pause;
 			if (pause) {
-				group.triggerAction(SignalDetector.STOP);
+				send(TRANSCRIPTION_PAUSE);
 			} else {
 				arm();
 			}
+		}
+
+		/// A transcription command: a `receiveSignals` with `command` as `PATTERN[0]` and nothing else.
+		void send(String command) throws MsControlException {
+			Parameters p = group.createParameters();
+			p.put(SignalDetector.PATTERN[0], command);
+			detector.receiveSignals(-1, new javax.media.mscontrol.Parameter[] { SignalDetector.PATTERN[0] }, null, p);
 		}
 
 		@Override
@@ -1205,9 +1257,9 @@ public abstract class MediaCallflow extends Callflow {
 	///
 	/// This is the mirror of [#processOffer] and it is what two things need:
 	///
-	/// - **Late media** — an INVITE arrives with no SDP, so the offer must go out in the `200 OK`
+	/// - **Late media**: an INVITE arrives with no SDP, so the offer must go out in the `200 OK`
 	///   and the caller's answer comes back in the `ACK`, for [#processAnswer].
-	/// - **Dropping the media server into a call that is already up** — a browser-to-browser call
+	/// - **Dropping the media server into a call that is already up**: a browser-to-browser call
 	///   being escalated to recording or conferencing has to be re-offered from the media server,
 	///   because the two endpoints' media is encrypted directly to each other and cannot be tapped.
 	///
@@ -1248,7 +1300,10 @@ public abstract class MediaCallflow extends Callflow {
 		answerWithLateMedia(invite, nc, null, onNegotiated);
 	}
 
-	/// @deprecated See [#answerWithLateMedia(SipServletRequest, NetworkConnection, Callback)].
+	/// @deprecated See [#answerWithLateMedia(SipServletRequest, NetworkConnection, Callback)]. Its
+	///             ACK continuation holds the live `nc`, which only the node that answered can use:
+	///             a call that fails over between the `200 OK` and the `ACK` cannot finish the
+	///             negotiation. A continuation of your own should hold ids, not JSR-309 objects.
 	@Deprecated
 	protected void answerWithLateMedia(SipServletRequest invite, NetworkConnection nc,
 			Callback<SipServletResponse> onAnswering, Callback<SipServletRequest> onNegotiated)
@@ -1282,8 +1337,9 @@ public abstract class MediaCallflow extends Callflow {
 	}
 
 	/// The SDP a message carries, or null when it carries none: the body when it is
-	/// `application/sdp`, or the `application/sdp` part of a `multipart/*` body, such as an INVITE
-	/// with a location (PIDF-LO), recording metadata or ISUP beside its offer. This is what the SDP
+	/// `application/sdp`, or the `application/sdp` part of a `multipart/*` body (nested ones
+	/// included), such as an INVITE with a location (PIDF-LO), recording metadata or ISUP beside its
+	/// offer. This is what the SDP
 	/// verbs ([#processOffer], [#processAnswer]) take; an INVITE where this is null is late media.
 	///
 	/// @throws IOException when the body cannot be read: an unreadable offer is an error, never "no
@@ -1299,14 +1355,30 @@ public abstract class MediaCallflow extends Callflow {
 			return raw;
 		}
 		if (t.startsWith("multipart/")) {
-			for (org.vorpal.blade.framework.v3.crud.MimeHelper.MimePart part : org.vorpal.blade.framework.v3.crud.MimeHelper
-					.parseParts(new String(raw, StandardCharsets.UTF_8), type)) {
-				String partType = part.getContentType();
-				if (partType != null && partType.toLowerCase(java.util.Locale.ROOT).startsWith(SDP_TYPE)
-						&& part.body != null && !part.body.isEmpty()) {
-					// The parser strips a part's trailing line ends; every SDP line ends in one.
-					String sdp = part.body.endsWith("\n") ? part.body : part.body + "\r\n";
-					return sdp.getBytes(StandardCharsets.UTF_8);
+			String sdp = sdpIn(new String(raw, StandardCharsets.UTF_8), type, 0);
+			return (sdp == null) ? null : sdp.getBytes(StandardCharsets.UTF_8);
+		}
+		return null;
+	}
+
+	/// The `application/sdp` part of a multipart `body`, searching a multipart nested inside it
+	/// (`multipart/alternative` inside `multipart/mixed`) up to three levels down.
+	private static String sdpIn(String body, String type, int depth) {
+		for (org.vorpal.blade.framework.v3.crud.MimeHelper.MimePart part : org.vorpal.blade.framework.v3.crud.MimeHelper
+				.parseParts(body, type)) {
+			String partType = part.getContentType();
+			if (partType == null || part.body == null || part.body.isEmpty()) {
+				continue;
+			}
+			String pt = partType.toLowerCase(java.util.Locale.ROOT);
+			if (pt.startsWith(SDP_TYPE)) {
+				// The parser strips a part's trailing line ends; every SDP line ends in one.
+				return part.body.endsWith("\n") ? part.body : part.body + "\r\n";
+			}
+			if (pt.startsWith("multipart/") && depth < 2) {
+				String nested = sdpIn(part.body, partType, depth + 1);
+				if (nested != null) {
+					return nested;
 				}
 			}
 		}
@@ -1339,7 +1411,7 @@ public abstract class MediaCallflow extends Callflow {
 		}
 		// The anchor now exists on the media server (processSdpOffer created the pipeline + dialog).
 		// Refresh the failover recovery record so a node that takes over between now and the next
-		// verb can still reclaim — and release — the running media. Closes the leak window.
+		// verb can still reclaim, and release, the running media. Closes the leak window.
 		captureRecovery(appOf(networkConnection.getMediaSession()), networkConnection.getMediaSession());
 	}
 
@@ -1403,11 +1475,15 @@ public abstract class MediaCallflow extends Callflow {
 	///
 	/// The digits go to the driver's SignalDetector ([#DTMF_RELAY_PATTERN]), which counts them with the
 	/// media's own, against the collect's patterns and timeouts, and ends it with its own event. When
-	/// the driver does not take them, or the detector is on another node, BLADE counts them itself:
-	/// against the digit count, a `#` ending the collect early and not part of the result, and the
-	/// continuation runs with an event BLADE builds ([SignalDetectorEvent#getSignalString]).
+	/// the driver does not take them, or the detector is on another node, BLADE counts them itself,
+	/// with the same endings: the digit count, or a pattern that is a string of DTMF keys
+	/// (`PATTERN_MATCHING[i]`). The continuation runs with an event BLADE builds. Timeouts and
+	/// grammars are the driver's alone.
 	///
-	/// Returns true if a prompt was collecting and took the digits, false if none was. `digits` is the
+	/// Between collects, the digits go to the detector the call last collected on, where the driver
+	/// keeps them in its signal buffer for the next collect (JSR-309's typeahead).
+	///
+	/// Returns true if a collect, or the last detector's buffer, took the digits; false if neither did. `digits` is the
 	/// raw DTMF string, e.g. `"5"` or `"1234"`. Call it holding `app`'s lock, as a SIP callflow does.
 	public static boolean deliverDtmf(SipApplicationSession app, String digits) {
 		if (app == null || digits == null || digits.isEmpty()) {
@@ -1415,38 +1491,61 @@ public abstract class MediaCallflow extends Callflow {
 		}
 		String key = pendingCollect(app);
 		if (key == null) {
-			return false;
+			// Between collects: typeahead for the detector this call last collected on.
+			SignalDetector last = LAST_DETECTOR.get(app.getId());
+			if (last == null || !relaysDigits()) {
+				return false;
+			}
+			try {
+				relay(last, digits);
+				return true;
+			} catch (MsControlException | RuntimeException e) {
+				LAST_DETECTOR.remove(app.getId(), last); // released with its group
+				return false;
+			}
 		}
 		SignalDetector detector = COLLECTORS.get(key);
 		if (detector != null && relaysDigits()) {
 			try {
-				Parameters relay = ((MediaGroup) detector.getContainer()).createParameters();
-				relay.put(SignalDetector.PATTERN[0], DTMF_RELAY_PATTERN);
-				relay.put(SignalDetector.PATTERN[1], digits);
-				detector.receiveSignals(0, SignalDetector.NO_PATTERN, null, relay);
+				relay(detector, digits);
 				return true;
 			} catch (MsControlException | RuntimeException e) {
 				sipLogger.warning("MediaCallflow: the SignalDetector refused SIP digits, so BLADE counts them: " + e);
 			}
 		}
+		// BLADE counts: the same endings the driver's detector would give, against the collect's
+		// count and its DTMF-string patterns. Digits past the ending are dropped (no buffer here).
 		List<Pending> queue = queue(app, key);
 		Pending collecting = queue.get(0);
 		StringBuilder collected = new StringBuilder(collecting.heard);
 		for (int i = 0; i < digits.length(); i++) {
-			char c = digits.charAt(i);
-			if (c == '#') {
-				completeCollect(app, key, collected.toString());
-				return true;
+			collected.append(Character.toUpperCase(digits.charAt(i)));
+			if (collecting.patterns != null) {
+				for (Map.Entry<Integer, String> pattern : collecting.patterns.entrySet()) {
+					if (collected.toString().endsWith(pattern.getValue())) {
+						completeCollect(app, key, new CollectedDigits(collected.toString(),
+								SignalDetectorEvent.PATTERN_MATCHING[pattern.getKey()], pattern.getKey()));
+						return true;
+					}
+				}
 			}
-			collected.append(c);
 			if (collecting.wanted > 0 && collected.length() >= collecting.wanted) {
-				completeCollect(app, key, collected.toString());
+				completeCollect(app, key, new CollectedDigits(collected.toString(),
+						SignalDetectorEvent.NUM_SIGNALS_DETECTED, -1));
 				return true;
 			}
 		}
 		collecting.heard = collected.toString();
 		app.setAttribute(key, new ArrayList<>(queue)); // replicate the digits heard so far
 		return true;
+	}
+
+	/// Hand `digits` to `detector` as heard in SIP ([#DTMF_RELAY_PATTERN]).
+	private static void relay(SignalDetector detector, String digits) throws MsControlException {
+		Parameters relay = ((MediaGroup) detector.getContainer()).createParameters();
+		relay.put(SignalDetector.PATTERN[0], DTMF_RELAY_PATTERN);
+		relay.put(SignalDetector.PATTERN[1], digits);
+		detector.receiveSignals(0, SignalDetector.NO_PATTERN, null, relay);
 	}
 
 	/// Whether the installed driver takes SIP digits on its SignalDetector ([#DTMF_RELAY_PATTERN]).
@@ -1471,10 +1570,10 @@ public abstract class MediaCallflow extends Callflow {
 
 	/// Run the oldest pending collect's continuation with `digits`.
 	@SuppressWarnings("unchecked")
-	private static void completeCollect(SipApplicationSession app, String key, String digits) {
+	private static void completeCollect(SipApplicationSession app, String key, CollectedDigits done) {
 		Pending collect = dequeue(app, key);
 		if (collect != null) {
-			((Callback<SignalDetectorEvent>) collect.callback).accept(new CollectedDigits(digits));
+			((Callback<SignalDetectorEvent>) collect.callback).accept(done);
 		}
 	}
 
@@ -1482,9 +1581,13 @@ public abstract class MediaCallflow extends Callflow {
 	/// detector is a live object on whichever node armed it, and the digits came from SIP.
 	private static final class CollectedDigits implements SignalDetectorEvent {
 		private final String digits;
+		private final javax.media.mscontrol.Qualifier qualifier;
+		private final int patternIndex;
 
-		CollectedDigits(String digits) {
+		CollectedDigits(String digits, javax.media.mscontrol.Qualifier qualifier, int patternIndex) {
 			this.digits = digits;
+			this.qualifier = qualifier;
+			this.patternIndex = patternIndex;
 		}
 
 		@Override
@@ -1499,12 +1602,12 @@ public abstract class MediaCallflow extends Callflow {
 
 		@Override
 		public int getPatternIndex() {
-			return -1;
+			return patternIndex;
 		}
 
 		@Override
 		public javax.media.mscontrol.Qualifier getQualifier() {
-			return SignalDetectorEvent.NUM_SIGNALS_DETECTED;
+			return qualifier;
 		}
 
 		@Override
@@ -1801,6 +1904,9 @@ public abstract class MediaCallflow extends Callflow {
 		final Callback<?> callback;
 		final int wanted;
 		String heard = "";
+		/// A collect's DTMF-string patterns by `PATTERN` index, for BLADE's own count of SIP digits;
+		/// null for any other verb or a collect without patterns.
+		java.util.TreeMap<Integer, String> patterns;
 
 		Pending(Callback<?> callback, int wanted) {
 			this.callback = callback;
@@ -1929,7 +2035,7 @@ public abstract class MediaCallflow extends Callflow {
 	/// Rebuild the live media objects for `app` on the node that has taken over after a cluster
 	/// failover, and return the reclaimed [MediaSession] (or null if there is nothing to recover or
 	/// the driver does not support recovery). The continuations themselves rode the replicated SAS
-	/// across the failover; this rebuilds the live driver objects that were lost with the old engine —
+	/// across the failover; this rebuilds the live driver objects that were lost with the old engine:
 	/// e.g. so a teardown can [MediaSession#release] the still-running media instead of leaking it.
 	///
 	/// The app speaks only 309, so it calls this (typically from its BYE/failover path) without any
@@ -1942,7 +2048,7 @@ public abstract class MediaCallflow extends Callflow {
 		}
 		MediaSession cached = LIVE.get(app.getId());
 		if (cached != null) {
-			return cached; // already reattached on this node — one socket per session, not one per ask
+			return cached; // already reattached on this node: one socket per session, not one per ask
 		}
 		String msUri = findBoundMediaSessionUri(app);
 		if (msUri == null) {
@@ -1968,8 +2074,8 @@ public abstract class MediaCallflow extends Callflow {
 	}
 
 	/// Node-local cache of media sessions rebuilt by [#reattach], keyed by app-session id. A
-	/// reattach may be asked for twice — a refresh from the media server, then the call's next
-	/// message — and must not open two control sockets for one session. Entries leave via
+	/// reattach may be asked for twice (a refresh from the media server, then the call's next
+	/// message) and must not open two control sockets for one session. Entries leave via
 	/// [#forget] when the app releases the session.
 	private static final java.util.concurrent.ConcurrentHashMap<String, MediaSession> LIVE = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -1978,7 +2084,7 @@ public abstract class MediaCallflow extends Callflow {
 		return (appId == null) ? null : LIVE.get(appId);
 	}
 
-	/// Drop the reattached session for `appId` from the node-local cache — call after releasing it.
+	/// Drop the reattached session for `appId` from the node-local cache; call after releasing it.
 	public static void forget(String appId) {
 		if (appId != null) {
 			LIVE.remove(appId);
@@ -1987,7 +2093,7 @@ public abstract class MediaCallflow extends Callflow {
 
 	/// Release the reattached session for `appId`, if there is one, and forget it. The app calls
 	/// this when it tears a call down: after a refresh on the *same* node the app's own objects
-	/// are stale (their socket died) and this is the live one — releasing only the stale copy
+	/// are stale (their socket died) and this is the live one; releasing only the stale copy
 	/// would leave the media running under the reattached control session. No-op otherwise.
 	public static void releaseReattached(String appId) {
 		MediaSession ms = (appId == null) ? null : LIVE.remove(appId);
@@ -2000,7 +2106,7 @@ public abstract class MediaCallflow extends Callflow {
 		}
 	}
 
-	/// Release every reattached session on this node — servlet destroy, so a redeploy leaves no
+	/// Release every reattached session on this node at servlet destroy, so a redeploy leaves no
 	/// control socket (and no media) behind.
 	public static void releaseAllReattached() {
 		for (String appId : new java.util.ArrayList<>(LIVE.keySet())) {
@@ -2010,15 +2116,15 @@ public abstract class MediaCallflow extends Callflow {
 
 	// ============================================================ media-server loss
 
-	/// What an application registers to hear that a call's **media server** went away under it —
+	/// What an application registers to hear that a call's **media server** went away under it:
 	/// the engine's control socket died and it was not this side closing. Engine loss looks
 	/// nothing like this (the media keeps running and another engine reattaches); media-server
 	/// loss means the pipeline is gone, the phones are streaming at a dead address, and the only
 	/// recovery is to re-anchor on another node and re-INVITE every leg. That re-anchoring is the
-	/// listener's job — the framework only delivers the fact.
+	/// listener's job; the framework only delivers the fact.
 	public interface MediaLostListener {
 		/// `appId` owns the lost media session `msUri`. Called on a dedicated thread, outside
-		/// any SIP lock — take it ([com.bea.wcp.sip.WlssSipApplicationSession#doAction]) before
+		/// any SIP lock; take it ([com.bea.wcp.sip.WlssSipApplicationSession#doAction]) before
 		/// touching call state.
 		void mediaSessionLost(String appId, String msUri);
 	}
@@ -2158,7 +2264,7 @@ public abstract class MediaCallflow extends Callflow {
 	}
 
 	/// The single framework [MediaEventListener] behind every media verb. Holds only
-	/// serializable coordinates (app-session id, MediaSession URI, verb) — never the
+	/// serializable coordinates (app-session id, MediaSession URI, verb), never the
 	/// continuation itself, which lives in the replicated SAS. On an event it
 	/// re-enters the app-session lock and runs the oldest pending continuation, so the
 	/// continuation executes under the same lock a SIP continuation would.

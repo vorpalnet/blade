@@ -99,6 +99,18 @@ class BladeAgentTest {
 		return (String) json.invoke(null, app);
 	}
 
+	/// What is recorded once `ready` holds, waiting up to five seconds for it: some connections are
+	/// reported from another thread (the HTTP client's, an asynchronous channel's), after the call
+	/// that made them has returned. A loaded build is slow to run those threads; a fixed sleep lost.
+	private String recordedOnce(java.util.function.Predicate<String> ready) throws Exception {
+		String all = recorded();
+		for (int i = 0; i < 500 && !ready.test(all); i++) {
+			Thread.sleep(10);
+			all = recorded();
+		}
+		return all;
+	}
+
 	/// The entry for `kind remote`, or null.
 	private static String entry(String all, String kind, String remote) {
 		Matcher m = Pattern.compile("\\{\"kind\":\"" + kind + "\",\"remote\":\"" + Pattern.quote(remote) + "\"[^}]*\\}")
@@ -165,8 +177,11 @@ class BladeAgentTest {
 		assertThrows(IOException.class, () -> client.send(
 				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + closed + "/x")).build(),
 				HttpResponse.BodyHandlers.discarding()));
-		Thread.sleep(200); // completion runs on the client's thread
-		String all = recorded();
+		String all = recordedOnce(r -> {
+			String u = entry(r, "http", "127.0.0.1:" + port);
+			String d = entry(r, "http", "127.0.0.1:" + closed);
+			return u != null && number(u, "calls") >= 2 && d != null && number(d, "failures") >= 1;
+		});
 		String up = entry(all, "http", "127.0.0.1:" + port);
 		assertEquals(2, number(up, "calls"), all);
 		assertEquals(1, number(up, "failures"), "the 503");
@@ -233,7 +248,8 @@ class BladeAgentTest {
 			assertThrows(java.util.concurrent.ExecutionException.class,
 					() -> ch.connect(new InetSocketAddress("127.0.0.1", closed)).get(5, java.util.concurrent.TimeUnit.SECONDS));
 		}
-		String e = entry(recorded(), "tcp", "127.0.0.1:" + closed);
+		String e = entry(recordedOnce(r -> entry(r, "tcp", "127.0.0.1:" + closed) != null), "tcp",
+				"127.0.0.1:" + closed);
 		assertTrue(e != null, recorded());
 		assertEquals(1, number(e, "failures"), e);
 	}
@@ -243,7 +259,8 @@ class BladeAgentTest {
 		try (java.nio.channels.AsynchronousSocketChannel ch = java.nio.channels.AsynchronousSocketChannel.open()) {
 			ch.connect(new InetSocketAddress("127.0.0.1", port)).get(5, java.util.concurrent.TimeUnit.SECONDS);
 		}
-		String e = entry(recorded(), "tcp", "127.0.0.1:" + port);
+		String e = entry(recordedOnce(r -> entry(r, "tcp", "127.0.0.1:" + port) != null), "tcp",
+				"127.0.0.1:" + port);
 		assertTrue(e != null, recorded());
 		assertEquals(1, number(e, "calls"), e);
 		assertEquals(0, number(e, "failures"), "closing a connected channel is not a failure: " + e);

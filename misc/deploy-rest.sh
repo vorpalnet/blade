@@ -129,6 +129,21 @@ lib_targets() {
     ' "$body"
 }
 
+# A version already deployed may lack the target this deploy names: the first
+# deploy of a build targets one place, and the next deploys of the same build find
+# it unchanged. Add the missing targets, so every target runs the build.
+add_lib_targets() {
+    [ -n "$TARGETS" ] || return 0
+    local have all code
+    have=$(lib_targets "$1" | grep -o '{"identity":\[[^]]*\]}' | sort -u)
+    all=$( { printf '%s\n' "$have"; target_identities | grep -o '{"identity":\[[^]]*\]}'; } | awk 'NF' | sort -u)
+    [ "$(printf '%s\n' "$all" | awk 'NF' | wc -l)" -gt "$(printf '%s\n' "$have" | awk 'NF' | wc -l)" ] || return 0
+    code=$(req -H 'Content-Type: application/json' -d "{\"targets\":[$(printf '%s\n' "$all" | paste -sd, -)]}" \
+               -X POST "$BASE/edit/libraries/$(lib_path "$1")")
+    if [ "$code" -lt 400 ] && ! job_failed; then echo "  targeted library $1 -> $TARGETS"
+    else echo "  could not add $TARGETS to library $1 (HTTP $code)" >&2; print_messages >&2; exit 1; fi
+}
+
 deploy_library() {
     [ -n "$LIB_ID" ] || { echo "  $SOURCE has no Extension-Name in its manifest" >&2; exit 1; }
     local versions same held tg code old
@@ -139,11 +154,11 @@ deploy_library() {
         if [ -n "$LIB_DIGEST" ] && [ -n "$held" ] && [ "$held" != "$LIB_DIGEST" ]; then
             echo "  $LIB_ID is deployed with different contents; rebuild and deploy again" >&2; exit 1
         fi
-        echo "  $LIB_ID is already deployed"; exit 0
+        echo "  $LIB_ID is already deployed"; add_lib_targets "$LIB_ID"; exit 0
     fi
     if [ -n "$LIB_DIGEST" ]; then
         same=$(printf '%s\n' "$versions" | awk -v d="digest=$LIB_DIGEST" '$2 == d { print $1; exit }')
-        [ -n "$same" ] && { echo "  $same holds the same contents as $LIB_ID (not deploying)"; exit 0; }
+        [ -n "$same" ] && { echo "  $same holds the same contents as $LIB_ID (not deploying)"; add_lib_targets "$same"; exit 0; }
     fi
     refuse_if_full
     # Without a target the new version takes the newest deployed version's targets.

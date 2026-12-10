@@ -51,6 +51,14 @@ class SdpOfTest {
 	}
 
 	@Test
+	void theSdpPartOfANestedMultipart() throws IOException {
+		String inner = "--b2\r\nContent-Type: application/sdp\r\n\r\n" + SDP + "\r\n--b2--\r\n";
+		String body = "--b1\r\nContent-Type: application/pidf+xml\r\n\r\n<presence/>\r\n--b1\r\n"
+				+ "Content-Type: multipart/alternative;boundary=b2\r\n\r\n" + inner + "\r\n--b1--\r\n";
+		assertEquals(SDP, sdpOf(message("multipart/mixed;boundary=b1", body)));
+	}
+
+	@Test
 	void aBodyThatIsNotSdpIsNoOffer() throws IOException {
 		assertNull(sdpOf(message("application/isup;version=itu-t92+", "\u0001\u0002")));
 		String body = "--b1\r\nContent-Type: application/pidf+xml\r\n\r\n<presence/>\r\n--b1--\r\n";

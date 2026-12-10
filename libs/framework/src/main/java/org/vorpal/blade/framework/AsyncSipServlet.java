@@ -1048,6 +1048,13 @@ public abstract class AsyncSipServlet extends SipServlet
 			// A lost stop must never fail the container's session cleanup.
 		}
 		FlightRecorder.finish((event == null) ? null : event.getApplicationSession(), false);
+		try {
+			if (event != null && event.getApplicationSession() != null) {
+				org.vorpal.blade.framework.v3.media.MediaCallflow.sessionEnded(event.getApplicationSession().getId());
+			}
+		} catch (Throwable t) {
+			// Node-local cleanup; never fail the container's session cleanup over it.
+		}
 	}
 
 	/// Overridable hook, invoked when a SipApplicationSession expires, before the

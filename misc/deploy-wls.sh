@@ -136,6 +136,37 @@ def note_digest(lib_id, digest):
             pass
         print('NOTE_FAILED ' + lib_id + ': ' + str(ne))
     serverConfig()
+def add_targets(lib_id, targets):
+    # A version already deployed may lack the target this deploy names: the first
+    # deploy of a build targets one place, and the next deploys of the same build
+    # find it "unchanged". Add the missing targets, so every target runs the build.
+    want = [t for t in targets.split(',') if t]
+    lib = [l for l in cmo.getLibraries() if l.getName() == lib_id]
+    if not want or not lib:
+        return
+    have = [t.getName() for t in lib[0].getTargets()]
+    missing = [t for t in want if t not in have]
+    if not missing:
+        return
+    edit()
+    startEdit()
+    try:
+        mbean = getMBean('/Libraries/' + lib_id)
+        for t in missing:
+            target = getMBean('/Clusters/' + t) or getMBean('/Servers/' + t)
+            if target is None:
+                raise Exception('no cluster or server named ' + t)
+            mbean.addTarget(target)
+        save()
+        activate(block='true')
+        print('TARGETED_LIBRARY ' + lib_id + ' -> ' + ','.join(missing))
+    except Exception, te:
+        try:
+            cancelEdit('y')
+        except:
+            pass
+        print('TARGET_FAILED ' + lib_id + ': ' + str(te))
+    serverConfig()
 # Connect on its own: a connect failure means the AdminServer is unreachable, so
 # EVERY app in a batch would fail identically. Exit with a distinct code (3) so
 # the caller aborts the whole run instead of retrying a fresh WLST per app.
@@ -201,9 +232,11 @@ try:
                     refused = 1
                 else:
                     print('LIBRARY_UNCHANGED ' + target_id + ' (already deployed)')
+                    add_targets(target_id, '${WLS_TARGETS}')
             elif same_contents:
                 # A rebuild of unchanged contents: the version already deployed serves.
                 print('LIBRARY_UNCHANGED ' + same_contents[0] + ' holds the same contents as ' + target_id + ' (not deploying)')
+                add_targets(same_contents[0], '${WLS_TARGETS}')
             else:
                 # Each build is its own version (<spec>.<UTC build time>), so a new one
                 # goes in BESIDE the deployed ones: a referenced library can't be
