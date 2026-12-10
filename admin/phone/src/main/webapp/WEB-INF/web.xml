@@ -63,6 +63,13 @@
 	<security-role>
 		<role-name>Monitor</role-name>
 	</security-role>
+	<!-- The participant role (PhoneSettings participantRoles, "Participant" by
+	     default): someone who may phone and join rooms but administers nothing.
+	     Declared so isUserInRole can answer for it (an undeclared name is never
+	     in role); weblogic.xml maps it to the directory group of the same name. -->
+	<security-role>
+		<role-name>Participant</role-name>
+	</security-role>
 
 	<!-- Static files are re-checked (304 when unchanged), so a redeploy never
 	     pairs a new page with a cached old script. -->

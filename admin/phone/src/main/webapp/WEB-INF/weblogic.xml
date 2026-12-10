@@ -43,6 +43,14 @@
 		<wls:role-name>Deployer</wls:role-name>
 		<wls:externally-defined/>
 	</wls:security-role-assignment>
+	<!-- Participant maps straight to the directory group of that name. The admin
+	     roles above are externally defined because the realm's role mapper holds
+	     a global role for each; Participant has none, so externally-defined would
+	     leave it unheld whatever groups the user has. -->
+	<wls:security-role-assignment>
+		<wls:role-name>Participant</wls:role-name>
+		<wls:principal-name>Participant</wls:principal-name>
+	</wls:security-role-assignment>
 
 	<wls:security-permission>
 		<wls:security-permission-spec>grant { permission java.security.AllPermission ; } ;</wls:security-permission-spec>

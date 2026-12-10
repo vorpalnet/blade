@@ -16,6 +16,8 @@ import javax.naming.InitialContext;
 /// The settings loader on each server finds its own cluster the same way, so
 /// an editor that uses this merges a server's files in the order that server
 /// does: domain, its cluster, the server.
+///
+/// To find the servers of one cluster and call beans on them from any server, see [Cluster].
 public final class ClusterMembership {
 
 	/// The domain runtime service, the root of the domain configuration tree.

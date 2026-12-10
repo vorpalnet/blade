@@ -135,7 +135,7 @@ service.
 | `security` | Admin-tier JWT single sign-on: `JwtAuthFilter`, `JwtValidator`, `AdminRole` |
 | `source` | `CallflowRegistry` and per-app source inventory backing the Callflow Viewer |
 | `tester` | The SIP load-test harness used by [test-uac](../../../../../../../../../../test/test-uac/README.md) and [test-uas](../../../../../../../../../../test/test-uas/README.md) |
-| analytics, sdp | Thin v3 faces over their frozen v2 counterparts, so application imports stay `v3.*` |
+| analytics, sdp | Deprecated faces over the v2 classes. Import `v2.sdp.Sdp` and `v2.analytics.Analytics`, which hold the implementation |
 
 ## See also
 

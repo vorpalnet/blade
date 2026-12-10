@@ -59,7 +59,11 @@ public class WebrtcServlet extends AsyncSipServlet {
 
 	@Override
 	protected void servletCreated(SipServletContextEvent event) {
-		captureOutboundInterface(event);
+		try {
+			captureOutboundInterface(event);
+		} catch (RuntimeException e) {
+			sipLogger.severe("WebrtcServlet: could not read the outbound interfaces: " + e);
+		}
 		try {
 			settings = new SettingsManager<WebrtcSettings>(event) {
 				@Override
@@ -224,12 +228,31 @@ public class WebrtcServlet extends AsyncSipServlet {
 			return;
 		}
 		java.util.List<javax.servlet.sip.SipURI> interfaces = (java.util.List<javax.servlet.sip.SipURI>) attribute;
-		javax.servlet.sip.SipURI chosen = interfaces.get(0);
-		for (javax.servlet.sip.SipURI candidate : interfaces) {
+		// The container parses each entry as it is read, and an engine listening on every address
+		// lists the IPv6 loopback with its zone id, `sips:[0:0:0:0:0:0:0:1%lo]`, which its own
+		// parser refuses with IllegalArgumentException. Skip such an entry rather than let it end
+		// servletCreated before the settings load (the gateway then refuses every browser).
+		javax.servlet.sip.SipURI chosen = null;
+		for (int i = 0; i < interfaces.size(); i++) {
+			javax.servlet.sip.SipURI candidate;
+			try {
+				candidate = interfaces.get(i);
+			} catch (IllegalArgumentException unparseable) {
+				sipLogger.warning("WebrtcServlet: skipping outbound interface " + i + ": " + unparseable.getMessage());
+				continue;
+			}
+			if (chosen == null) {
+				chosen = candidate;
+			}
 			if ("tcp".equalsIgnoreCase(candidate.getTransportParam())) {
 				chosen = candidate;
 				break;
 			}
+		}
+		if (chosen == null) {
+			sipLogger.severe("WebrtcServlet: no outbound interface parses; "
+					+ "browser registrations cannot build a routable contact");
+			return;
 		}
 		outboundInterface = chosen;
 		sipLogger.info("WebrtcServlet: contact interface " + chosen);

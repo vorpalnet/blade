@@ -3,8 +3,6 @@ package org.vorpal.blade.framework.v3.media;
 import javax.media.mscontrol.MediaSession;
 import javax.servlet.sip.SipApplicationSession;
 
-import com.bea.wcp.sip.WlssAction;
-import com.bea.wcp.sip.WlssSipApplicationSession;
 
 import org.vorpal.blade.framework.AsyncSipServlet;
 
@@ -27,15 +25,12 @@ public class MediaRefreshBean implements MediaRefresh {
 			return "no-session";
 		}
 		try {
-			return (String) ((WlssSipApplicationSession) sas).doAction(new WlssAction() {
-				@Override
-				public Object run() throws Exception {
-					if (MediaCallflow.liveSession(sasId) != null) {
-						return "already-live";
-					}
-					MediaSession ms = MediaCallflow.reattach(sas);
-					return (ms == null) ? "no-session" : "reattached";
+			return org.vorpal.blade.framework.v3.Callflow.locked(sas, () -> {
+				if (MediaCallflow.liveSession(sasId) != null) {
+					return "already-live";
 				}
+				MediaSession ms = MediaCallflow.reattach(sas);
+				return (ms == null) ? "no-session" : "reattached";
 			});
 		} catch (Exception e) {
 			return "failed: " + e.getMessage();

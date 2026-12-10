@@ -101,6 +101,9 @@ public class SignalEndpoint {
 			case SignalProtocol.PRESENCE_PUBLISH:
 				publishPresence(session, event);
 				break;
+			case SignalProtocol.RING_SEND:
+				org.vorpal.blade.services.webrtc.v3.Ring.send(session, event);
+				break;
 			default:
 				if (type.startsWith(FarSideEvents.FAR_SIDE_PREFIX)) {
 					forwardToCall(session, event); // a request to the application behind the call

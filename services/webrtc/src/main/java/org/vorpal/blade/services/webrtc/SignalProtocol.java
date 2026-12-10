@@ -93,6 +93,12 @@ public final class SignalProtocol {
 	/// [#PRESENCE_NOTIFY].
 	public static final String PRESENCE_PUBLISH = "presence.publish";
 
+	/// Ring another person's browsers into a room, or take a ring back: `data.to` (`user@host`, or a
+	/// bare user on the sender's own host), `data.room` (the room the caller has joined) and
+	/// `data.action` (`offer`, `cancel`, `decline` or `answered`). Every socket of `to`, on any node,
+	/// gets [#RING_NOTIFY]. See `v3.Ring`.
+	public static final String RING_SEND = "ring.send";
+
 	// ---- gateway -> browser -------------------------------------------------------------------
 
 	/// The address is claimed and calls can now arrive. `data.aor` is the address that was actually
@@ -176,6 +182,11 @@ public final class SignalProtocol {
 	/// `skill-<name>` tuple per skill, open when Ready for it) and `data.state` the
 	/// `Subscription-State`. Written to every socket of the address.
 	public static final String PRESENCE_NOTIFY = "presence.notify";
+
+	/// Someone rang this address: `data.from` (the ringing browser's address, as its token named it),
+	/// `data.to`, `data.room` and `data.action`, as [#RING_SEND] describes. Written to every socket of
+	/// the address.
+	public static final String RING_NOTIFY = "ring.notify";
 
 	/// A room sent this browser a message: `data.room`, `data.seq`, `data.from` (the sender's
 	/// address, as the network asserted it), `data.displayName`, `data.atMs`, `data.to` on a private

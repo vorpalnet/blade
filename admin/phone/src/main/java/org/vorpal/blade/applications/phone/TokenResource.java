@@ -78,6 +78,28 @@ public class TokenResource {
 		body.put("allowChosenAddress", settings.isAllowChosenAddress());
 		body.put("gateway", settings.getGateway());
 		body.put("stunServer", settings.getStunServer());
+		// DIAGNOSTIC (softphone goal, 2026-12-09): which principals the container gave this sign-in
+		// and which participant roles it holds. Remove once Jeff confirms test-user tokens work.
+		List<String> principals = new ArrayList<>();
+		try {
+			javax.security.auth.Subject subject = (javax.security.auth.Subject) Class.forName("weblogic.security.Security")
+					.getMethod("getCurrentSubject").invoke(null);
+			if (subject != null) {
+				for (Principal p : subject.getPrincipals()) {
+					principals.add(p.getClass().getSimpleName() + ":" + p.getName());
+				}
+			}
+		} catch (Throwable t) {
+			principals.add("unavailable: " + t);
+		}
+		body.put("principals", principals);
+		List<String> held = new ArrayList<>();
+		for (String role : settings.getParticipantRoles()) {
+			if (role != null && security.isUserInRole(role)) {
+				held.add(role);
+			}
+		}
+		body.put("participantRolesHeld", held);
 		return Response.ok(body).header("Cache-Control", "no-store").build();
 	}
 

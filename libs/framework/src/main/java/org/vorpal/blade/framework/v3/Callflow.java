@@ -141,6 +141,49 @@ public abstract class Callflow extends org.vorpal.blade.framework.Callflow {
 		}
 	}
 
+	// ================================================================= locking
+
+	/// Work to run under an application session's lock ([#locked]).
+	@FunctionalInterface
+	public interface Locked<T> {
+		T run() throws Exception;
+	}
+
+	/// Run `work` holding `app`'s lock, from any thread: an EJB, a listener, a worker. A callflow, a
+	/// SIP timer or a media continuation already holds it, and there `work` simply runs. Inside,
+	/// [#sendRequest] and [#sendResponse] with a callback work as they do in a callflow: the
+	/// callback is kept with the call, and runs when the response or request arrives.
+	///
+	/// So a bean that must act on a call sends with a callback and returns, rather than parking a
+	/// thread to wait for the answer (`flow` is any callflow of the application):
+	///
+	/// ```java
+	/// Callflow.locked(app, () -> {
+	///     flow.sendRequest(dialog.createRequest("INVITE"), response -> report(appId, response.getStatus()));
+	///     return null;
+	/// });
+	/// ```
+	///
+	/// Keep `work` short: every message of the call waits for the lock. Returns what `work`
+	/// returns; an exception from `work` comes back unchecked, a checked one wrapped in an
+	/// [IllegalStateException].
+	public static <T> T locked(SipApplicationSession app, Locked<T> work) {
+		try {
+			@SuppressWarnings("unchecked")
+			T result = (T) ((com.bea.wcp.sip.WlssSipApplicationSession) app).doAction(new com.bea.wcp.sip.WlssAction() {
+				@Override
+				public Object run() throws Exception {
+					return work.run();
+				}
+			});
+			return result;
+		} catch (RuntimeException e) {
+			throw e;
+		} catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
 	// ================================================================= tracing
 
 	/// `SipApplicationSession` attribute (Boolean) — is this call armed for

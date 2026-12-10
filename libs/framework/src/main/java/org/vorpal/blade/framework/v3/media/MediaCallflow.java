@@ -36,7 +36,6 @@ import javax.servlet.sip.SipServletRequest;
 import javax.servlet.sip.SipServletResponse;
 import javax.servlet.sip.SipSession;
 
-import com.bea.wcp.sip.WlssAction;
 import org.vorpal.blade.framework.v2.analytics.Analytics;
 import org.vorpal.blade.framework.v3.events.AnalyticsEventMapper;
 
@@ -343,6 +342,18 @@ public abstract class MediaCallflow extends Callflow {
 		URI resolved = resolveDestination(destination);
 		describeRecording(destination, attributes);
 		recorder.record(resolved, null, Parameters.NO_PARAMETER);
+	}
+
+	/// Record with no continuation and no call: what [#record(MediaGroup, URI, Map, Callback)] does
+	/// to the media group (resolve the destination, describe the recording, start the recorder),
+	/// for a recorder that runs where there is no SIP application session to hold a callback, such
+	/// as a room on the media tier. The recorder runs until its group is stopped or released; the
+	/// caller listens on the recorder itself if it needs to hear the end.
+	public static void recordUnbound(MediaGroup mediaGroup, URI destination, Map<String, String> attributes)
+			throws MsControlException {
+		URI resolved = resolveDestination(destination);
+		describeRecording(destination, attributes);
+		mediaGroup.getRecorder().record(resolved, null, Parameters.NO_PARAMETER);
 	}
 
 	/// Harvest the recording's attributes from session state.
@@ -1837,20 +1848,17 @@ public abstract class MediaCallflow extends Callflow {
 			try {
 				// Re-enter the app-session lock. If the driver already fired us under
 				// the lock, doAction is a re-entrant no-op; otherwise it acquires it.
-				((WlssSipApplicationSession) app).doAction(new WlssAction() {
-					@Override
-					public Object run() throws Exception {
-						String key = cbKey(msUri, verb);
-						@SuppressWarnings("unchecked")
-						Callback<E> callback = (Callback<E>) app.getAttribute(key);
-						if (callback != null) {
-							app.removeAttribute(key); // one-shot, like a response callback
-							app.removeAttribute(key + DIGITS_WANTED);
-							app.removeAttribute(key + DIGITS_HEARD);
-							callback.accept(event);   // Callback.accept wraps checked exceptions
-						}
-						return null;
+				locked(app, () -> {
+					String key = cbKey(msUri, verb);
+					@SuppressWarnings("unchecked")
+					Callback<E> callback = (Callback<E>) app.getAttribute(key);
+					if (callback != null) {
+						app.removeAttribute(key); // one-shot, like a response callback
+						app.removeAttribute(key + DIGITS_WANTED);
+						app.removeAttribute(key + DIGITS_HEARD);
+						callback.accept(event);   // Callback.accept wraps checked exceptions
 					}
+					return null;
 				});
 			} catch (Exception e) {
 				sipLogger.severe("MediaCallflow.MediaDispatcher: continuation for " + verb + " on " + msUri
