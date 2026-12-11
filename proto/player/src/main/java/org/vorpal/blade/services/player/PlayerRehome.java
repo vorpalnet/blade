@@ -25,8 +25,8 @@ import org.vorpal.blade.framework.v3.media.MediaCallflow;
 ///
 /// One rehome runs per room however many legs report the loss (they all shared one media session,
 /// so they all fire at once) — the first reporter wins the guard and carries the whole room.
-/// Play-mode calls (no room) are not rehomed yet: logged, and the caller's next action ends the
-/// call cleanly. This class extends [MediaCallflow] for its verbs; it is never dispatched a SIP
+/// Play-mode calls (no room) are not rehomed: the caller is hung up ([#hangUpLost]), because a
+/// prompt or a collect cannot resume on a fresh media session mid-way. This class extends [MediaCallflow] for its verbs; it is never dispatched a SIP
 /// request of its own.
 public class PlayerRehome extends MediaCallflow {
 	private static final long serialVersionUID = 1L;
@@ -47,7 +47,12 @@ public class PlayerRehome extends MediaCallflow {
 		}
 		if (anchor.room == null) {
 			sipLogger.warning("PlayerRehome: media server lost under play-mode call " + appId
-					+ " (" + msUri + ") — not rehomed (room calls only today)");
+					+ " (" + msUri + "), hanging up");
+			try {
+				new PlayerRehome().hangUpLost(appId);
+			} catch (Exception e) {
+				sipLogger.severe("PlayerRehome: play-mode call " + appId + " not hung up: " + causeChain(e));
+			}
 			return;
 		}
 		Room room = Room.get(anchor.room);
@@ -125,6 +130,36 @@ public class PlayerRehome extends MediaCallflow {
 			}
 		}
 		return carried;
+	}
+
+	/// A play-mode call whose media server is gone: nothing can be played or collected, so BYE the
+	/// caller under the call's lock (we arrive on the loss-report thread) and release what is left.
+	private void hangUpLost(final String appId) throws Exception {
+		final SipApplicationSession app = getSipUtil().getApplicationSessionById(appId);
+		if (app == null) {
+			PlayerBye.teardown(appId);
+			return;
+		}
+		final PlayerRehome self = this;
+		((WlssSipApplicationSession) app).doAction(new WlssAction() {
+			@Override
+			public Object run() throws Exception {
+				return self.byeLost(appId, app);
+			}
+		});
+	}
+
+	/// Under the SAS lock: BYE the dialog if it is up, then tear the media down.
+	Object byeLost(String appId, SipApplicationSession app) throws Exception {
+		SipSession dialog = dialogOf(app);
+		if (dialog != null && dialog.getState() == SipSession.State.CONFIRMED) {
+			sendRequest(dialog.createRequest("BYE"), resp -> {
+				// the caller acknowledged; nothing further
+			});
+		}
+		PlayerBye.teardown(appId);
+		PlayerEvents.ended(app, org.vorpal.blade.framework.v3.events.BladeEventTypes.CALL_COMPLETED);
+		return null;
 	}
 
 	/// The exception and its causes, messages only — "generateSdpOffer failed" alone says

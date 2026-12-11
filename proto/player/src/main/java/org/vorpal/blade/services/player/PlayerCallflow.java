@@ -76,7 +76,9 @@ public class PlayerCallflow extends MediaCallflow {
 					sipLogger.warning(invite, "PlayerCallflow: the media server refused the caller's offer: "
 							+ answerEvent.getErrorText());
 					PlayerBye.teardown(appId);
-					sendResponse(invite.createResponse(488, "Not Acceptable Here"));
+					if (!invite.isCommitted()) {
+						sendResponse(invite.createResponse(488, "Not Acceptable Here"));
+					}
 					return;
 				}
 				SipServletResponse ok = invite.createResponse(200);
@@ -95,7 +97,11 @@ public class PlayerCallflow extends MediaCallflow {
 		} catch (MsControlException e) {
 			sipLogger.severe(invite, "PlayerCallflow: media anchor failed: " + e.getMessage());
 			PlayerBye.teardown(app.getId());
-			sendResponse(invite.createResponse(500, "Media server unavailable"));
+			// A refused offer may have been answered already (488, from the event above): the driver
+			// reports the failure as an event and then throws. One final response only.
+			if (!invite.isCommitted()) {
+				sendResponse(invite.createResponse(500, "Media server unavailable"));
+			}
 			PlayerEvents.ended(app, BladeEventTypes.CALL_DECLINED);
 		}
 	}
@@ -148,7 +154,11 @@ public class PlayerCallflow extends MediaCallflow {
 						return;
 					}
 					sipLogger.info(invite, "PlayerCallflow: menu joined " + joined.getEventType());
-					menuFirst(appId, invite);
+					try {
+						menuFirst(appId, invite);
+					} catch (MsControlException | RuntimeException e) {
+						menuFailed(invite, e);
+					}
 				});
 				return;
 			}
@@ -251,7 +261,11 @@ public class PlayerCallflow extends MediaCallflow {
 				timeouts(anchor.mg), first -> {
 					sipLogger.info(invite, "PlayerCallflow: menu first key '" + first.getSignalString() + "' ("
 							+ first.getQualifier() + ")");
-					menuSecond(appId, invite, prompt);
+					try {
+						menuSecond(appId, invite, prompt);
+					} catch (MsControlException | RuntimeException e) {
+						menuFailed(invite, e);
+					}
 				});
 	}
 
@@ -270,6 +284,7 @@ public class PlayerCallflow extends MediaCallflow {
 			}
 			javax.media.mscontrol.Parameters p = timeouts(a.mg);
 			p.put(javax.media.mscontrol.mediagroup.signals.SignalDetector.PATTERN[0], "#");
+			try {
 			receiveSignals(a.mg, 2, new javax.media.mscontrol.Parameter[] {
 					javax.media.mscontrol.mediagroup.signals.SignalDetector.PATTERN[0] }, null, p, second -> {
 						sipLogger.info(invite, "PlayerCallflow: menu second keys '" + second.getSignalString()
@@ -284,7 +299,17 @@ public class PlayerCallflow extends MediaCallflow {
 							hangup(invite);
 						});
 					});
+			} catch (MsControlException | RuntimeException e) {
+				menuFailed(invite, e);
+			}
 		});
+	}
+
+	/// A menu step the media server refused (it was unreachable, or the call's media is gone): end
+	/// the call rather than leave the caller in silence, waiting on a collect that never started.
+	private void menuFailed(SipServletRequest invite, Exception e) {
+		sipLogger.severe(invite, "PlayerCallflow: menu step failed, hanging up: " + e.getMessage());
+		hangup(invite);
 	}
 
 	/// Ten seconds for the first key, five between keys.
