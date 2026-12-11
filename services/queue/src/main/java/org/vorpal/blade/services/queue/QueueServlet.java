@@ -23,6 +23,7 @@
  */
 package org.vorpal.blade.services.queue;
 
+import javax.media.mscontrol.MsControlFactory;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -155,6 +156,17 @@ public class QueueServlet extends B2buaServlet {
 			for (String appId : LIVE.keySet()) {
 				releaseMedia(appId);
 			}
+			// A driver may own threads (node probes) and control channels; an undeploy must stop
+			// them or the old classloader lives on. Vendor-neutral: only AutoCloseable is assumed.
+			MsControlFactory factory = MediaCallflow.getMsControlFactory();
+			if (factory instanceof AutoCloseable) {
+				try {
+					((AutoCloseable) factory).close();
+				} catch (Exception ignore) {
+					// best effort
+				}
+			}
+			MediaCallflow.setMsControlFactory(null);
 
 			settingsManager.unregister();
 		} catch (Exception e) {

@@ -1,5 +1,6 @@
 package org.vorpal.blade.services.webrtc;
 
+import javax.media.mscontrol.MsControlFactory;
 import java.util.Properties;
 import java.util.ServiceLoader;
 
@@ -130,6 +131,17 @@ public class WebrtcServlet extends AsyncSipServlet {
 	protected void servletDestroyed(SipServletContextEvent event) {
 		sipLogger.info("WebrtcServlet: stopped");
 		try {
+			// A driver may own threads (node probes) and control channels; an undeploy must stop
+			// them or the old classloader lives on. Vendor-neutral: only AutoCloseable is assumed.
+			MsControlFactory factory = MediaCallflow.getMsControlFactory();
+			if (factory instanceof AutoCloseable) {
+				try {
+					((AutoCloseable) factory).close();
+				} catch (Exception ignore) {
+					// best effort
+				}
+			}
+			MediaCallflow.setMsControlFactory(null);
 			if (settings != null) {
 				settings.unregister();
 			}
