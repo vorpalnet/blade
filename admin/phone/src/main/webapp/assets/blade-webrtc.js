@@ -26,6 +26,7 @@ const EVENT = {
   CALL_HANGUP: 'call.hangup',
   CALL_DTMF: 'call.dtmf',
   PRESENCE_PUBLISH: 'presence.publish',
+  RING_SEND: 'ring.send',
   // gateway -> browser
   SESSION_READY: 'session.ready',
   CALL_INCOMING: 'call.incoming',
@@ -36,6 +37,7 @@ const EVENT = {
   CALL_UPDATE: 'call.update',
   PRESENCE_PUBLISHED: 'presence.published',
   PRESENCE_NOTIFY: 'presence.notify',
+  RING_NOTIFY: 'ring.notify',
   ERROR: 'signal.error',
   // both
   ICE_CANDIDATE: 'ice.candidate',
@@ -45,7 +47,7 @@ const EVENT = {
  * A phone. Construct it, connect(), then call() or wait for onIncoming.
  *
  * Events you can assign: onRegistered, onIncoming, onProgress, onEstablished, onConnected, onEnded,
- * onError, onRemoteStream, onStateChange.
+ * onError, onRemoteStream, onStateChange, onRing.
  *
  * Every call offers a video section, so video shows whenever the far end sends some, and the
  * camera can be switched on mid-call with setCamera() without renegotiating. A far end that wants
@@ -112,6 +114,12 @@ export class BladePhone {
      * skills: { name: readyForIt } }.
      */
     this.onPresenceState = () => {};
+    /**
+     * Another browser rang this address into a room, or answered, declined or cancelled such a
+     * ring, or asked to move the call in progress into a room: { from, to, room, action }. The
+     * ring carries no media; joining the room is the page's business.
+     */
+    this.onRing = () => {};
   }
 
   // ---- session ----------------------------------------------------------------------------
@@ -237,6 +245,14 @@ export class BladePhone {
    */
   setReady(ready, skills = []) {
     this.#send(EVENT.PRESENCE_PUBLISH, null, { status: ready ? 'open' : 'closed', skills });
+  }
+
+  /**
+   * Ring `to` into `room` (see onRing): `action` is offer, cancel, decline, answered or anchor.
+   * Resolves nothing; whether anyone heard shows as them joining the room.
+   */
+  ring(to, room, action) {
+    this.#send(EVENT.RING_SEND, null, { to, room, action });
   }
 
   /** Send a DTMF digit on an established call. */
@@ -374,6 +390,10 @@ export class BladePhone {
 
       case EVENT.PRESENCE_NOTIFY:
         if (event.data?.body) this.onPresenceState(presenceView(event.data.body));
+        break;
+
+      case EVENT.RING_NOTIFY:
+        if (event.data) this.onRing(event.data);
         break;
 
       case EVENT.ERROR:

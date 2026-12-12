@@ -3,8 +3,8 @@
  * open when the network is briefly gone. Network first, always: a redeploy must never leave a phone
  * running an old script. The cache is only a fallback for the app's own files.
  */
-const CACHE = 'videophone-v4';
-const SHELL = ['./', 'index.html', 'assets/app.css?v=3', 'assets/app.js?v=4', 'assets/blade-webrtc.js?v=2',
+const CACHE = 'videophone-v6';
+const SHELL = ['./', 'index.html', 'assets/app.css?v=4', 'assets/app.js?v=6', 'assets/blade-webrtc.js?v=3',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

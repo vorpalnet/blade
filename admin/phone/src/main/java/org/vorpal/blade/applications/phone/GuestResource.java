@@ -26,9 +26,9 @@ import org.vorpal.blade.framework.v3.security.JwtIssuer;
 /// first of the deployment's participant roles, which the gateway must admit (its `browserRoles`).
 /// The token's subject is `guest:<name>`, so the gateway's log tells a guest from an account.
 ///
-/// Nothing checks who a guest is: while guests are on, anyone may take any name, including the name
-/// of someone with an account, until a registrar knows who owns which address. Turn it off when
-/// the testing is done.
+/// Nothing checks who a guest is: while guests are on, anyone may take any free name. A name that
+/// belongs to an account ([AccountResource]) or is reserved is refused. Turn guests off when the
+/// testing is done.
 @Path("/guest")
 public class GuestResource {
 
@@ -66,6 +66,9 @@ public class GuestResource {
 		if (!NAME.matcher(name).matches()) {
 			return error(Response.Status.BAD_REQUEST,
 					"A name is up to 32 lower-case letters, digits, dots, dashes or underscores.");
+		}
+		if (AccountResource.ownedOrReserved(settings, name)) {
+			return error(Response.Status.CONFLICT, "The name " + name + " belongs to an account or is reserved. Pick another.");
 		}
 		List<String> participant = settings.getParticipantRoles();
 		if (participant.isEmpty() || participant.get(0) == null) {

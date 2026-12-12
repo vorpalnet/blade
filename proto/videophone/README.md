@@ -19,16 +19,28 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
 - **Phone numbers:** dialed as `+1...`. The gateway anchors the call on the media server, because a
   phone cannot do ICE or DTLS. The far end sends no video, so the page shows the person's initial
   and a keypad for menus.
-- **No account:** the page is public. Once per phone the person picks a name; the phone app
-  (`blade-phone`, deployed beside it) mints a gateway token for `<name>@<aorDomain>` from
-  `/blade/phone/api/v1/guest/token`. Nothing checks who they are: anyone may take any name, until a
-  registrar knows who owns which address.
+- **Accounts:** with `accounts.enabled` in `blade-phone.json`, the page asks the person to sign in
+  or create an account (an email address, a password, and a name to be called at). The phone app
+  sets a sign-in cookie that lasts 30 days, so the page signs in by itself after that. The page
+  then asks the phone app for a gateway token for the account's own address. An iPhone keeps the
+  home-screen app's cookies apart from Safari's, so a person signs in once inside the installed
+  app. Links mailed to confirm the address or reset the password open the page with `?verify=` or
+  `?reset=`.
+- **Guests:** with accounts off and `allowGuests` on, the person picks a name and nothing checks
+  who they are. `?as=<name>@<domain>` makes the page a guest by that name, for the headless tests.
 - **Call alerts (Web Push):** with the person's permission the app subscribes to push and sends the
   subscription when it registers; the gateway registers it as a push binding (RFC 8599) beside the
   live contact. With alerts on, the app puts its line down when it goes to the background. A call
   then finds only the push binding: proxy-registrar pushes "jeff is calling" to the phone and waits
   (30 s); tapping the notification opens the app, which registers again, and the registrar hands it
   the call, which it answers.
+- **Media server features (optional):** a deployment may overlay `assets/features.js`, which the
+  page loads at start and goes without when it is absent. Gryphon's (`gryphon/videophone-node`)
+  adds Record, Captions with translation, Alice, Hold and Add person. A call between two browsers
+  never touches a media server, so the first of those pressed moves the call into a room on one:
+  both browsers join the room, and each puts the direct call down only once it sees the other
+  there, so the sound does not drop. The gateway carries the request as a ring with the action
+  `anchor`.
 - **The name, people and recent calls** are kept in the browser (localStorage), not on
   the server.
 
@@ -39,8 +51,9 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
   `use-auth-secret`, the same secret).
 - For call alerts: `vapidPublicKey`, `vapidPrivateKey` and `vapidSubject` in
   `proxy-registrar.json`, and the same `vapidPublicKey` in `blade-phone.json`.
-- `allowGuests` on in `blade-phone.json` (off turns the app away), and a participant role in
-  both `participantRoles` there and `browserRoles` in `webrtc.json`: guest tokens carry it.
+- `accounts.enabled` (or `allowGuests`) on in `blade-phone.json`, the account tables in the
+  analytics database (`upgrade.sh`), and a participant role in both `participantRoles` there and
+  `browserRoles` in `webrtc.json`: account and guest tokens carry it.
 - In `fsmar.json`, state `webrtc`, before the state's default:
   `${requestURI} matches '.*;person([;?>].*)?'` → `proxy-registrar`.
 - Phone numbers reach the network only where the webrtc state has a rule sending them to the

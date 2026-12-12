@@ -60,7 +60,11 @@ public class Ring implements ServletContextListener, EventSubscriber.Handler {
 	/// What a ring may say. `offer` starts ringing; `cancel` is the caller giving up; `decline` is
 	/// the callee refusing, sent back to the caller; `answered` is the callee accepting on one device,
 	/// sent to the callee's own address so the other devices stop ringing, and to the caller.
-	public static final Set<String> ACTIONS = Set.of("offer", "cancel", "decline", "answered");
+	/// `anchor` moves a call already in progress into the room: the two browsers talk peer to peer,
+	/// one of them wants something only a media server can do (record, captions, translation), so it
+	/// joins the room and asks the other to join it too. The device in a call with `from` acts on it;
+	/// the person's other devices ignore it.
+	public static final Set<String> ACTIONS = Set.of("offer", "cancel", "decline", "answered", "anchor");
 
 	/// A room id the page may name: a SIP user part with no escapes, as the room's INVITE will carry it.
 	static final Pattern ROOM = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");

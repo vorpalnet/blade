@@ -35,6 +35,7 @@ public class PhoneSettings extends Configuration implements Serializable {
 	private JwtIssuerConfig jwt = defaultIssuer();
 	private java.util.List<String> participantRoles = new java.util.ArrayList<>();
 	private boolean allowGuests = false;
+	private AccountSettings accounts = new AccountSettings();
 	private String turnServer;
 	private String turnSecret;
 	private String vapidPublicKey;
@@ -125,6 +126,15 @@ public class PhoneSettings extends Configuration implements Serializable {
 
 	public void setAllowGuests(boolean allowGuests) {
 		this.allowGuests = allowGuests;
+	}
+
+	@JsonPropertyDescription("Accounts for the browser phones: an email address and a password, a name to be called at, and a sign-in that lasts on the browser.")
+	public AccountSettings getAccounts() {
+		return accounts;
+	}
+
+	public void setAccounts(AccountSettings accounts) {
+		this.accounts = (accounts == null) ? new AccountSettings() : accounts;
 	}
 
 	@JsonPropertyDescription("How this app mints the short-lived token a browser presents to the gateway. The issuer and audience values must match the corresponding settings on the webrtc service, or the gateway will reject every browser.")

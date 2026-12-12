@@ -6,11 +6,13 @@
  * peer to peer; a call to a phone number goes out through the gateway, and the far end, having no
  * camera, sends no video (the page then shows the person's initial instead).
  *
- * No account is needed. Once per phone the person picks a name, and the phone app
- * (/blade/phone/api/v1/guest) mints a gateway token for <name>@<domain> each time the page
- * registers. The page keeps one registered socket while it is
- * open, so a call can ring it; a phone that sleeps closes the socket, and the page registers again
- * when it wakes.
+ * Who is calling: with accounts on in the phone app (blade-phone.json accounts.enabled), a person
+ * signs in with an email address and a password and is called at <name>@<domain>. The sign-in is
+ * a cookie the phone app sets and only it reads (HttpOnly), so it lasts on this browser without the
+ * page keeping anything secret. With accounts off and guests on, the person just picks a name. Either
+ * way the phone app mints a gateway token each time the page registers. The page keeps one
+ * registered socket while it is open, so a call can ring it; a phone that sleeps closes the socket,
+ * and the page registers again when it wakes.
  *
  * The name, people and recent calls live in this browser only (localStorage).
  *
@@ -18,9 +20,14 @@
  * subscription with its registration. The gateway registers it as a push binding (RFC 8599), so
  * when the app is closed a call wakes the phone with a notification (sw.js); tapping it opens the
  * app, which registers again and answers that call when it arrives.
+ *
+ * Media server features: a call between two browsers never touches a media server, so recording,
+ * captions and the like need the call moved onto one. That is a deployment's choice, so it is an
+ * optional module, assets/features.js, absent from this WAR: a deployment that has one overlays it,
+ * and this page loads it at start through the `host` object below. Without it the page is a phone.
  */
 
-import { BladePhone } from './blade-webrtc.js?v=2';
+import { BladePhone } from './blade-webrtc.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,7 +50,9 @@ if (params.get('relay') === '1') {
   window.RTCPeerConnection.prototype = Native.prototype;
 }
 
-let session = null;     // the phone app's guest settings: { guests, domain, gateway, stunServer }
+let session = null;     // the phone app's settings: { accounts, guests, domain, gateway, stunServer, account? }
+/// Signed in with an account (accounts on), rather than a guest's chosen name.
+let accountMode = false;
 let myName = null;
 let settingUp = false;
 /// A call to answer as soon as it rings: the person tapped its notification. `{ from, until }`.
@@ -62,6 +71,8 @@ let camera = null;      // our camera, while it is on
 let facing = 'user';
 let contacts = [];
 let recents = [];
+/// The media server features module's hooks, when the deployment has one (see loadFeatures).
+let features = null;
 
 // ==== small helpers ============================================================================
 
@@ -126,8 +137,32 @@ async function loadGuest() {
   return r.json();
 }
 
+/** The phone app's settings, and who is signed in on this browser. */
+async function loadAccount() {
+  const r = await fetch(`${PHONE_API}/account`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+  if (r.status === 404) return loadGuest();     // a phone app from before accounts
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  return r.json();
+}
+
+/** POST to the account API; rejects with the server's own words and the status. */
+async function accountPost(path, body) {
+  const r = await fetch(`${PHONE_API}/account/${path}`, {
+    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, cache: 'no-store',
+    body: JSON.stringify(body || {}),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(data.error || `HTTP ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return data;
+}
+
 /** A token for `name`: it lives about a minute, so one is minted per registration. */
 async function mintToken(name) {
+  if (accountMode) return accountPost('token', {});
   const r = await fetch(`${PHONE_API}/guest/token`, {
     method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, cache: 'no-store',
     body: JSON.stringify({ name }),
@@ -262,7 +297,18 @@ async function register() {
   try {
     grant = await mintToken(myName);
   } catch (e) {
-    if (e.status === 403 || e.status === 400) {
+    if (accountMode && e.status === 401) {
+      // The sign-in ended (signed out elsewhere, or a new password): sign in again.
+      lineState('offline', e.message);
+      return signIn('Your sign-in ended. Sign in again.');
+    }
+    if (accountMode && e.status === 403) {
+      // Not confirmed yet: no amount of retrying helps until the link is opened.
+      lineState('offline', e.message);
+      notice(e.message);
+      return;
+    }
+    if (e.status === 403 || e.status === 400 || e.status === 409) {
       // Guests were turned off, or the name is refused: ask again rather than retry forever.
       lineState('offline', e.message);
       return setup(e.message);
@@ -280,7 +326,7 @@ async function register() {
     backoff = 1000;
     myAor = phone.aor;
     lineReady = true;
-    $('who').textContent = `${myName} · ${myAor}`;
+    if (!accountMode) $('who').textContent = `${myName} · ${myAor}`;
     lineState('ready');
   } catch (e) {
     lineState('offline', e.message);
@@ -314,6 +360,9 @@ function wirePhone() {
     if (document.visibilityState === 'visible' && !settingUp && !asleep) retry();
   };
   phone.onIncoming = ({ from }) => incoming(from);
+  // A ring into a room (another browser moving our call onto the media server, or asking us into
+  // one) is the features module's business; a page without one has no rooms.
+  phone.onRing = (d) => { log('ring', d.action, d.from, d.room); features?.onRing(d); };
   phone.onProgress = (d) => {
     log('progress', d.status);
     if (!call) return;
@@ -324,6 +373,9 @@ function wirePhone() {
   phone.onEstablished = () => connected();
   phone.onEnded = (d) => {
     log('ended', d.reason);
+    // The direct call was put down because the call moved onto the media server: the call goes on.
+    // During the move too; should the move fail, the call ends then (host.notAnchored).
+    if (call?.anchored || call?.room) { call.directGone = true; return; }
     if (ringing) { missed(`Missed call from ${nameOf(ringing.from)}.`); return; }
     if (call) endCall(endedText(d.reason), call.startedAt ? 'answered' : 'not answered');
   };
@@ -451,7 +503,7 @@ function watchMedia(on) {
   lastIn = 0;
   lastOut = 0;
   mediaTimer = setInterval(async () => {
-    const pc = phone?.pc;
+    const pc = call?.anchored ? features?.peerConnection() : phone?.pc;
     if (!pc || !call) return;
     let bytesIn = 0;
     let bytesOut = 0;
@@ -606,9 +658,10 @@ function missed(text) {
 
 $('btn-decline').addEventListener('click', () => {
   if (!ringing) return;
-  const from = ringing.from;
+  const { from, room } = ringing;
   clearRinging();
-  phone.hangup();
+  if (room) phone.ring(from, room, 'decline');
+  else phone.hangup();
   stopCamera();
   keepAwake(false);
   addRecent(from, 'in', 'declined');
@@ -620,13 +673,23 @@ $('btn-answer').addEventListener('click', async () => {
   if (!ringing) return;
   unlockAudio();
   playRemote();                            // inside the tap: lets iOS play the far end later
-  const from = ringing.from;
+  const { from, room } = ringing;
   clearRinging();
   call = { role: 'callee', peer: from, video: from.includes('@'), startedAt: 0 };
   showCall('Connecting…');
   if (!camera) camera = await openCamera();
   if (camera) $('self').srcObject = camera;
   paintSelf();
+  if (room) {
+    // Asked into a room: the call is the room from the start.
+    phone.ring(from, room, 'answered');
+    try {
+      await features.joinRoom(room);
+    } catch (e) {
+      endCall(`Could not answer: ${e.message}`, 'failed');
+    }
+    return;
+  }
   try {
     await phone.answer();
   } catch (e) {
@@ -656,6 +719,7 @@ function showCall(state) {
   setPressed($('btn-camera'), false, 'Camera off', 'Camera on');
   setPressed($('btn-keypad'), false, 'Keypad', 'Keypad');
   $('btn-keypad').hidden = call.video;                // keys are for phone menus
+  features?.callShown(call);
   $('btn-flip').hidden = !call.video;
   $('btn-camera').hidden = !call.video;
   $('self').classList.toggle('back', facing === 'environment');
@@ -676,6 +740,7 @@ function connected() {
   stopTone();
   $('remote-state').textContent = 'Connected';
   watchMedia(true);
+  features?.callConnected(call);
   const pad = (n) => String(n).padStart(2, '0');
   call.clock = setInterval(() => {
     const s = Math.floor((Date.now() - call.startedAt) / 1000);
@@ -700,6 +765,7 @@ function endCall(text, outcome) {
     if (ending.noAnswer) clearTimeout(ending.noAnswer);
     if (ending.clock) clearInterval(ending.clock);
     if (phone.callId) phone.hangup();
+    features?.callEnded(ending);
     addRecent(ending.peer, ending.role === 'caller' ? 'out' : 'in', outcome || (ending.startedAt ? 'answered' : 'not answered'));
   }
   watchMedia(false);
@@ -730,6 +796,7 @@ $('btn-mute').addEventListener('click', () => {
   if (!call) return;
   const on = $('btn-mute').getAttribute('aria-pressed') !== 'true';
   phone.setMuted(on);
+  features?.setMuted(on);
   setPressed($('btn-mute'), on, 'Mute', 'Unmute');
 });
 
@@ -738,13 +805,17 @@ $('btn-camera').addEventListener('click', async () => {
   const off = $('btn-camera').getAttribute('aria-pressed') !== 'true';
   setPressed($('btn-camera'), off, 'Camera off', 'Camera on');
   if (off) {
+    const old = camera;
     await phone.setCamera(false);        // stops the camera, so its light goes out
+    // On the media server the direct call no longer holds the camera, so stop it here.
+    if (old) for (const t of old.getTracks()) t.stop();
     camera = null;
   } else {
     camera = await openCamera();
     $('self').srcObject = camera;
     await sendCamera();
   }
+  features?.setCamera(camera);
   paintSelf();
 });
 
@@ -758,6 +829,7 @@ $('btn-flip').addEventListener('click', async () => {
   $('self').srcObject = camera;
   $('self').classList.toggle('back', facing === 'environment');
   await sendCamera();
+  features?.setCamera(camera);
   paintSelf();
   log('flip: now', facing);
 });
@@ -883,6 +955,110 @@ window.addEventListener('pageshow', (e) => {
   if (e.persisted && session) { asleep = false; backoff = 1000; register(); }
 });
 
+// ==== media server features ====================================================================
+
+/**
+ * What the features module may see and do. The module owns the room: joining it, the far end's
+ * picture and sound once it is there, and leaving it when the call ends. The page keeps the call
+ * screen, the camera and the direct call.
+ */
+const host = {
+  $, log, notice, nameOf, bare, mintToken, playRemote,
+  get session() { return session; },
+  get myAor() { return myAor; },
+  get myName() { return myName; },
+  get call() { return call; },
+  get phone() { return phone; },
+  get camera() { return camera; },
+  /** Whether the person pressed Mute: hold must not undo it. */
+  get muted() { return $('btn-mute').getAttribute('aria-pressed') === 'true'; },
+  /** Our microphone, from the direct call, so the room hears the same one (a phone has one). */
+  get microphone() { return phone?.localStream?.getAudioTracks()[0] || null; },
+
+  /** The far end's picture and sound now come from the room. */
+  showRemote(stream) {
+    $('remote').srcObject = stream;
+    $('remote-audio').srcObject = stream;
+    playRemote();
+    for (const t of stream.getTracks()) {
+      t.addEventListener('unmute', paintRemote);
+      t.addEventListener('mute', paintRemote);
+      t.addEventListener('ended', paintRemote);
+    }
+    paintRemote();
+  },
+
+  /**
+   * The call is moving into room `id`. The room gets the same microphone and camera, so the direct
+   * call lets go of them now: whichever page puts the direct call down first, the other's library
+   * would otherwise stop the tracks the room is using. The direct call keeps sending them meanwhile.
+   */
+  anchoring(id) {
+    if (!call) return;
+    call.room = id;
+    phone.localStream = null;
+    phone.cameraStream = null;
+  },
+
+  /**
+   * The call now runs through the room: put the direct call down without ending the call on
+   * screen. The other browser does the same; whichever BYE comes first, neither page ends the call.
+   */
+  anchored() {
+    if (!call) return;
+    call.anchored = true;
+    if (phone.callId) phone.hangup();
+  },
+
+  /** The move failed: the call is still the direct one, if that is still up. */
+  notAnchored() {
+    if (!call) return;
+    call.room = null;
+    if (call.directGone) endCall('Call ended.', 'answered');
+  },
+
+  /** A room call came up (we were asked into a room, or the call started in one). */
+  connected() { connected(); },
+
+  /** The call is over, from the room's side: the other person left, or the room failed. */
+  endCall(text) { if (call) endCall(text, call.startedAt ? 'answered' : 'not answered'); },
+
+  /** Someone rang us into a room: ring like a call, and Answer joins the room. */
+  ringFromRoom(from, room) {
+    if (call || ringing) { phone.ring(from, room, 'decline'); return; }
+    ringing = { from: bare(from), room };
+    remember(ringing.from);
+    $('incoming-name').textContent = nameOf(ringing.from);
+    $('incoming-address').textContent = ringing.from;
+    show('incoming');
+    tonePattern([440, 480], 1000, 3000);
+    buzz(true);
+    keepAwake(true);
+    openCamera().then((c) => {
+      camera = c;
+      if (ringing && camera) $('incoming-self').srcObject = camera;
+      else if (!ringing) stopCamera();
+    });
+  },
+
+  /** The ring into a room was withdrawn before it was answered. */
+  ringGone(from, room, text) {
+    if (ringing && ringing.room === room) missed(text || `Missed call from ${nameOf(from)}.`);
+  },
+};
+
+/** The deployment's media server features, if it overlaid a module; the page works without one. */
+async function loadFeatures() {
+  try {
+    const mod = await import('./features.js');
+    features = mod.install(host);
+    log('media server features:', features.names?.join(', ') || 'on');
+  } catch (e) {
+    features = null;
+    log('no media server features here', e.message);
+  }
+}
+
 // ==== start ====================================================================================
 
 function installHint() {
@@ -895,12 +1071,173 @@ function installHint() {
   $('install').hidden = false;
 }
 
+// ==== accounts =================================================================================
+
+/** Show one of the account forms, with `problem` in its error line. */
+function showAuth(id, problem) {
+  show('start');
+  for (const f of ['setup-form', 'signin-form', 'register-form', 'forgot-form', 'reset-form']) $(f).hidden = f !== id;
+  const err = $(id).querySelector('[data-error]');
+  if (err) { err.textContent = problem || ''; err.hidden = !problem; }
+  const first = $(id).querySelector('input');
+  if (first && !first.value) first.focus();
+}
+
+for (const b of document.querySelectorAll('[data-show]')) {
+  b.addEventListener('click', () => showAuth(b.dataset.show, ''));
+}
+
+/** Ask for the camera and microphone at a tap, rather than in the middle of the first call. */
+async function askForCamera() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+    for (const t of s.getTracks()) t.stop();
+  } catch (e) {
+    log('permission', e.message);
+  }
+}
+
+/**
+ * Sign in, register, or reset: resolves once this browser is signed in. Each form posts to the
+ * phone app, which sets the sign-in cookie.
+ */
+function signIn(problem) {
+  settingUp = true;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  showAuth('signin-form', problem);
+  return new Promise((resolve) => {
+    const done = (data) => {
+      settingUp = false;
+      setAccount(data.account);
+      show('home');
+      resolve();
+      if (phone) { backoff = 1000; register(); }
+    };
+    const handle = (form, run) => {
+      $(form).onsubmit = async (e) => {
+        e.preventDefault();
+        unlockAudio();
+        const button = $(form).querySelector('button[type=submit]');
+        button.disabled = true;
+        try {
+          await run();
+        } catch (err) {
+          const line = $(form).querySelector('[data-error]');
+          line.textContent = err.message;
+          line.hidden = false;
+        } finally {
+          button.disabled = false;
+        }
+      };
+    };
+    handle('signin-form', async () => {
+      done(await accountPost('login', { email: $('signin-email').value.trim(), password: $('signin-password').value }));
+      $('signin-password').value = '';
+    });
+    handle('register-form', async () => {
+      const data = await accountPost('register', {
+        email: $('register-email').value.trim(),
+        handle: $('register-handle').value.trim().toLowerCase(),
+        displayName: $('register-handle').value.trim(),
+        password: $('register-password').value,
+      });
+      $('register-password').value = '';
+      await askForCamera();
+      done(data);
+      if (!data.account.verified && session.mail) notice(`We mailed a link to ${data.account.email}. Open it to confirm the address.`);
+    });
+    handle('forgot-form', async () => {
+      await accountPost('forgot', { email: $('forgot-email').value.trim() });
+      showAuth('signin-form', '');
+      const line = $('signin-form').querySelector('[data-error]');
+      line.textContent = 'If that address has an account, a link is on its way. It works for an hour.';
+      line.hidden = false;
+    });
+  });
+}
+
+$('register-handle').addEventListener('input', () => {
+  const n = $('register-handle').value.trim().toLowerCase();
+  $('register-address').textContent = /^[a-z0-9][a-z0-9._-]{1,31}$/.test(n) ? `People call you at ${n}@${session?.domain || ''}` : '';
+});
+
+/** The signed-in account: the name it is called at, and the Account panel. */
+function setAccount(acct) {
+  session.account = acct;
+  myName = acct.handle;
+  myAor = acct.aor;
+  $('who').textContent = `${acct.displayName && acct.displayName !== acct.handle ? `${acct.displayName} · ` : ''}${acct.aor}`;
+  $('account').hidden = false;
+  $('btn-change').hidden = true;
+  $('account-who').textContent = `Signed in as ${acct.email}.`;
+  $('account-unverified').hidden = acct.verified || !session.mail;
+}
+
+async function signOut(everywhere) {
+  if (call || ringing) return;
+  try { await accountPost('logout', { everywhere: !!everywhere }); } catch { /* signed out anyway */ }
+  lineReady = false;
+  phone?.disconnect();
+  $('account').hidden = true;
+  session.account = null;
+  notice(everywhere ? 'Signed out on every device.' : 'Signed out.');
+  await signIn('');
+}
+
+$('btn-signout').addEventListener('click', () => signOut(false));
+$('btn-signout-all').addEventListener('click', () => signOut(true));
+$('btn-resend').addEventListener('click', async () => {
+  try {
+    const r = await accountPost('resend', {});
+    notice(r.verified ? 'The address is confirmed.' : r.sent ? 'Sent. Open the link in the mail.' : 'This server sends no mail yet.');
+  } catch (e) { notice(e.message); }
+});
+
+/**
+ * A link from a mail: ?verify=<token> confirms the address, ?reset=<token> sets a new password.
+ * The token leaves the address bar at once, so it is not kept in history or shown on screen.
+ */
+async function followMailLink() {
+  const verify = params.get('verify');
+  const reset = params.get('reset');
+  if (!verify && !reset) return;
+  history.replaceState(null, '', location.pathname);
+  if (verify) {
+    try {
+      await accountPost('verify', { token: verify });
+      notice('Thank you: the address is confirmed.');
+      if (session.account) session.account.verified = true;
+    } catch (e) { notice(e.message); }
+    return;
+  }
+  settingUp = true;
+  showAuth('reset-form', '');
+  await new Promise((resolve) => {
+    $('reset-form').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const data = await accountPost('reset', { token: reset, password: $('reset-password').value });
+        $('reset-password').value = '';
+        session.account = data.account;
+        notice('The password is changed, and every other device is signed out.');
+        resolve();
+      } catch (err) {
+        const line = $('reset-form').querySelector('[data-error]');
+        line.textContent = err.message;
+        line.hidden = false;
+      }
+    };
+  });
+  settingUp = false;
+}
+
 /** The name, from this phone or from the person: resolves once a token is issued for it. */
 async function setup(problem) {
   settingUp = true;
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
-  show('start');
+  showAuth('setup-form', '');
   $('setup-name').value = myName || '';
   $('setup-error').textContent = problem || '';
   $('setup-error').hidden = !problem;
@@ -964,38 +1301,46 @@ async function start() {
   installHint();
   show('home');
   try {
-    session = await loadGuest();
+    session = await loadAccount();
   } catch (e) {
     $('who').textContent = `The phone service is not reachable (${e.message}).`;
-    return;
-  }
-  if (!session.guests) {
-    $('who').textContent = 'This phone service takes no guests (allowGuests is off in blade-phone.json).';
     return;
   }
   if (!session.gateway) {
     $('who').textContent = 'No gateway is configured for the phone app (gateway in blade-phone.json).';
     return;
   }
-  // A test names itself on the address: ?as=<name>@<domain>.
-  if (params.get('as')) {
-    myName = params.get('as').toLowerCase().split('@')[0];
+  // A test names itself on the address (?as=<name>@<domain>) and is a guest, where guests are on.
+  accountMode = !!session.accounts && !(params.get('as') && session.guests);
+  if (accountMode) {
+    await followMailLink();
+    if (session.account) setAccount(session.account);
+    else await signIn('');
   } else {
-    try { myName = localStorage.getItem(NAME_KEY); } catch { /* a private window keeps nothing */ }
-  }
-  if (!myName) {
-    await setup('');
+    if (!session.guests) {
+      $('who').textContent = 'This phone service takes no guests and has no accounts (blade-phone.json).';
+      return;
+    }
+    if (params.get('as')) {
+      myName = params.get('as').toLowerCase().split('@')[0];
+    } else {
+      try { myName = localStorage.getItem(NAME_KEY); } catch { /* a private window keeps nothing */ }
+    }
+    if (!myName) {
+      await setup('');
+    }
   }
   // Opened from a call's notification: answer that call when it rings.
   if (params.get('answer')) autoAnswer = { from: params.get('answer'), until: Date.now() + 45000 };
   myAor = `${myName}@${session.domain}`;
-  $('who').textContent = `${myName} · ${myAor}`;
+  if (!accountMode) $('who').textContent = `${myName} · ${myAor}`;
   phone = new BladePhone({
     url: session.gateway,
     aor: myAor,
     iceServers: session.stunServer ? [{ urls: session.stunServer }] : [],
   });
   wirePhone();
+  await loadFeatures();
   phone.push = await pushSubscription(false).catch(() => null);
   showAlerts();
   await register();
@@ -1007,8 +1352,10 @@ start();
 window.callState = () => ({
   line: lineReady ? 'ready' : 'offline',
   aor: myAor,
-  call: call ? { role: call.role, peer: call.peer, video: call.video, connected: !!call.startedAt } : null,
-  ringing: ringing ? { from: ringing.from } : null,
+  call: call ? { role: call.role, peer: call.peer, video: call.video, connected: !!call.startedAt,
+    anchored: !!call.anchored, room: call.room || null } : null,
+  ringing: ringing ? { from: ringing.from, room: ringing.room || null } : null,
+  features: features ? features.state?.() || {} : null,
   screen: document.querySelector('[data-screen]:not([hidden])')?.dataset.screen,
 });
-window.callPeerConnection = () => phone?.pc || null;
+window.callPeerConnection = () => (call?.anchored ? features?.peerConnection() : phone?.pc) || null;

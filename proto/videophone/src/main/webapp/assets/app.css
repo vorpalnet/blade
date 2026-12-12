@@ -383,3 +383,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .setup-note { margin: 0; text-align: center; font-size: 13px; }
 .change { margin-top: 10px; }
 .linklike { background: none; border: 0; padding: 0; color: var(--brand); text-decoration: underline; font-size: 14px; }
+
+/* ---------------------------------------------------------------- accounts */
+
+.auth-links { margin: 0; text-align: center; font-size: 14px; }
+.start-card > p.setup-note + .auth-links { margin-top: -4px; }
+.account { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.account summary { cursor: pointer; font-weight: 600; }
+.account p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+.account-unverified { border-left: 4px solid #ffd479; padding-left: 10px; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.account-actions button:not(.linklike) {
+	padding: 8px 16px;
+	border-radius: 10px;
+	border: 1px solid var(--line);
+	background: none;
+	color: var(--text);
+	font-size: 15px;
+}

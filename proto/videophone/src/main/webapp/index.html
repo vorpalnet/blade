@@ -12,7 +12,7 @@
 	<link rel="manifest" href="manifest.webmanifest">
 	<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 	<link rel="apple-touch-icon" href="icons/icon-180.png">
-	<link rel="stylesheet" href="assets/app.css?v=3">
+	<link rel="stylesheet" href="assets/app.css?v=4">
 </head>
 <body>
 
@@ -58,6 +58,20 @@
 
 	<p class="install" id="install" hidden></p>
 	<p class="change"><button type="button" id="btn-change" class="linklike">Change my name</button></p>
+
+	<!-- Signed in with an account: who, whether the address is confirmed, and signing out. -->
+	<details class="account" id="account" hidden>
+		<summary>Account</summary>
+		<p id="account-who"></p>
+		<p class="account-unverified" id="account-unverified" hidden>
+			This address is not confirmed yet.
+			<button type="button" id="btn-resend" class="linklike">Mail the link again</button>
+		</p>
+		<p class="account-actions">
+			<button type="button" id="btn-signout">Sign out</button>
+			<button type="button" id="btn-signout-all" class="linklike">Sign out on every device</button>
+		</p>
+	</details>
 </main>
 
 <!-- ----------------------------------------------------------------- setup -->
@@ -74,6 +88,54 @@
 		<p class="setup-error" id="setup-error" role="alert" hidden></p>
 		<button type="submit" id="btn-start" class="start-go">Start</button>
 		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
+	</form>
+
+	<!-- Accounts (blade-phone.json accounts.enabled): one of these forms at a time. -->
+	<form class="start-card" id="signin-form" hidden>
+		<h1>Video Phone</h1>
+		<p>Sign in to make and take calls.</p>
+		<label>Email <input id="signin-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+		<label>Password <input id="signin-password" type="password" autocomplete="current-password" required></label>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" class="start-go">Sign in</button>
+		<p class="auth-links">
+			<button type="button" class="linklike" data-show="register-form">Create an account</button> ·
+			<button type="button" class="linklike" data-show="forgot-form">Forgot the password?</button>
+		</p>
+	</form>
+
+	<form class="start-card" id="register-form" hidden>
+		<h1>Create an account</h1>
+		<label>Email <input id="register-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+		<label>Your name, for calls
+			<input id="register-handle" autocapitalize="off" spellcheck="false" maxlength="32" placeholder="e.g. jeff" required>
+		</label>
+		<p class="setup-address" id="register-address"></p>
+		<label>Password, at least 10 characters
+			<input id="register-password" type="password" autocomplete="new-password" minlength="10" required>
+		</label>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" class="start-go">Create account</button>
+		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
+		<p class="auth-links"><button type="button" class="linklike" data-show="signin-form">I have an account</button></p>
+	</form>
+
+	<form class="start-card" id="forgot-form" hidden>
+		<h1>Reset the password</h1>
+		<p>We mail a link to the address, if it has an account.</p>
+		<label>Email <input id="forgot-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" class="start-go">Mail the link</button>
+		<p class="auth-links"><button type="button" class="linklike" data-show="signin-form">Back to sign in</button></p>
+	</form>
+
+	<form class="start-card" id="reset-form" hidden>
+		<h1>A new password</h1>
+		<label>New password, at least 10 characters
+			<input id="reset-password" type="password" autocomplete="new-password" minlength="10" required>
+		</label>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" class="start-go">Save and sign in</button>
 	</form>
 </section>
 
@@ -132,6 +194,6 @@
 </section>
 
 <audio id="remote-audio" autoplay></audio>
-<script type="module" src="assets/app.js?v=4"></script>
+<script type="module" src="assets/app.js?v=6"></script>
 </body>
 </html>

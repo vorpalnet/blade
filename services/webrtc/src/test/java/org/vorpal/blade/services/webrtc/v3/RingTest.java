@@ -29,6 +29,13 @@ public class RingTest {
 	}
 
 	@Test
+	public void anchorMovesACallIntoARoom() {
+		ObjectNode ring = Ring.shape("jeff-test@vorpal.net", "yolanda-test", "room-call-9f8e", "anchor");
+		assertEquals("anchor", ring.get("action").asText());
+		assertEquals("room-call-9f8e", ring.get("room").asText());
+	}
+
+	@Test
 	public void refusesWhatARoomOrAddressCannotCarry() {
 		assertNull(Ring.shape("a@b", "c@d", "room call", "offer"));
 		assertNull(Ring.shape("a@b", "c@d", "../room", "offer"));
