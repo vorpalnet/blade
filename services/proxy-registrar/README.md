@@ -20,6 +20,18 @@ location database, and initial INVITEs are forwarded to the registered contact.
   forwarded to its request URI unchanged. In-dialog requests are relayed by
   the b2bua callflows inherited from the v3 `B2buaServlet`.
 
+## Waking sleeping devices (RFC 8599)
+
+A contact whose URI carries `pn-provider=webpush` is a push binding: a device asleep that left a
+Web Push subscription in `pn-prid`. It is never called. An INVITE that finds an account with no
+live contact but push bindings waits instead of answering 404: every such device gets a push
+naming the caller, and once a second the call looks again for a live contact, which the woken app
+registers. The first one found gets the call. After `pushWaitSeconds` (default 30) the caller gets
+480 and the devices a second push, a missed call. Waking needs a VAPID key pair in the config
+(`vapidPublicKey`, `vapidPrivateKey`, `vapidSubject`); the push itself is the framework's `WebPush`.
+Under passthru the waiting call gets no 180, since the container proxies only a request the
+application has not answered.
+
 ## B2BUA vs. proxy drop-out
 
 Whether the service stays in the signaling path is configuration, not code:

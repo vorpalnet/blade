@@ -126,6 +126,9 @@ public class ListenerServlet extends B2buaServlet implements B2buaListener {
 			MediaCallflow.setMediaLostListener(null);
 			// A driver may own threads (node probes) and control channels; an undeploy must stop
 			// them or the old classloader lives on. Vendor-neutral: only AutoCloseable is assumed.
+			// Calls another engine handed to this one hold their own control sessions; close them too,
+			// or each lingers on the media server after the undeploy.
+			MediaCallflow.releaseAllReattached();
 			MsControlFactory factory = MediaCallflow.getMsControlFactory();
 			if (factory instanceof AutoCloseable) {
 				try {

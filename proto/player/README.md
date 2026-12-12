@@ -55,6 +55,15 @@ caller with `MediaCallflow.bindMediaObject` so its SDP answer continues under th
 Two callers to one room on different cluster nodes get two rooms — steering a room's calls to one
 node is routing, not this app.
 
+### The demo console's features
+
+A call whose Request-URI carries `;feature=<name>` runs one small callflow instead: `play` plays a
+prompt that a key stops, `digits` collects digits and says them back, `record` records the caller
+and plays it back. Each does its one thing and stays on the call until the caller hangs up. The
+demo console connects a presenter's phone to them one after another through tpcc and shows each
+file in a popup, so they are written to be read whole, and a test keeps them free of any vendor
+import. Their prompts come from `demoPrompts`; with it blank, such calls reach the ordinary player.
+
 ## Config (`PlayerSettings`)
 
 - `driverName` — 309 driver to use (blank = the sole registered driver).
@@ -64,6 +73,7 @@ node is routing, not this app.
 - `loop` — replay on completion (music-on-answer) vs. play once then hang up.
 - `record` / `recordUri` — record the caller's audio.
 - `conference` — conference mode (above); `mediaUri` / `loop` / `record` do not apply.
+- `demoPrompts` / `demoRecordings`: the demo console's prompt folder and where its record feature writes.
 
 ## Status
 

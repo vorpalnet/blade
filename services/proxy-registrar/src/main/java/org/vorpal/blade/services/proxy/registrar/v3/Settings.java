@@ -36,6 +36,10 @@ public class Settings extends Configuration implements Serializable {
 	private Boolean proxyOnUnregistered;
 
 	private Integer timeout;
+	private Integer pushWaitSeconds;
+	private String vapidPublicKey;
+	private String vapidPrivateKey;
+	private String vapidSubject;
 
 	@JsonPropertyDescription("Specifies the SIP methods this container supports, used in the Allow header")
 	public String getAllowHeader() {
@@ -63,6 +67,42 @@ public class Settings extends Configuration implements Serializable {
 
 	public void setTimeout(Integer timeout) {
 		this.timeout = timeout;
+	}
+
+	@JsonPropertyDescription("How long a call to an account whose devices are all asleep (Web Push bindings only, RFC 8599) waits while they are woken and register again. The caller hears ringing; when no device registers in time, the caller gets 480. Unset means 30; 0 turns waking off.")
+	public Integer getPushWaitSeconds() {
+		return pushWaitSeconds;
+	}
+
+	public void setPushWaitSeconds(Integer pushWaitSeconds) {
+		this.pushWaitSeconds = pushWaitSeconds;
+	}
+
+	@JsonPropertyDescription("This registrar's Web Push (VAPID) public key: the 65-byte P-256 point, base64url. The browsers subscribed with it, so it must equal the key the web app was given.")
+	public String getVapidPublicKey() {
+		return vapidPublicKey;
+	}
+
+	public void setVapidPublicKey(String vapidPublicKey) {
+		this.vapidPublicKey = vapidPublicKey;
+	}
+
+	@JsonPropertyDescription("The private half of vapidPublicKey: the 32-byte scalar, base64url. Signs every push. Blank turns waking off.")
+	public String getVapidPrivateKey() {
+		return vapidPrivateKey;
+	}
+
+	public void setVapidPrivateKey(String vapidPrivateKey) {
+		this.vapidPrivateKey = vapidPrivateKey;
+	}
+
+	@JsonPropertyDescription("Who the push services may contact about these pushes: a mailto: or https: address.")
+	public String getVapidSubject() {
+		return vapidSubject;
+	}
+
+	public void setVapidSubject(String vapidSubject) {
+		this.vapidSubject = vapidSubject;
 	}
 
 }

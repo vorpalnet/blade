@@ -178,6 +178,7 @@ public class TokenResource {
 			body.put("expiresIn", issuer.ttlSeconds());
 			body.put("gateway", settings.getGateway());
 			body.put("stunServer", settings.getStunServer());
+			body.put("iceServers", TurnCredentials.iceServers(settings, username));
 			return Response.ok(body)
 					// A bearer token in a shared cache would be a bearer token for
 					// whoever reads the cache.

@@ -33,4 +33,13 @@ src/main/webapp/
     guided.css          styles for the guided flow player
     guided.js           runs a flow step by step, in mock or live mode
     flows.js            the flow definitions the guided player runs
+  prompts/              the demo console's prompts (make-demo-prompts.sh)
 ```
+
+## Prompts for the demo console
+
+The demo console connects a presenter's phone to the player's small
+JSR-309 features: play a prompt, collect digits, record and play back. The player fetches their
+prompts from this WAR's `prompts/` folder: set `demoPrompts` in `player.json` to its URL as the
+media server reaches it. They are spoken by the Piper voice `en_US-libritts_r-medium`, trained on
+LibriTTS-R, which is licensed CC BY 4.0. `make-demo-prompts.sh` regenerates them.

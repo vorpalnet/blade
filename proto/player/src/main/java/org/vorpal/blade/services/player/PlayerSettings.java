@@ -34,6 +34,8 @@ public class PlayerSettings extends Configuration implements Serializable {
 	private String recordUri;
 	private LinkedList<String> recordAttributes = new LinkedList<>();
 	private boolean conference = false;
+	private String demoPrompts;
+	private String demoRecordings = "file:///tmp/";
 
 	@JsonPropertyDescription("JSR-309 driver name to obtain the media-server factory from "
 			+ "(the registered Driver SPI). Leave blank to use the single registered driver.")
@@ -81,6 +83,28 @@ public class PlayerSettings extends Configuration implements Serializable {
 	public String mediaUriFor(String name) {
 		String named = (name == null || prompts == null) ? null : prompts.get(name);
 		return (named != null && !named.isEmpty()) ? named : mediaUri;
+	}
+
+	@JsonPropertyDescription("Where the demo console's prompts are: a URL ending in a slash, under "
+			+ "which the media server fetches play.wav, digit-0.wav and the rest (the demo WAR's "
+			+ "prompts/ folder). Blank turns the console's features off: their calls reach the ordinary player.")
+	public String getDemoPrompts() {
+		return demoPrompts;
+	}
+
+	public void setDemoPrompts(String demoPrompts) {
+		this.demoPrompts = demoPrompts;
+	}
+
+	@JsonPropertyDescription("Where the console's record feature records the caller, ending in a slash: "
+			+ "a location the media server can write and then play back from. The files reuse 16 "
+			+ "names per engine, demo-<engine>-<n>.webm, so they never pile up.")
+	public String getDemoRecordings() {
+		return demoRecordings;
+	}
+
+	public void setDemoRecordings(String demoRecordings) {
+		this.demoRecordings = demoRecordings;
 	}
 
 	@JsonPropertyDescription("Replay the media when it finishes (music-on-answer). When false, the "

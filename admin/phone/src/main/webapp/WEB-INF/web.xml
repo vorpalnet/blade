@@ -17,13 +17,16 @@
 	  a configured participant role, and only their own address unless they are
 	  an Admin (TokenResource).
 	-->
-	<!-- Two paths are public. The key set: the webrtc service fetches it from the
-	     engine tier, where it has no session; the private key never leaves this
-	     JVM. And the login form, which answers before anyone is signed in. -->
+	<!-- Public paths. The key set: the webrtc service fetches it from the engine
+	     tier, where it has no session; the private key never leaves this JVM. The
+	     login form, which answers before anyone is signed in. And the guest pair
+	     (GuestResource), which is off until allowGuests is set. -->
 	<security-constraint>
 		<web-resource-collection>
 			<web-resource-name>public</web-resource-name>
 			<url-pattern>/api/v1/jwks.json</url-pattern>
+			<url-pattern>/api/v1/guest</url-pattern>
+			<url-pattern>/api/v1/guest/token</url-pattern>
 			<url-pattern>/login/*</url-pattern>
 		</web-resource-collection>
 	</security-constraint>

@@ -92,4 +92,13 @@ public class OutboundFromBrowserTest {
 		// A tel: URI stays as-is, which matches no AOR in the socket table.
 		assertEquals("tel:+13125551212", OutboundFromBrowser.targetAor("tel:+13125551212", "alice@vorpal.net"));
 	}
+
+	@Test
+	public void aPersonCallIsMarkedByItsParameter() {
+		org.junit.Assert.assertTrue(OutboundFromBrowser.isPersonCall("sip:bob@vorpal.net;person"));
+		org.junit.Assert.assertTrue(OutboundFromBrowser.isPersonCall("sip:bob@vorpal.net;person;x=1"));
+		org.junit.Assert.assertFalse(OutboundFromBrowser.isPersonCall("sip:bob@vorpal.net;personal=1"));
+		org.junit.Assert.assertFalse(OutboundFromBrowser.isPersonCall("bob@vorpal.net"));
+		org.junit.Assert.assertFalse(OutboundFromBrowser.isPersonCall("+13125551212"));
+	}
 }

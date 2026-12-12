@@ -43,7 +43,7 @@ import javax.jms.Destination;
 ///
 /// If the JMS extensions are ever installed as a first-class artifact, replacing
 /// the bodies here with direct calls is mechanical and nothing else changes.
-final class DistributedMembers {
+public final class DistributedMembers {
 
 	private static final String HELPER = "weblogic.jms.extensions.JMSDestinationAvailabilityHelper";
 	private static final String LISTENER = "weblogic.jms.extensions.DestinationAvailabilityListener";
@@ -56,7 +56,7 @@ final class DistributedMembers {
 	/// Told about members as the cluster makes them available and takes them
 	/// away. Members come and go with server restarts and migration, so this is
 	/// a subscription to a changing set, not a one-time query.
-	interface Listener {
+	public interface Listener {
 
 		/// @param memberName a stable name for this member, unique within the
 		///                   distributed destination
@@ -76,7 +76,7 @@ final class DistributedMembers {
 	///         extensions are unavailable or the destination is not
 	///         distributed — in which case the caller must fall back to the
 	///         logical destination
-	static Object register(String jndiName, Listener listener) {
+	public static Object register(String jndiName, Listener listener) {
 		try {
 			ClassLoader loader = DistributedMembers.class.getClassLoader();
 			Class<?> helperClass = Class.forName(HELPER, true, loader);
@@ -107,7 +107,7 @@ final class DistributedMembers {
 	/// ever removed. The container kept each one, with its listener, which is a class of the
 	/// application, so every undeployed copy of an application that subscribes stayed loaded:
 	/// about 125 MB per redeploy of one application until the server ran out of memory.
-	static void unregister(Object handle) {
+	public static void unregister(Object handle) {
 		if (handle == null) {
 			return;
 		}

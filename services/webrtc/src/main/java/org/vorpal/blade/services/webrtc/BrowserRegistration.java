@@ -80,6 +80,19 @@ import org.vorpal.blade.framework.v3.Callflow;
 ///   deliver. Letting the binding lapse is the honest outcome; a browser that reconnects registers
 ///   again from wherever it lands.
 ///
+/// ## Push bindings
+///
+/// A browser that gave a Web Push subscription is registered twice in one REGISTER: its live contact
+/// above, and a push binding (RFC 8599) that outlasts the socket by days,
+///
+/// ```
+/// Contact: <sip:alice@example.com;pn-provider=webpush;pn-prid=<subscription>>;expires=604800
+/// ```
+///
+/// When the socket closes only the live contact is withdrawn, so the registrar still knows how to
+/// wake the device: a call that finds only the push binding pushes, waits, and forks once the woken
+/// app registers a live contact again.
+///
 /// No digest handling — the internal registrar never challenges.
 public class BrowserRegistration extends Callflow {
 	private static final long serialVersionUID = 1L;
@@ -93,6 +106,13 @@ public class BrowserRegistration extends Callflow {
 	/// no long-lived object to hold it.
 	private static final String REFRESH_TIMER = "org.vorpal.blade.webrtc.refreshTimer";
 
+	/// [SipApplicationSession] attribute (String): the browser's push subscription as a `pn-prid`,
+	/// kept so a refresh registers the push binding again.
+	private static final String PUSH_HANDLE = "org.vorpal.blade.webrtc.pushHandle";
+
+	/// How long a push binding lasts: a week, renewed whenever the app is open.
+	static final int PUSH_EXPIRES_SECONDS = 7 * 24 * 3600;
+
 	@Override
 	public void process(SipServletRequest request) {
 		// Nothing originates this callflow from the network; see register().
@@ -103,6 +123,17 @@ public class BrowserRegistration extends Callflow {
 	/// the SIP fabric can still relay browser-to-browser.
 	public void register(String aor) throws Exception {
 		send(aor, WebrtcServlet.registerExpiresSeconds());
+	}
+
+	/// Announce `aor`, and with `pushHandle` (a `pn-prid`, or null) a push binding for it too.
+	public void register(String aor, String pushHandle) throws Exception {
+		SipApplicationSession sas = registrationSession(aor);
+		if (pushHandle != null) {
+			sas.setAttribute(PUSH_HANDLE, pushHandle);
+		} else {
+			sas.removeAttribute(PUSH_HANDLE);
+		}
+		register(aor);
 	}
 
 	/// Withdraw `aor` — REGISTER with Expires: 0 removes exactly our contact
@@ -148,6 +179,12 @@ public class BrowserRegistration extends Callflow {
 		register.setRequestURI(getSipFactory().createURI(registrarUri(aor)));
 		register.setAddressHeader("Contact", getSipFactory().createAddress(contactUri(sas, aor)));
 		register.setExpires(expires);
+		String pushHandle = (String) sas.getAttribute(PUSH_HANDLE);
+		if (expires > 0 && pushHandle != null) {
+			Address push = getSipFactory().createAddress("<sip:" + aor + ";pn-provider=webpush;pn-prid=" + pushHandle + ">");
+			push.setParameter("expires", Integer.toString(PUSH_EXPIRES_SECONDS));
+			register.addAddressHeader("Contact", push, false);
+		}
 
 		sendRequest(register, response -> {
 			if (provisional(response)) {

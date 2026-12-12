@@ -25,6 +25,8 @@ So the app mints a short-lived signed token instead:
 | `GET api/v1/session` | signed in | Who you are and what this deployment allows |
 | `POST api/v1/token[?aor=]` | signed in, an admin or participant role | Mint a token for the signed-in user |
 | `GET api/v1/jwks.json` | **none** | Public signing keys, fetched by the engine tier |
+| `GET api/v1/guest` | **none** | Whether guests are on, and the gateway and STUN server |
+| `POST api/v1/guest/token` | **none**, while `allowGuests` is on | `{name}`: a token for `<name>@<aorDomain>` with the first participant role |
 
 Signing in is WebLogic's, like every admin application: the login form, or SAML 2.0 where
 the AdminServer is a service provider. A person with an identity-domain account and no
@@ -60,6 +62,9 @@ Edited in the [Configurator](../configurator/README.md) like any other app
 | `aorDomain` | Appended to the username to form the default address others dial. |
 | `allowChosenAddress` | Whether a user may be issued a token for an address other than their default. On by default — see above. |
 | `stunServer` | Offered to the browser. Required, not optional — browsers publish `<uuid>.local` mDNS candidates rather than private addresses. |
+| `turnServer` / `turnSecret` | A TURN relay offered beside the STUN server, and the secret it shares with this app (coturn `use-auth-secret`). Each token comes with a TURN credential that expires in 12 hours. Blank offers no relay. |
+| `vapidPublicKey` | The registrar's Web Push public key (`vapidPublicKey` in `proxy-registrar.json`): a browser subscribes to call alerts with it. |
+| `allowGuests` | Lets people with no account use the browser phones under a name they pick. Off by default; anyone may take any name while it is on. |
 | `jwt.issuer` / `jwt.audience` | Must match the same fields in the gateway's `webrtc.json`, or every browser is refused. |
 | `jwt.ttlSeconds` | Token lifetime. It is presented once, immediately; keep it short. |
 

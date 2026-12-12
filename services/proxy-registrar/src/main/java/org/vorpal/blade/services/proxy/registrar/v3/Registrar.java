@@ -54,12 +54,28 @@ public class Registrar implements Serializable {
 	/// runs on a REGISTER — and a phone that dies without deregistering never
 	/// sends another one. Without this check an INVITE would keep forking to a
 	/// contact whose registration lapsed hours ago.
+	///
+	/// Push bindings are not among them: they name a sleeping device, which is woken, not called
+	/// ([#getPushHandles]).
 	public List<URI> getContacts(SipServletRequest request) {
 		List<URI> list = new LinkedList<>();
 		long currentTime = System.currentTimeMillis();
 		for (ContactInfo info : contactsMap.values()) {
-			if (info.getExpiration() > currentTime) {
+			if (info.getExpiration() > currentTime && info.pushProvider() == null) {
 				list.add(info.getAddress().getURI());
+			}
+		}
+		return list;
+	}
+
+	/// The account's live Web Push bindings (RFC 8599, `pn-provider=webpush`): each one's `pn-prid`,
+	/// the device's push subscription.
+	public List<String> getPushHandles() {
+		List<String> list = new LinkedList<>();
+		long currentTime = System.currentTimeMillis();
+		for (ContactInfo info : contactsMap.values()) {
+			if (info.getExpiration() > currentTime && "webpush".equals(info.pushProvider()) && info.pushHandle() != null) {
+				list.add(info.pushHandle());
 			}
 		}
 		return list;

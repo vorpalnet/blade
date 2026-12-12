@@ -228,12 +228,30 @@ public class SignalEndpoint {
 		// browser-to-browser, so a failure here degrades to exactly today's
 		// behavior and must never cost the socket its session.
 		try {
-			new BrowserRegistration().register(aor);
+			new BrowserRegistration().register(aor, pushHandle(event));
 		} catch (Exception e) {
 			if (logger != null) {
 				logger.warning("webrtc: could not send REGISTER for " + aor + ": " + e);
 			}
 		}
+	}
+
+	/// The browser's Web Push subscription from `session.connect` (`data.push`, the
+	/// `PushSubscription` JSON), base64url-encoded for an RFC 8599 `pn-prid`; null when it sent
+	/// none. Only an HTTPS endpoint is taken: it is where the registrar will POST.
+	static String pushHandle(CloudEvent event) {
+		com.fasterxml.jackson.databind.JsonNode data = event.getData();
+		com.fasterxml.jackson.databind.JsonNode push = (data == null) ? null : data.get("push");
+		if (push == null || !push.isObject() || !push.path("endpoint").asText("").startsWith("https://")
+				|| push.path("keys").path("p256dh").asText("").isEmpty() || push.path("keys").path("auth").asText("").isEmpty()) {
+			return null;
+		}
+		com.fasterxml.jackson.databind.node.ObjectNode sub = SignalProtocol.data();
+		sub.put("endpoint", push.path("endpoint").asText());
+		sub.putObject("keys").put("p256dh", push.path("keys").path("p256dh").asText())
+				.put("auth", push.path("keys").path("auth").asText());
+		return java.util.Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(sub.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
 	}
 
 	/// Withdraw `aor` from the location service, if it was ours to withdraw.

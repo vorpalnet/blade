@@ -65,6 +65,9 @@ public class WebrtcServlet extends AsyncSipServlet {
 		} catch (RuntimeException e) {
 			sipLogger.severe("WebrtcServlet: could not read the outbound interfaces: " + e);
 		}
+		if (outboundInterface == null) {
+			outboundInterface = fallbackInterface();
+		}
 		try {
 			settings = new SettingsManager<WebrtcSettings>(event) {
 				@Override
@@ -133,6 +136,9 @@ public class WebrtcServlet extends AsyncSipServlet {
 		try {
 			// A driver may own threads (node probes) and control channels; an undeploy must stop
 			// them or the old classloader lives on. Vendor-neutral: only AutoCloseable is assumed.
+			// Calls another engine handed to this one hold their own control sessions; close them too,
+			// or each lingers on the media server after the undeploy.
+			MediaCallflow.releaseAllReattached();
 			MsControlFactory factory = MediaCallflow.getMsControlFactory();
 			if (factory instanceof AutoCloseable) {
 				try {
@@ -268,6 +274,39 @@ public class WebrtcServlet extends AsyncSipServlet {
 		}
 		outboundInterface = chosen;
 		sipLogger.info("WebrtcServlet: contact interface " + chosen);
+	}
+
+	/// The SIP port a contact names when the container lists no interface we can read: the
+	/// standard one, which the engines listen on.
+	private static final int SIP_PORT = 5060;
+
+	/// A contact interface when the container's list cannot be read: this host's first site-local
+	/// IPv4 address, on [#SIP_PORT] over TCP. An engine listening on every address lists the IPv6
+	/// loopback with its zone id, which the container's own parser refuses, and on some engines the
+	/// whole list then fails to read; without this every browser registered there is unreachable.
+	/// Null when the host has no such address.
+	private static javax.servlet.sip.SipURI fallbackInterface() {
+		try {
+			for (java.net.NetworkInterface nic : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+				if (!nic.isUp() || nic.isLoopback()) {
+					continue;
+				}
+				for (java.net.InetAddress address : java.util.Collections.list(nic.getInetAddresses())) {
+					if (address instanceof java.net.Inet4Address && address.isSiteLocalAddress()) {
+						javax.servlet.sip.SipURI uri = getSipFactory().createSipURI(null, address.getHostAddress());
+						uri.setPort(SIP_PORT);
+						uri.setTransportParam("tcp");
+						sipLogger.warning("WebrtcServlet: no readable outbound interface; contact interface " + uri
+								+ " from " + nic.getName());
+						return uri;
+					}
+				}
+			}
+		} catch (Exception e) {
+			sipLogger.severe("WebrtcServlet: no fallback contact interface: " + e);
+		}
+		sipLogger.severe("WebrtcServlet: no contact interface at all; browser registrations cannot build a routable contact");
+		return null;
 	}
 
 	/// The installed JSR-309 driver, or null if none is on the classpath.

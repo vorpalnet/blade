@@ -125,7 +125,10 @@ export class BladePhone {
       this.ws = new WebSocket(this.url, SUBPROTOCOL);
 
       this.ws.onopen = () => {
-        this.#send(EVENT.SESSION_CONNECT, null, { aor: this.aor, token: this.token });
+        // `push`, when set, is the page's Web Push subscription (PushSubscription.toJSON()): the
+        // gateway registers it as a push binding, so a call can wake this device after the socket
+        // has gone (RFC 8599).
+        this.#send(EVENT.SESSION_CONNECT, null, { aor: this.aor, token: this.token, ...(this.push ? { push: this.push } : {}) });
       };
 
       this.ws.onmessage = (frame) => {

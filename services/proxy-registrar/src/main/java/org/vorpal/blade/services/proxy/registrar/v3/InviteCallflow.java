@@ -23,27 +23,24 @@ import org.vorpal.blade.framework.v3.Callflow;
 /// set, the INVITE is proxied instead and the service leaves the call; the
 /// container then answers the caller, so this callflow neither rings nor
 /// answers it itself ([Callflow#isPassthru]).
+///
+/// When the account has no device to call but has push bindings (RFC 8599: devices asleep that
+/// left a Web Push subscription), the call waits instead of failing: every
+/// device gets a push naming the caller (the caller hears ringing, except under passthru, where the
+/// call must stay unanswered to be proxied later), and once a second the call looks again for a live contact,
+/// which the woken device registers when its app opens. The first one found gets the call. When none
+/// comes within `pushWaitSeconds`, or the caller gives up first, the devices get a second push that
+/// turns the ringing notification into a missed call.
 public class InviteCallflow extends Callflow implements Serializable {
 	private static final long serialVersionUID = 397213565821542521L;
 
 	@Override
 	public void process(SipServletRequest aliceRequest) throws ServletException, IOException {
-
 		String accountName = AsyncSipServlet.getAccountName(aliceRequest.getRequestURI());
-
-		SipApplicationSession registrarSession = sipUtil.getApplicationSessionByKey(accountName, false);
-
-		List<URI> contacts = null;
-		if (registrarSession != null) {
-			Registrar registrar = (Registrar) registrarSession.getAttribute("registrar");
-			if (registrar != null) {
-				contacts = registrar.getContacts(aliceRequest);
-			}
-		}
-
 		Settings settings = PRServlet.settingsManager.getCurrent();
+		List<URI> contacts = liveContacts(accountName, aliceRequest);
 
-		if ((contacts == null || contacts.isEmpty()) && Boolean.TRUE.equals(settings.getProxyOnUnregistered())) {
+		if (contacts.isEmpty() && Boolean.TRUE.equals(settings.getProxyOnUnregistered())) {
 			contacts = new LinkedList<>();
 			contacts.add(aliceRequest.getRequestURI());
 		}
@@ -53,12 +50,97 @@ public class InviteCallflow extends Callflow implements Serializable {
 					"InviteCallflow.process - accountName=" + accountName + ", contacts=" + contacts);
 		}
 
-		if (contacts == null || contacts.isEmpty()) {
+		if (contacts.isEmpty()) {
+			List<String> sleeping = pushHandles(accountName);
+			int wait = (settings.getPushWaitSeconds() == null) ? 30 : settings.getPushWaitSeconds();
+			if (!sleeping.isEmpty() && wait > 0 && Wake.configured(settings)) {
+				awaken(aliceRequest, accountName, sleeping, wait, settings);
+				return;
+			}
 			// Only true wisdom consists in knowing that you know nothing.
 			sendResponse(aliceRequest.createResponse(404));
 			return;
 		}
 
+		fork(aliceRequest, contacts, settings);
+	}
+
+	/// The account's callable contacts: the live ones, not its push bindings.
+	private static List<URI> liveContacts(String accountName, SipServletRequest request) {
+		Registrar registrar = registrar(accountName);
+		return (registrar == null) ? new LinkedList<>() : registrar.getContacts(request);
+	}
+
+	private static List<String> pushHandles(String accountName) {
+		Registrar registrar = registrar(accountName);
+		return (registrar == null) ? new LinkedList<>() : registrar.getPushHandles();
+	}
+
+	private static Registrar registrar(String accountName) {
+		SipApplicationSession registrarSession = sipUtil.getApplicationSessionByKey(accountName, false);
+		return (registrarSession == null) ? null : (Registrar) registrarSession.getAttribute("registrar");
+	}
+
+	/// Ring the caller, wake the account's devices, and look for a live contact once a second until
+	/// one registers, the caller gives up, or `wait` seconds pass.
+	private void awaken(SipServletRequest aliceRequest, String accountName, List<String> sleeping, int wait,
+			Settings settings) throws ServletException, IOException {
+		SipApplicationSession appSession = aliceRequest.getApplicationSession();
+		String callId = appSession.getId();
+		String caller = callerOf(aliceRequest);
+		String address = addressOf(aliceRequest);
+		// Ringing, unless this service is to proxy the call once a device wakes: the container lets an
+		// application proxy only a request it has not answered itself, even provisionally. The caller's
+		// own phone keeps up its ringback meanwhile.
+		if (!isPassthru()) {
+			sendResponse(aliceRequest.createResponse(180));
+		}
+		Wake.ring(settings, sleeping, caller, address, callId, wait);
+		sipLogger.info(aliceRequest, "proxy-registrar: " + accountName + " is asleep on " + sleeping.size()
+				+ " device(s); waking them, waiting up to " + wait + "s");
+		long deadline = System.currentTimeMillis() + wait * 1000L;
+		startTimer(appSession, 1000, 1000, true, false, (timer) -> {
+			if (aliceRequest.isCommitted()) {
+				// The caller hung up while the devices were waking: the container has answered 487.
+				timer.cancel();
+				Wake.missed(PRServlet.settingsManager.getCurrent(), sleeping, caller, address, callId);
+				return;
+			}
+			List<URI> woken = liveContacts(accountName, aliceRequest);
+			if (!woken.isEmpty()) {
+				timer.cancel();
+				sipLogger.info(aliceRequest, "proxy-registrar: " + accountName + " woke; forking to " + woken.size());
+				fork(aliceRequest, woken, PRServlet.settingsManager.getCurrent());
+			} else if (System.currentTimeMillis() > deadline) {
+				timer.cancel();
+				sipLogger.info(aliceRequest, "proxy-registrar: " + accountName + " did not wake in " + wait + "s");
+				sendResponse(aliceRequest.createResponse(480));
+				Wake.missed(PRServlet.settingsManager.getCurrent(), sleeping, caller, address, callId);
+			}
+		});
+	}
+
+	/// Who is calling, as the woken device shows it: the From display name, else its user part.
+	private static String callerOf(SipServletRequest request) {
+		String name = request.getFrom().getDisplayName();
+		if (name != null && !name.isBlank()) {
+			return name;
+		}
+		URI uri = request.getFrom().getURI();
+		return (uri instanceof javax.servlet.sip.SipURI) ? ((javax.servlet.sip.SipURI) uri).getUser() : String.valueOf(uri);
+	}
+
+	/// The caller's `user@host`.
+	private static String addressOf(SipServletRequest request) {
+		URI uri = request.getFrom().getURI();
+		return (uri instanceof javax.servlet.sip.SipURI)
+				? ((javax.servlet.sip.SipURI) uri).getUser() + "@" + ((javax.servlet.sip.SipURI) uri).getHost()
+				: String.valueOf(uri);
+	}
+
+	/// Fork the INVITE to every contact: the first 2xx wins and the framework CANCELs the rest.
+	private void fork(SipServletRequest aliceRequest, List<URI> contacts, Settings settings)
+			throws ServletException, IOException {
 		// Ring the caller immediately — their UA generates local ringback until
 		// a dialog answers. Not under passthru: a proxy's caller hears only the
 		// callees.

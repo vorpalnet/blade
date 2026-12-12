@@ -167,7 +167,11 @@ public class PlayerServlet extends AsyncSipServlet {
 	protected Callflow chooseCallflow(SipServletRequest request) throws ServletException, IOException {
 		switch (request.getMethod()) {
 		case "INVITE":
-			return request.isInitial() ? new PlayerCallflow(settings.getCurrent()) : null;
+			if (!request.isInitial()) {
+				return null;
+			}
+			Feature feature = Feature.choose(request, settings.getCurrent()); // the demo console
+			return (feature != null) ? feature : new PlayerCallflow(settings.getCurrent());
 		case "BYE":
 		case "CANCEL":
 			return new PlayerBye();

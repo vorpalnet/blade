@@ -45,6 +45,7 @@ final class PlayerEvents {
 		}
 		app.setAttribute(ENDED, Boolean.TRUE);
 		Events.publish(app, type, null);
+		Feature.ended(app);
 	}
 
 	private static String user(URI uri) {

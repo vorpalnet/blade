@@ -34,6 +34,10 @@ public class PhoneSettings extends Configuration implements Serializable {
 	private String stunServer = "stun:stun.l.google.com:19302";
 	private JwtIssuerConfig jwt = defaultIssuer();
 	private java.util.List<String> participantRoles = new java.util.ArrayList<>();
+	private boolean allowGuests = false;
+	private String turnServer;
+	private String turnSecret;
+	private String vapidPublicKey;
 
 	private static JwtIssuerConfig defaultIssuer() {
 		JwtIssuerConfig cfg = new JwtIssuerConfig();
@@ -78,6 +82,33 @@ public class PhoneSettings extends Configuration implements Serializable {
 		this.stunServer = stunServer;
 	}
 
+	@JsonPropertyDescription("TURN relay offered to the browser beside the STUN server, e.g. turn:203.0.113.10:3478?transport=udp. Two browsers on networks that will not let them reach each other directly (most cellular networks) need it. Blank offers none.")
+	public String getTurnServer() {
+		return turnServer;
+	}
+
+	public void setTurnServer(String turnServer) {
+		this.turnServer = (turnServer == null || turnServer.trim().isEmpty()) ? null : turnServer.trim();
+	}
+
+	@JsonPropertyDescription("The secret shared with the TURN relay (coturn's static-auth-secret, with use-auth-secret). Each token comes with a TURN credential signed with it that expires in 12 hours; the relay keeps no user list.")
+	public String getTurnSecret() {
+		return turnSecret;
+	}
+
+	public void setTurnSecret(String turnSecret) {
+		this.turnSecret = (turnSecret == null || turnSecret.trim().isEmpty()) ? null : turnSecret.trim();
+	}
+
+	@JsonPropertyDescription("The registrar's Web Push (VAPID) public key, base64url: the same value as vapidPublicKey in proxy-registrar.json. A browser subscribes to call alerts with it. Blank offers none.")
+	public String getVapidPublicKey() {
+		return vapidPublicKey;
+	}
+
+	public void setVapidPublicKey(String vapidPublicKey) {
+		this.vapidPublicKey = (vapidPublicKey == null || vapidPublicKey.trim().isEmpty()) ? null : vapidPublicKey.trim();
+	}
+
 	@JsonPropertyDescription("Roles or directory groups, beyond the four admin roles, whose members may be issued a token: a meeting participant who is not an administrator, such as 'Participant'. A holder gets their own address only. List the same names in the webrtc service's browserRoles, or the gateway refuses them.")
 	public java.util.List<String> getParticipantRoles() {
 		return participantRoles;
@@ -85,6 +116,15 @@ public class PhoneSettings extends Configuration implements Serializable {
 
 	public void setParticipantRoles(java.util.List<String> participantRoles) {
 		this.participantRoles = (participantRoles == null) ? new java.util.ArrayList<>() : participantRoles;
+	}
+
+	@JsonPropertyDescription("Lets people with no account use the browser phones: anyone who reaches the page may pick a name and be issued a token for <name>@<aorDomain>, carrying the first participant role. Off by default. While it is on, anyone may take any name, including one that belongs to a person with an account.")
+	public boolean isAllowGuests() {
+		return allowGuests;
+	}
+
+	public void setAllowGuests(boolean allowGuests) {
+		this.allowGuests = allowGuests;
 	}
 
 	@JsonPropertyDescription("How this app mints the short-lived token a browser presents to the gateway. The issuer and audience values must match the corresponding settings on the webrtc service, or the gateway will reject every browser.")

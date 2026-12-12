@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+	<meta name="theme-color" content="#111015">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+	<meta name="apple-mobile-web-app-title" content="Video Phone">
+	<title>Video Phone</title>
+	<link rel="manifest" href="manifest.webmanifest">
+	<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+	<link rel="apple-touch-icon" href="icons/icon-180.png">
+	<link rel="stylesheet" href="assets/app.css?v=3">
+</head>
+<body>
+
+<!-- ----------------------------------------------------------------- home -->
+<main class="screen" id="home" data-screen="home">
+	<header class="home-head">
+		<h1>Video Phone</h1>
+		<p class="who" id="who">Signing in…</p>
+		<p class="line-state" id="line-state" data-state="offline">Offline</p>
+	</header>
+
+	<form class="dial" id="dial-form" autocomplete="off">
+		<label for="dial" class="sr">Name, address or phone number</label>
+		<input id="dial" type="text" inputmode="text" spellcheck="false" autocapitalize="off"
+			placeholder="Address or phone number">
+		<button type="submit" id="btn-dial" class="dial-go">Call</button>
+	</form>
+
+	<p class="notice" id="notice" role="status" hidden></p>
+
+	<div class="alerts" id="alerts" hidden>
+		<p id="alerts-text">Turn on call alerts so a call can ring this phone while the app is closed.</p>
+		<button type="button" id="btn-alerts" class="alerts-go">Turn on call alerts</button>
+	</div>
+
+	<h2>People</h2>
+	<ul class="contacts" id="contacts" aria-label="People you can call"></ul>
+	<p class="empty" id="contacts-empty">No one yet. Call someone and they appear here, or add them below.</p>
+
+	<details class="add">
+		<summary>Add someone</summary>
+		<form id="add-form" class="add-form">
+			<label>Name <input id="add-name" autocomplete="off" required></label>
+			<label>Address or phone number <input id="add-address" autocomplete="off" spellcheck="false" autocapitalize="off"
+				placeholder="name@vorpal.net or +1 415 555 0100" required></label>
+			<button type="submit">Save</button>
+		</form>
+	</details>
+
+	<h2>Recent</h2>
+	<ul class="recents" id="recents" aria-label="Recent calls"></ul>
+	<p class="empty" id="recents-empty">No calls yet.</p>
+
+	<p class="install" id="install" hidden></p>
+	<p class="change"><button type="button" id="btn-change" class="linklike">Change my name</button></p>
+</main>
+
+<!-- ----------------------------------------------------------------- setup -->
+<!-- Once per phone: a name, and the tap that lets the page use the camera, the microphone and
+     sound. -->
+<section class="screen start" id="start" data-screen="start" hidden>
+	<form class="start-card" id="setup-form" autocomplete="off">
+		<h1>Video Phone</h1>
+		<p>Pick a name people will call you by.</p>
+		<label>Your name
+			<input id="setup-name" autocapitalize="off" spellcheck="false" maxlength="32" placeholder="e.g. jeff" required>
+		</label>
+		<p class="setup-address" id="setup-address"></p>
+		<p class="setup-error" id="setup-error" role="alert" hidden></p>
+		<button type="submit" id="btn-start" class="start-go">Start</button>
+		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
+	</form>
+</section>
+
+<!-- ----------------------------------------------------------------- incoming -->
+<section class="screen incoming" id="incoming" data-screen="incoming" hidden aria-label="Incoming call">
+	<video class="incoming-self" id="incoming-self" autoplay playsinline muted></video>
+	<div class="incoming-card">
+		<p class="incoming-kind">Incoming video call</p>
+		<p class="incoming-name" id="incoming-name"></p>
+		<p class="incoming-address" id="incoming-address"></p>
+	</div>
+	<div class="incoming-actions">
+		<button class="round decline" id="btn-decline" type="button"><span aria-hidden="true">&#10005;</span><b>Decline</b></button>
+		<button class="round answer" id="btn-answer" type="button"><span aria-hidden="true">&#9990;</span><b>Answer</b></button>
+	</div>
+</section>
+
+<!-- ----------------------------------------------------------------- the call -->
+<section class="screen call" id="call" data-screen="call" hidden aria-label="Call">
+	<video class="remote" id="remote" autoplay playsinline muted></video>
+	<div class="remote-empty" id="remote-empty">
+		<p class="remote-avatar" id="remote-avatar" aria-hidden="true"></p>
+		<p class="remote-name" id="remote-name"></p>
+		<p class="remote-state" id="remote-state">Calling…</p>
+	</div>
+
+	<header class="call-top">
+		<span class="call-name" id="call-name"></span>
+		<span class="call-timer" id="call-timer"></span>
+		<span class="badge net" id="net" hidden></span>
+		<span class="media-state" id="media-state"></span>
+	</header>
+
+	<button type="button" class="sound" id="btn-sound" hidden>Tap to hear the call</button>
+
+	<video class="self" id="self" autoplay playsinline muted></video>
+	<p class="self-off" id="self-off" hidden>Camera off</p>
+
+	<div class="keypad" id="keypad" hidden aria-label="Keypad">
+		<p class="keys-typed" id="keys-typed"></p>
+		<div class="keys">
+			<button type="button" data-key="1">1</button><button type="button" data-key="2">2</button><button type="button" data-key="3">3</button>
+			<button type="button" data-key="4">4</button><button type="button" data-key="5">5</button><button type="button" data-key="6">6</button>
+			<button type="button" data-key="7">7</button><button type="button" data-key="8">8</button><button type="button" data-key="9">9</button>
+			<button type="button" data-key="*">*</button><button type="button" data-key="0">0</button><button type="button" data-key="#">#</button>
+		</div>
+	</div>
+
+	<nav class="controls" aria-label="Call controls">
+		<button class="round" id="btn-mute" type="button" aria-pressed="false"><span aria-hidden="true">&#127897;</span><b>Mute</b></button>
+		<button class="round" id="btn-camera" type="button" aria-pressed="false"><span aria-hidden="true">&#127909;</span><b>Camera off</b></button>
+		<button class="round" id="btn-flip" type="button"><span aria-hidden="true">&#8635;</span><b>Flip</b></button>
+		<button class="round" id="btn-keypad" type="button" aria-pressed="false"><span aria-hidden="true">&#8943;</span><b>Keypad</b></button>
+		<button class="round hangup" id="btn-hangup" type="button"><span aria-hidden="true">&#9990;</span><b>End</b></button>
+	</nav>
+</section>
+
+<audio id="remote-audio" autoplay></audio>
+<script type="module" src="assets/app.js?v=4"></script>
+</body>
+</html>

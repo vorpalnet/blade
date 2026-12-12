@@ -87,7 +87,7 @@ public class EventTapResource {
 	public Response tap(@QueryParam("type") String type, @QueryParam("subject") String subject,
 			@QueryParam("seconds") int seconds, @QueryParam("max") int max) {
 
-		EventCatalog catalog = currentCatalog();
+		EventCatalog catalog = currentCatalog(servletContext);
 		if (catalog == null) {
 			return error("no event catalog on this node");
 		}
@@ -150,7 +150,7 @@ public class EventTapResource {
 
 	/// Turn one message into a row, masking anything the catalog marks
 	/// sensitive.
-	private ObjectNode describe(Message message, EventCatalog catalog) {
+	static ObjectNode describe(Message message, EventCatalog catalog) {
 		try {
 			ObjectNode row = MAPPER.createObjectNode();
 			row.put("eventType", message.getStringProperty(EventPublisher.PROP_TYPE));
@@ -182,7 +182,7 @@ public class EventTapResource {
 	/// The cheap version of privacy, and the one that matters: the common reason
 	/// to tap is "are events flowing at all", which needs the shape and not the
 	/// contents.
-	private JsonNode mask(JsonNode data, EventType declaration) {
+	private static JsonNode mask(JsonNode data, EventType declaration) {
 		if (data == null || !data.isObject() || declaration == null) {
 			return data;
 		}
@@ -202,7 +202,7 @@ public class EventTapResource {
 	/// Build a JMS selector from the query parameters, using the same property
 	/// names the publisher stamps — so a tap filters exactly the way a real
 	/// consumer would.
-	private static String selectorFor(String type, String subject) {
+	static String selectorFor(String type, String subject) {
 		List<String> clauses = new ArrayList<>();
 		if (type != null && !type.isEmpty()) {
 			clauses.add(EventPublisher.PROP_TYPE + " = '" + escape(type) + "'");
@@ -233,7 +233,7 @@ public class EventTapResource {
 	}
 
 	@SuppressWarnings("unchecked")
-	private EventCatalog currentCatalog() {
+	static EventCatalog currentCatalog(ServletContext servletContext) {
 		Object attr = (servletContext == null) ? null
 				: servletContext.getAttribute(EventBusStartup.CATALOG_SUPPLIER_ATTR);
 		if (attr instanceof Supplier) {
@@ -245,7 +245,7 @@ public class EventTapResource {
 		return null;
 	}
 
-	private static void close(AutoCloseable closeable) {
+	static void close(AutoCloseable closeable) {
 		if (closeable == null) {
 			return;
 		}

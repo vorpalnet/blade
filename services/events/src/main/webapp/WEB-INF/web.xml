@@ -24,12 +24,15 @@
 	  admin one.
 
 	  A more specific url-pattern wins over a less specific one, so this
-	  constraint governs /api/v1/tap and the one below governs the rest.
+	  constraint governs /api/v1/tap and its streaming form /api/v1/stream, and the one below governs the rest.
+	  That includes /api/v1/stream/demo, the demo pages' stream: it carries
+	  demo step events only, so any signed-in account may read it.
 	-->
 	<security-constraint>
 		<web-resource-collection>
 			<web-resource-name>Event Tap</web-resource-name>
 			<url-pattern>/api/v1/tap</url-pattern>
+			<url-pattern>/api/v1/stream</url-pattern>
 			<http-method>GET</http-method>
 		</web-resource-collection>
 		<auth-constraint>

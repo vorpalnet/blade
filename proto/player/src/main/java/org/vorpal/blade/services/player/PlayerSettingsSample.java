@@ -25,5 +25,6 @@ public class PlayerSettingsSample extends PlayerSettings {
 		// match reaches it, which is safe and teaches nothing.
 		setRecordAttributes(new java.util.LinkedList<>(java.util.Arrays.asList("department", "queue", "agent")));
 		setConference(false);
+		setDemoPrompts("http://localhost:8001/blade/demo/prompts/");
 	}
 }

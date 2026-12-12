@@ -41,6 +41,7 @@ import org.vorpal.blade.services.tpcc.v1.dialog.CallRequest;
 import org.vorpal.blade.services.tpcc.v1.dialog.CallResponse;
 import org.vorpal.blade.services.tpcc.v1.dialog.Dialog;
 import org.vorpal.blade.services.tpcc.v1.dialog.DialogProperties;
+import org.vorpal.blade.services.tpcc.v1.dialog.DialogResponse;
 import org.vorpal.blade.services.tpcc.v1.dialog.DialogPutAttributes;
 import org.vorpal.blade.services.tpcc.v1.session.SessionCreateRequest;
 import org.vorpal.blade.services.tpcc.v1.session.SessionGetResponse;
@@ -64,6 +65,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 /// GET    /dialog/{sessionId}/{dialogId}                    -- one dialog's properties
 /// PUT    /dialog/{sessionId}/{dialogId}                    -- set a dialog's attributes
 /// PUT    /dialog/{sessionId}/{dialogA}/connect/{dialogB}   -- bridge two dialogs
+/// POST   /dialog/{sessionId}/{dialogId}/connect            -- connect a dialog to a new party
 /// DELETE /dialog/{sessionId}/{dialogId}                    -- tear a dialog down (BYE)
 /// ```
 ///
@@ -483,6 +485,94 @@ public class DialogAPI extends Callflow implements Serializable {
 		} catch (Exception e) {
 			sipLogger.severe(e);
 			resumeConnect(sessionId, Response.status(500, e.getMessage()).build());
+		}
+	}
+
+	/// Connect a dialog the session already holds to a new party: RFC 3725 Flow I with the first
+	/// party already up. An offerless re-INVITE asks the dialog for a fresh offer, the new party
+	/// gets an INVITE carrying it, and its answer goes back in the ACK. The new party never sees an
+	/// offerless INVITE, so it may be an application or a media server, as in [#call].
+	///
+	/// The two dialogs are linked, so a BYE from either party ends the other. A controller that
+	/// wants to keep the first party on the line and walk it from party to party deletes the old
+	/// party's dialog itself (a BYE the API sends ends only that dialog), then connects the next.
+	/// If the new party refuses, the first dialog is parked again.
+	@POST
+	@Asynchronous
+	@Path("dialog/{sessionId}/{dialogId}/connect")
+	@Consumes({ MediaType.APPLICATION_JSON })
+	@Operation(operationId = "connectTo", summary = "Connect an existing dialog to a new party; returns the new party's dialogId once it answers.")
+	@ApiResponses(value = { @ApiResponse(responseCode = "200", description = "OK"),
+			@ApiResponse(responseCode = "404", description = "Session or Dialog Not Found"),
+			@ApiResponse(responseCode = "500", description = "Internal Server Error") })
+	public void connectTo(
+			@Parameter(required = true, example = "ABCD6789", description = "Session ID") @PathParam("sessionId") String sessionId,
+			@Parameter(required = true, example = "BA5E", description = "Dialog ID") @PathParam("dialogId") String dialogId,
+			@RequestBody(description = "the party to connect it to", required = true) Dialog party,
+			@Suspended AsyncResponse asyncResponse) {
+
+		try {
+			SipApplicationSession appSession = sipUtil.getApplicationSessionByKey(sessionId, false);
+			SipSession leg = findLeg(appSession, dialogId);
+			if (leg == null || party == null || party.remoteParty == null) {
+				asyncResponse.resume(Response.status(leg == null ? Status.NOT_FOUND : Status.BAD_REQUEST).build());
+				return;
+			}
+			// Plain strings only: the callbacks below are call state and must serialize.
+			String local = party.localParty, remote = party.remoteParty, requestUri = party.requestUri;
+			String parkedKey = sessionId + "/" + dialogId + "/" + Long.toHexString(ThreadLocalRandom.current().nextLong());
+			TpccServlet.responseMap.put(parkedKey, asyncResponse);
+
+			// Offerless, so the dialog's 200 OK carries a fresh offer for the new party.
+			sendRequest(leg.createRequest(INVITE), (legResponse) -> {
+				if (failure(legResponse)) {
+					resumeParked(parkedKey, Response.status(legResponse.getStatus(), legResponse.getReasonPhrase()).build());
+					return;
+				}
+				if (!successful(legResponse)) {
+					return;
+				}
+
+				// copyContent links the two dialogs, here and in the ACK below: a BYE from either
+				// party ends the other, as in any two-party call.
+				SipServletRequest invite = createInvite(appSession, local, remote, requestUri);
+				copyContent(legResponse, invite);
+
+				sendRequest(invite, (partyResponse) -> {
+					if (successful(partyResponse)) {
+						sendRequest(copyContent(partyResponse, legResponse.createAck()));
+						sendRequest(partyResponse.createAck());
+						String partyDialog = getVorpalDialogId(partyResponse.getSession());
+						Events.publish(appSession, BladeEventTypes.CALL_CONNECTED,
+								data -> data.put("dialog", dialogId).put("otherDialog", partyDialog));
+						resumeParked(parkedKey, Response.ok(new DialogResponse(sessionId, partyDialog,
+								partyResponse.getStatus(), partyResponse.getReasonPhrase())).build());
+
+					} else if (failure(partyResponse)) {
+						// The dialog is owed an ACK answering its offer: park it again.
+						SipServletRequest ack = legResponse.createAck();
+						String answer = CallflowHold.inactiveAnswerFor(legResponse);
+						if (answer != null) {
+							ack.setContent(answer.getBytes(StandardCharsets.UTF_8), "application/sdp");
+						}
+						sendRequest(ack);
+						resumeParked(parkedKey, Response
+								.status(partyResponse.getStatus(), partyResponse.getReasonPhrase()).build());
+					}
+				});
+			});
+
+		} catch (Exception e) {
+			sipLogger.severe(e);
+			asyncResponse.resume(Response.status(500, e.getMessage()).build());
+		}
+	}
+
+	/// Resume-and-remove a continuation parked under its own key.
+	private static void resumeParked(String key, Response response) {
+		AsyncResponse parked = TpccServlet.responseMap.remove(key);
+		if (parked != null) {
+			parked.resume(response);
 		}
 	}
 

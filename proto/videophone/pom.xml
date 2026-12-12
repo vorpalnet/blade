@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<!-- Incubator (proto/) app: a FaceTime-style video phone for iOS and Android browsers, one HTML5
+	     app installable to the home screen. Static: it signs in like every admin app and asks the
+	     phone app (/blade/phone) for its gateway token. Deploy to the AdminServer beside blade-phone.
+	       ./mvnw -f proto/videophone/pom.xml package -->
+	<parent>
+		<groupId>org.vorpal.blade</groupId>
+		<artifactId>vorpal-blade</artifactId>
+		<version>${revision}</version>
+		<relativePath>../../pom.xml</relativePath>
+	</parent>
+	<artifactId>vorpal-blade-videophone</artifactId>
+	<packaging>war</packaging>
+	<name>BLADE Video Phone</name>
+	<build>
+		<finalName>blade-videophone</finalName>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-war-plugin</artifactId>
+				<configuration>
+					<!-- The WebRTC client library is the phone app's, copied in at build time so both
+					     pages run the same one. -->
+					<webResources>
+						<resource>
+							<directory>${project.basedir}/../../admin/phone/src/main/webapp/assets</directory>
+							<targetPath>assets</targetPath>
+							<includes>
+								<include>blade-webrtc.js</include>
+							</includes>
+						</resource>
+					</webResources>
+				</configuration>
+			</plugin>
+		</plugins>
+	</build>
+</project>

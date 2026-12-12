@@ -83,7 +83,9 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 
 		SipServletRequest invite;
 		try {
-			invite = sipFactory.createRequest(app, "INVITE", "sip:" + aor, normalizeTarget(target, aor));
+			// In angle brackets, so the target's URI parameters (`;demo=`, `;person`) stay on the
+			// Request-URI: without them SIP reads a parameter after the URI as a To-header parameter.
+			invite = sipFactory.createRequest(app, "INVITE", "sip:" + aor, "<" + normalizeTarget(target, aor) + ">");
 		} catch (IllegalArgumentException | javax.servlet.sip.ServletParseException badAddress) {
 			app.invalidate();
 			BrowserRegistry.send(socket, SignalProtocol.reason(SignalProtocol.ERROR, offerEvent.getSubject(),
@@ -106,7 +108,10 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 		assertRoles(invite, roles);
 
 		String dialled = targetAor(target, aor);
-		MediaMode mode = WebrtcServlet.relaysTo(dialled) ? MediaMode.RELAY
+		// A `;person` call is for someone's browsers, which the registrar forks it to: browser to
+		// browser, so it relays, even when those browsers are asleep (Web Push) and registered on no
+		// node at the moment it is dialled.
+		MediaMode mode = (WebrtcServlet.relaysTo(dialled) || isPersonCall(target)) ? MediaMode.RELAY
 				: WebrtcServlet.mediaMode().resolve(BrowserRegistry.isLocal(dialled), getMsControlFactory() != null);
 
 		if (mode == MediaMode.RELAY) {
@@ -437,6 +442,12 @@ public class OutboundFromBrowser extends WebrtcCallflow {
 	/// routable. Browsers dial phone numbers, not URIs, so requiring the scheme and domain would
 	/// push SIP addressing into every client — which is the thing this gateway exists to avoid.
 	///
+	/// Whether the dialled target carries the `person` URI parameter: a call to a person's
+	/// registered browsers rather than to an application.
+	static boolean isPersonCall(String target) {
+		return target != null && target.matches("(?i).*;person(?:[;?>].*)?$");
+	}
+
 	/// A bare number takes the caller's own domain, so `alice@example.com` dialling `13125551212`
 	/// gets `sip:13125551212@example.com` and the routing decision stays where it belongs, in the
 	/// application router.

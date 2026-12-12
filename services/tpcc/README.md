@@ -29,6 +29,7 @@ resumes when the SIP transaction completes.
 | `GET dialog/{sessionId}/{dialogId}` | One dialog's properties |
 | `PUT dialog/{sessionId}/{dialogId}` | Set attributes on a dialog |
 | `PUT dialog/{sessionId}/{a}/connect/{b}` | Bridge two dialogs |
+| `POST dialog/{sessionId}/{dialogId}/connect` | Connect a dialog to a new party, `{localParty, remoteParty, requestUri?}`: the dialog's fresh offer goes to the new party. Returns the new party's `dialogId`. The two are linked: a BYE from either party ends the other; a DELETE ends only the dialog it names |
 | `DELETE dialog/{sessionId}/{dialogId}` | BYE a dialog |
 
 `sessionId` is the SIP application-session key (minted by `POST session`); `dialogId` is
