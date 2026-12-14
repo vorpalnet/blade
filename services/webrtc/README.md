@@ -126,6 +126,7 @@ the subprotocol `blade.webrtc.v1`. There are seventeen event types, all defined 
 | browser → gateway | gateway → browser |
 |---|---|
 | `session.connect` (`aor` + `token`) | `session.ready` |
+| `session.ping` | `session.pong` |
 | `call.offer` | `call.incoming` |
 | `call.answer` | `call.progress` |
 | `call.hangup` | `call.established` |
@@ -135,6 +136,9 @@ the subprotocol `blade.webrtc.v1`. There are seventeen event types, all defined 
 | | `message.sent` |
 | | `message.received` |
 | | `signal.error` |
+
+`session.ping` lets a page prove its socket still reaches the gateway: a connection a network drops
+silently looks open to the page, which sees none of the gateway's own WebSocket pings.
 
 The three `message.*` types are chat. `message.send` posts to a room of
 [proto/messaging](../../proto/messaging/README.md) as a SIP MESSAGE, with the page's body untouched
@@ -231,6 +235,13 @@ address its holder is allowed to bind; a browser asking for any other address is
 quietly corrected. Checking only the signature would let any signed-in employee register as a
 colleague and take their calls — a hijack carried out by a fully authenticated user.
 
+**A token may also say whom its holder can reach.** A `callee` claim lists the only addresses the
+browser may call or ring, space-separated, where `*` in the user part stands for any run of name
+characters (`alice@vorpal.net room-call-*@vorpal.net`). Every other call, ring or room message is
+refused with an error. Without the claim the browser may call anyone. The phone's call links use
+it: a stranger who opens one gets a token that reaches the sender and the rooms their call may
+move into, and nobody else.
+
 **Authentication fails closed.** If no configuration is loaded, or the configuration cannot
 be used — a blank or unreachable `jwksUri` — the browser is refused and the log names the
 setting to fix. "We could not read the rule" must never be treated as "there is no rule." The
@@ -280,8 +291,15 @@ device, the first to answer takes it, and the others stop ringing. A call a devi
 every event of a call once taken, stays on that device alone. Each new socket's REGISTER lands
 on the same keyed session and produces the identical contact, so the devices share one binding.
 
-When a socket closes or errors, the gateway hangs up the calls that socket held, as its page
-would have, and sends `Expires: 0` once the address's last device is gone. The gateway pings
+When a socket closes or errors, the gateway hangs up the calls that socket held that were still
+ringing or dialling, and sends `Expires: 0` once the address's last device is gone. An answered
+call waits `resumeSeconds` (30 by default) instead. A phone that moves from Wi-Fi to cellular
+loses its socket and reconnects from a new address, which the load balancer may send to another
+engine. Its page claims the address again, takes the call back with `call.resume`, and restarts
+ICE with `call.reoffer`, which reaches the far end as a re-INVITE. The call's application session
+records which socket now holds it, so its events cross the event bus to that engine. A call
+nobody comes back for is hung up when the wait runs out. Only a call whose media passes straight
+through can be re-offered this way; an anchored call keeps the media path it had. The gateway pings
 every socket every 25 seconds, inside the 60-second idle timeout of the proxies commonly in
 front of it. Registration is best-effort: a failed REGISTER logs a warning and the browser
 keeps its session regardless.

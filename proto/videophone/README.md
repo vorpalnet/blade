@@ -1,4 +1,4 @@
-# proto/videophone: a video phone for iOS and Android browsers
+# proto/videophone: Vorpal Phone, a video phone for iOS and Android browsers
 
 One HTML5 app that works like a phone's own video calling: open it, tap a person, and their phone
 rings with your picture. It runs in Safari on iOS and Chrome on Android, installs to the home
@@ -28,6 +28,19 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
   `?reset=`.
 - **Guests:** with accounts off and `allowGuests` on, the person picks a name and nothing checks
   who they are. `?as=<name>@<domain>` makes the page a guest by that name, for the headless tests.
+- **Call links:** someone signed in taps Send a link, and the phone's share sheet sends a text
+  holding `?call=<secret>&name=<name>`. Whoever opens it needs no account: the link alone gets a
+  token, one tap calls the sender, and every phone signed in to the sender's account answers by
+  itself. A link works for `accounts.linkHours` (24 by default), as often as it is tapped. The
+  caller's address carries the name the sender typed (`yolanda.afb1cd`), so every screen shows
+  "Yolanda". Someone already signed in who opens a link calls the sender as themselves, and that
+  call rings. A link still works with `allowGuests` off. The link's token reaches the
+  sender and nobody else: the gateway refuses it every other address but the rooms in
+  `accounts.linkRooms`, where a call goes when a feature needs the media server.
+- **Changing networks:** a call goes on when the phone moves from Wi-Fi to cellular. The page's
+  socket closes, the gateway holds the call (`resumeSeconds` in `webrtc.json`, 30 by default), and
+  the page reconnects, takes the call back and finds a new media path. The screen says
+  Reconnecting meanwhile. A call already moved onto the media server does not yet survive this.
 - **Call alerts (Web Push):** with the person's permission the app subscribes to push and sends the
   subscription when it registers; the gateway registers it as a push binding (RFC 8599) beside the
   live contact. With alerts on, the app puts its line down when it goes to the background. A call

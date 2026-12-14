@@ -45,6 +45,7 @@ public class WebrtcSettings extends Configuration implements Serializable {
 
 	private JwtAuthConfig jwt = defaultJwt();
 	private Integer registerExpiresSeconds = 3600;
+	private Integer resumeSeconds = 30;
 	private MediaMode mediaMode = MediaMode.AUTO;
 	private java.util.List<String> relayTargets = new java.util.ArrayList<>();
 	private java.util.List<String> browserRoles = new java.util.ArrayList<>();
@@ -99,6 +100,15 @@ public class WebrtcSettings extends Configuration implements Serializable {
 	public void setRegisterExpiresSeconds(Integer registerExpiresSeconds) {
 		this.registerExpiresSeconds = (registerExpiresSeconds == null || registerExpiresSeconds < 1)
 				? 3600 : registerExpiresSeconds;
+	}
+
+	@JsonPropertyDescription("How long a call waits, in seconds, for its browser to come back after the browser's socket closes. A phone that changes networks (Wi-Fi to cellular) loses its socket and reconnects from a new address; within this time its page takes the call back and renegotiates the media, and the call goes on. After it, or at 0, the call is hung up as the socket closes. Default 30.")
+	public Integer getResumeSeconds() {
+		return resumeSeconds;
+	}
+
+	public void setResumeSeconds(Integer resumeSeconds) {
+		this.resumeSeconds = resumeSeconds;
 	}
 
 	@JsonPropertyDescription("Where a call's MEDIA goes; signaling always rides SIP regardless. AUTO (default) relays peer-to-peer when the dialed target is a browser on this node, otherwise anchors on the media server when one is installed and relays when none is. ANCHOR forces the media server into every call (required for recording). RELAY forces peer-to-peer media — calls to phones will not get audio, since a phone cannot answer a DTLS-SRTP offer.")

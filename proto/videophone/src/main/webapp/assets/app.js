@@ -1,5 +1,5 @@
 /*
- * Video Phone: FaceTime-style calls from a phone's browser, one HTML5 app for iOS and Android.
+ * Vorpal Phone: FaceTime-style calls from a phone's browser, one HTML5 app for iOS and Android.
  *
  * Calls go through the BLADE WebRTC gateway with the phone app's client library (BladePhone), so
  * every call is SIP on the network side. A call to another browser carries video both ways,
@@ -16,6 +16,13 @@
  *
  * The name, people and recent calls live in this browser only (localStorage).
  *
+ * Call links: someone signed in taps Send a link, and the phone's share sheet sends a text holding
+ * `?call=<secret>&name=<the name typed>`. Whoever opens it without an account gets a token from the
+ * link alone (whether or not guests are on) and one button that calls the sender. The link's caller
+ * is named `<name>.<hex>`, as `yolanda.afb1cd`, which only a link can be: every screen shows it as
+ * the name, and the sender's phones answer it by themselves, so: tap the link, tap Call, and the two
+ * are talking. Someone signed in who opens a link calls the sender as themselves; that call rings.
+ *
  * Call alerts: with the person's permission the page subscribes to Web Push and sends the
  * subscription with its registration. The gateway registers it as a push binding (RFC 8599), so
  * when the app is closed a call wakes the phone with a notification (sw.js); tapping it opens the
@@ -27,7 +34,7 @@
  * and this page loads it at start through the `host` object below. Without it the page is a phone.
  */
 
-import { BladePhone } from './blade-webrtc.js?v=3';
+import { BladePhone } from './blade-webrtc.js?v=6';
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +44,14 @@ const RING_SECONDS = 45;
 const CONTACTS_KEY = 'videophone.contacts';
 const RECENTS_KEY = 'videophone.recents';
 const NAME_KEY = 'videophone.name';
+/**
+ * A call link's caller, `<name>.<hex>@<domain>`: the name its sender typed, and six hex digits of
+ * the link's digest, which tie it to its link (the server's AccountResource.linkHandle).
+ */
+const LINK_CALLER = /^([a-z0-9-]+)\.([0-9a-f]{6})@/;
+
+/** The call links this browser made: `[{ caller, expires }]`, so it can answer their calls. */
+const LINKS_KEY = 'videophone.links';
 /** A name the phone app will issue: its GuestResource takes the same. */
 const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 
@@ -53,6 +68,11 @@ if (params.get('relay') === '1') {
 let session = null;     // the phone app's settings: { accounts, guests, domain, gateway, stunServer, account? }
 /// Signed in with an account (accounts on), rather than a guest's chosen name.
 let accountMode = false;
+/// Opened from a call link: `{ token, callee, calleeName }`. The page is then only a way to call
+/// the person who sent it.
+let link = null;
+/// A call link made ahead of the tap, so the share sheet opens inside it: `{ url, caller, expires }`.
+let readyLink = null;
 let myName = null;
 let settingUp = false;
 /// A call to answer as soon as it rings: the person tapped its notification. `{ from, until }`.
@@ -121,6 +141,11 @@ function nameOf(address) {
   const a = bare(address);
   const c = contacts.find((x) => x.address === a);
   if (c) return c.name;
+  const linked = LINK_CALLER.exec(a);
+  if (linked) {
+    return linked[1] === 'guest' ? 'Guest'
+      : linked[1].split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  }
   return phoneNumber(a.split('@')[0]) && !a.includes('@') ? a : a.split('@')[0];
 }
 
@@ -163,9 +188,24 @@ async function accountPost(path, body) {
 /** A token for `name`: it lives about a minute, so one is minted per registration. */
 async function mintToken(name) {
   if (accountMode) return accountPost('token', {});
+  if (link) return linkToken(link.token);
   const r = await fetch(`${PHONE_API}/guest/token`, {
     method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, cache: 'no-store',
     body: JSON.stringify({ name }),
+  });
+  if (!r.ok) {
+    const e = new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
+  return r.json();
+}
+
+/** A token for a call link's guest, and who the link calls. */
+async function linkToken(token) {
+  const r = await fetch(`${PHONE_API}/guest/link`, {
+    method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, cache: 'no-store',
+    body: JSON.stringify({ token, name: link?.name || '' }),
   });
   if (!r.ok) {
     const e = new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
@@ -297,6 +337,13 @@ async function register() {
   try {
     grant = await mintToken(myName);
   } catch (e) {
+    if (link && e.status === 404) {
+      // The link expired while the page was open: nothing to call with until a new one comes.
+      lineState('offline', e.message);
+      $('link-text').textContent = 'This link has expired. Ask the person who sent it for a new one.';
+      $('btn-join').hidden = true;
+      return;
+    }
     if (accountMode && e.status === 401) {
       // The sign-in ended (signed out elsewhere, or a new password): sign in again.
       lineState('offline', e.message);
@@ -351,6 +398,16 @@ function lineState(state, why) {
 function wirePhone() {
   phone.onStateChange = (state) => {
     log('state', state);
+    if (state === 'suspended') {
+      // The socket closed during the call (the network changed): the call waits on the server.
+      // Reconnect at once, in front or not, and the library takes the call back.
+      lineReady = false;
+      lineState('offline', 'reconnecting');
+      if (call) notice('Reconnecting…');
+      backoff = 1000;
+      register();
+      return;
+    }
     if (state !== 'idle') return;
     // The socket closed: the phone slept, the network changed, or the server went away.
     lineReady = false;
@@ -360,6 +417,7 @@ function wirePhone() {
     if (document.visibilityState === 'visible' && !settingUp && !asleep) retry();
   };
   phone.onIncoming = ({ from }) => incoming(from);
+  phone.onResumed = () => { log('call resumed on the new connection'); notice(''); };
   // A ring into a room (another browser moving our call onto the media server, or asking us into
   // one) is the features module's business; a page without one has no rooms.
   phone.onRing = (d) => { log('ring', d.action, d.from, d.room); features?.onRing(d); };
@@ -612,11 +670,12 @@ async function placeCall(to) {
 // ==== an incoming call =========================================================================
 
 async function incoming(from) {
-  if (autoAnswer && Date.now() < autoAnswer.until && bare(from) === bare(autoAnswer.from) && !call) {
-    autoAnswer = null;
+  const tapped = autoAnswer && Date.now() < autoAnswer.until && bare(from) === bare(autoAnswer.from);
+  if (!call && (tapped || await fromMyLink(from))) {
+    if (tapped) autoAnswer = null;
     ringing = { from: bare(from) };
     remember(ringing.from);
-    log('answering the call the notification was tapped for', ringing.from);
+    log(tapped ? 'answering the call the notification was tapped for' : "answering a call from one of this account's links", ringing.from);
     $('btn-answer').click();
     return;
   }
@@ -651,7 +710,7 @@ function missed(text) {
   stopCamera();
   keepAwake(false);
   if (from) addRecent(from, 'in', 'missed');
-  show('home');
+  showHome();
   notice(text);
   renderLists();
 }
@@ -665,7 +724,7 @@ $('btn-decline').addEventListener('click', () => {
   stopCamera();
   keepAwake(false);
   addRecent(from, 'in', 'declined');
-  show('home');
+  showHome();
   renderLists();
 });
 
@@ -677,6 +736,10 @@ $('btn-answer').addEventListener('click', async () => {
   clearRinging();
   call = { role: 'callee', peer: from, video: from.includes('@'), startedAt: 0 };
   showCall('Connecting…');
+  // The ringing screen's view lets the camera go: Safari on a phone draws one camera into two
+  // video elements badly, and the call's self view came out small inside its frame until a flip
+  // gave it a camera of its own.
+  $('incoming-self').srcObject = null;
   if (!camera) camera = await openCamera();
   if (camera) $('self').srcObject = camera;
   paintSelf();
@@ -776,7 +839,7 @@ function endCall(text, outcome) {
   $('remote-audio').srcObject = null;
   keepAwake(false);
   log('ended:', text);
-  show('home');
+  showHome(text);
   notice(text);
   renderLists();
 }
@@ -938,9 +1001,12 @@ function sleepLine() {
 document.addEventListener('visibilitychange', () => {
   if (!session) return;
   if (document.visibilityState === 'hidden') { sleepLine(); return; }
-  // Back in front: register again at once, not after the backoff.
+  // Back in front: register again at once, not after the backoff. A line that looks up may have
+  // died while the phone slept without the page hearing of it: check it, and a dead one closes,
+  // which reconnects.
   asleep = false;
   if (!lineReady && !settingUp) { backoff = 1000; register(); }
+  else if (lineReady) phone?.checkLine(4000);
   if (call) keepAwake(true);
 });
 
@@ -970,6 +1036,8 @@ const host = {
   get call() { return call; },
   get phone() { return phone; },
   get camera() { return camera; },
+  /** Someone who came in on a call link: the token reaches the sender and nobody else. */
+  get linkGuest() { return !!link; },
   /** Whether the person pressed Mute: hold must not undo it. */
   get muted() { return $('btn-mute').getAttribute('aria-pressed') === 'true'; },
   /** Our microphone, from the direct call, so the room hears the same one (a phone has one). */
@@ -1050,13 +1118,195 @@ const host = {
 /** The deployment's media server features, if it overlaid a module; the page works without one. */
 async function loadFeatures() {
   try {
-    const mod = await import('./features.js');
+    const mod = await import('./features.js?v=2');
     features = mod.install(host);
     log('media server features:', features.names?.join(', ') || 'on');
   } catch (e) {
     features = null;
     log('no media server features here', e.message);
   }
+}
+
+// ==== call links ===============================================================================
+
+function myLinks() {
+  try {
+    const all = JSON.parse(localStorage.getItem(LINKS_KEY) || '[]');
+    return Array.isArray(all) ? all.filter((l) => l.expires > Date.now()) : [];
+  } catch { return []; }
+}
+
+/**
+ * Whether a call comes from one of this account's links, still in date: those answer themselves.
+ * This browser remembers the links it sent; a link sent from the account's other phone is the
+ * server's to know, and a slow answer (two seconds) lets the call ring instead.
+ */
+async function fromMyLink(from) {
+  const a = bare(from);
+  const linked = LINK_CALLER.exec(a);
+  if (!linked) return false;
+  // The digits, not the whole address: the name in front is the one the link carried.
+  if (myLinks().some((l) => LINK_CALLER.exec(l.caller)?.[2] === linked[2])) return true;
+  if (!accountMode) return false;
+  try {
+    const r = await fetch(`${PHONE_API}/account/link/${encodeURIComponent(a)}`,
+      { headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    return r.ok && (await r.json()).mine === true;
+  } catch (e) {
+    log('call link lookup', e.message);
+    return false;
+  }
+}
+
+/**
+ * Make the next link before it is wanted. A phone opens its share sheet only inside a tap, and a
+ * round trip to the server in between can use the tap up; so the tap finds one waiting.
+ */
+async function makeLink() {
+  if (!accountMode || readyLink) return;
+  try {
+    readyLink = await accountPost('link', {});
+  } catch (e) {
+    log('no call link', e.message);
+  }
+}
+
+$('btn-link').addEventListener('click', async () => {
+  // Inside the tap: lets the page play the caller's sound when the link's call answers itself.
+  unlockAudio();
+  playRemote();
+  if (!readyLink) await makeLink();
+  const made = readyLink;
+  if (!made) { notice('Could not make a link. Try again.'); return; }
+  readyLink = null;
+  const name = $('link-name').value.trim();
+  try {
+    localStorage.setItem(LINKS_KEY, JSON.stringify([...myLinks(), { caller: made.caller, expires: made.expires }]));
+  } catch { /* a private window keeps nothing: the call then rings instead */ }
+  // The name rides in the link and becomes the caller's address, so every screen shows it.
+  const url = name ? `${made.url}&name=${encodeURIComponent(name)}` : made.url;
+  const me = session.account?.displayName || session.account?.handle || myName;
+  const text = `${me} wants to talk. Tap to call: ${url}`;
+  let sent = false;
+  if (navigator.share) {
+    try {
+      await navigator.share({ text });
+      sent = true;
+    } catch (e) {
+      if (e.name === 'AbortError') { notice('Not sent. The link still works if you send it later.'); makeLink(); return; }
+      log('share', e.message);
+    }
+  }
+  if (!sent) {
+    try {
+      await navigator.clipboard.writeText(url);
+      notice('The link is copied: paste it into a text.');
+    } catch {
+      notice(url);
+    }
+  } else {
+    notice('Sent. When they tap it, this phone answers by itself.');
+  }
+  $('link-name').value = '';
+  makeLink();
+});
+
+/** After a call, a link's guest goes back to the one button; everyone else to home. */
+function showHome(text) {
+  if (!link) { show('home'); return; }
+  showAuth('link-form', '');
+  $('link-text').textContent = text ? `${text} ${link.calleeName} is a tap away.` : `${link.calleeName} sent you this link.`;
+  $('btn-join').textContent = `Call ${link.calleeName} again`;
+}
+
+/**
+ * A call link opened by someone signed in: one button that calls the link's sender from this
+ * account, as a call from it, which rings. The link is asked only whom it calls. Back home after.
+ */
+async function linkSignedIn(token) {
+  history.replaceState(null, '', location.pathname);
+  let grant;
+  try {
+    grant = await linkToken(token);
+  } catch (e) {
+    notice(e.status === 404 ? 'That link has expired.' : `The link did not open: ${e.message}`);
+    return;
+  }
+  if (bare(grant.callee) === bare(myAor)) { notice('That link is one of yours.'); return; }
+  contacts = [...contacts.filter((c) => c.address !== grant.callee), { name: grant.calleeName, address: grant.callee }];
+  saveLists();
+  renderLists();
+  showAuth('link-form', '');
+  $('link-text').textContent = `${grant.calleeName} sent you this link.`;
+  $('link-note').hidden = true;
+  $('btn-join').textContent = `Call ${grant.calleeName}`;
+  $('btn-join').disabled = false;
+  $('link-form').onsubmit = async (e) => {
+    e.preventDefault();
+    // Inside the tap: iOS lets a page start sound only from one.
+    unlockAudio();
+    playRemote();
+    if (call || ringing) return;
+    if (!await lineUp(10000)) { notice('No connection to the phone service yet. Tap again.'); return; }
+    placeCall(grant.callee);
+  };
+}
+
+/** Wait for the line, up to `ms`: true once it is up. */
+async function lineUp(ms) {
+  const until = Date.now() + ms;
+  while (!lineReady && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  return lineReady;
+}
+
+/**
+ * Opened from a call link: no sign-in, no name. The token comes from the link; the line comes up
+ * while the person reads the screen, so the tap only dials.
+ */
+async function startLink(token, name) {
+  link = { token, name };
+  showAuth('link-form', '');
+  const fail = (text) => {
+    $('link-text').textContent = text;
+    $('btn-join').hidden = true;
+    $('link-note').hidden = true;
+  };
+  let grant;
+  try {
+    grant = await linkToken(token);
+  } catch (e) {
+    fail(e.status === 404 ? 'This link has expired. Ask the person who sent it for a new one.' : `The link did not open: ${e.message}`);
+    return;
+  }
+  link.callee = grant.callee;
+  link.calleeName = grant.calleeName;
+  myAor = grant.aor;
+  myName = nameOf(myAor);
+  phone = new BladePhone({ url: grant.gateway, aor: myAor, iceServers: grant.stunServer ? [{ urls: grant.stunServer }] : [] });
+  wirePhone();
+  session = { domain: grant.domain, gateway: grant.gateway, stunServer: grant.stunServer };
+  contacts = contacts.filter((c) => c.address !== grant.callee);
+  contacts.push({ name: grant.calleeName, address: grant.callee });
+  saveLists();
+  $('link-text').textContent = `${grant.calleeName} sent you this link.`;
+  $('btn-join').textContent = `Call ${grant.calleeName}`;
+  $('btn-join').disabled = false;
+  $('link-form').onsubmit = async (e) => {
+    e.preventDefault();
+    // Inside the tap: iOS lets a page start sound only from one.
+    unlockAudio();
+    playRemote();
+    if (call || ringing) return;
+    if (!await lineUp(10000)) {
+      const err = $('link-form').querySelector('[data-error]');
+      err.textContent = 'No connection to the phone service yet. Check the signal and tap again.';
+      err.hidden = false;
+      return;
+    }
+    placeCall(link.callee);
+  };
+  await loadFeatures();
+  await register();
 }
 
 // ==== start ====================================================================================
@@ -1076,7 +1326,7 @@ function installHint() {
 /** Show one of the account forms, with `problem` in its error line. */
 function showAuth(id, problem) {
   show('start');
-  for (const f of ['setup-form', 'signin-form', 'register-form', 'forgot-form', 'reset-form']) $(f).hidden = f !== id;
+  for (const f of ['setup-form', 'signin-form', 'register-form', 'forgot-form', 'reset-form', 'link-form']) $(f).hidden = f !== id;
   const err = $(id).querySelector('[data-error]');
   if (err) { err.textContent = problem || ''; err.hidden = !problem; }
   const first = $(id).querySelector('input');
@@ -1169,6 +1419,7 @@ function setAccount(acct) {
   myAor = acct.aor;
   $('who').textContent = `${acct.displayName && acct.displayName !== acct.handle ? `${acct.displayName} · ` : ''}${acct.aor}`;
   $('account').hidden = false;
+  $('send-link').hidden = false;
   $('btn-change').hidden = true;
   $('account-who').textContent = `Signed in as ${acct.email}.`;
   $('account-unverified').hidden = acct.verified || !session.mail;
@@ -1180,6 +1431,8 @@ async function signOut(everywhere) {
   lineReady = false;
   phone?.disconnect();
   $('account').hidden = true;
+  $('send-link').hidden = true;
+  readyLink = null;
   session.account = null;
   notice(everywhere ? 'Signed out on every device.' : 'Signed out.');
   await signIn('');
@@ -1310,12 +1563,15 @@ async function start() {
     $('who').textContent = 'No gateway is configured for the phone app (gateway in blade-phone.json).';
     return;
   }
+  // A link opened by someone signed in calls the sender as that person: the link is only who.
+  if (params.get('call') && !session.account) return startLink(params.get('call'), params.get('name'));
   // A test names itself on the address (?as=<name>@<domain>) and is a guest, where guests are on.
   accountMode = !!session.accounts && !(params.get('as') && session.guests);
   if (accountMode) {
     await followMailLink();
     if (session.account) setAccount(session.account);
     else await signIn('');
+    if (params.get('call') && session.account) await linkSignedIn(params.get('call'));
   } else {
     if (!session.guests) {
       $('who').textContent = 'This phone service takes no guests and has no accounts (blade-phone.json).';
@@ -1344,6 +1600,7 @@ async function start() {
   phone.push = await pushSubscription(false).catch(() => null);
   showAlerts();
   await register();
+  if (accountMode) makeLink();
 }
 
 start();
@@ -1357,5 +1614,8 @@ window.callState = () => ({
   ringing: ringing ? { from: ringing.from, room: ringing.room || null } : null,
   features: features ? features.state?.() || {} : null,
   screen: document.querySelector('[data-screen]:not([hidden])')?.dataset.screen,
+  link: link ? { callee: link.callee || null } : null,
 });
+/** For the headless tests: what a network change does to the line, the socket closing under a call. */
+window.dropLine = () => phone?.ws?.close();
 window.callPeerConnection = () => (call?.anchored ? features?.peerConnection() : phone?.pc) || null;

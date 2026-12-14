@@ -15,6 +15,8 @@ public class AccountSettings implements Serializable {
 	private boolean enabled = false;
 	private String dataSource = "jdbc/BladeAnalytics";
 	private int sessionDays = 30;
+	private int linkHours = 24;
+	private List<String> linkRooms = new ArrayList<>(Arrays.asList("room-call-*"));
 	private boolean requireVerifiedEmail = false;
 	private int loginAttempts = 5;
 	private int lockMinutes = 15;
@@ -57,6 +59,24 @@ public class AccountSettings implements Serializable {
 
 	public void setSessionDays(int sessionDays) {
 		this.sessionDays = sessionDays;
+	}
+
+	@JsonPropertyDescription("How long a call link works, in hours. Anyone holding the link can call the account that made it until then, as often as they tap it.")
+	public int getLinkHours() {
+		return linkHours;
+	}
+
+	public void setLinkHours(int linkHours) {
+		this.linkHours = linkHours;
+	}
+
+	@JsonPropertyDescription("Rooms a call link's caller may dial besides the person who sent the link: the private rooms a call moves into when a feature (recording, captions) needs the media server. A user name on this phone's domain; * stands for any letters, digits, dots, dashes or underscores. The gateway refuses the caller every other address.")
+	public List<String> getLinkRooms() {
+		return linkRooms;
+	}
+
+	public void setLinkRooms(List<String> linkRooms) {
+		this.linkRooms = linkRooms;
 	}
 
 	@JsonPropertyDescription("Issue no phone token until the person has opened the link mailed to them, proving the address is theirs. Needs the mail settings below.")
@@ -158,7 +178,7 @@ public class AccountSettings implements Serializable {
 		this.smtpPassword = smtpPassword;
 	}
 
-	@JsonPropertyDescription("The From address on the mail: Video Phone <phone@example.com>.")
+	@JsonPropertyDescription("The From address on the mail: Vorpal Phone <phone@example.com>.")
 	public String getMailFrom() {
 		return mailFrom;
 	}

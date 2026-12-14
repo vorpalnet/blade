@@ -29,6 +29,7 @@
 			<url-pattern>/api/v1/jwks.json</url-pattern>
 			<url-pattern>/api/v1/guest</url-pattern>
 			<url-pattern>/api/v1/guest/token</url-pattern>
+			<url-pattern>/api/v1/guest/link</url-pattern>
 			<url-pattern>/api/v1/account</url-pattern>
 			<url-pattern>/api/v1/account/*</url-pattern>
 			<url-pattern>/login/*</url-pattern>

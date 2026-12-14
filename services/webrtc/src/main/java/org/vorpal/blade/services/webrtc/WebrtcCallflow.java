@@ -11,6 +11,8 @@ import javax.servlet.sip.SipSession;
 
 import org.vorpal.blade.framework.v3.media.MediaCallflow;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 /// What both directions of a browser call do the same way.
 ///
 /// A call is either [InboundToBrowser] or [OutboundFromBrowser] depending on who dialled, and up to
@@ -59,6 +61,7 @@ public abstract class WebrtcCallflow extends MediaCallflow {
 	/// Record this browser call by its Vorpal-ID, so events an application sends it on the bus
 	/// reach its socket ([FarSideEvents]). Called once the call is established.
 	protected static void rememberCall(javax.servlet.sip.SipApplicationSession app, String aor, String callId) {
+		app.setAttribute(CallHandover.ESTABLISHED, Boolean.TRUE);
 		BrowserCalls.remember(getVorpalSessionId(app), aor, callId);
 	}
 
@@ -80,6 +83,51 @@ public abstract class WebrtcCallflow extends MediaCallflow {
 	protected void expectReoffer(SipApplicationSession app, SipSession dialog, String aor, String callId,
 			NetworkConnection networkLeg) {
 		expectRequest(dialog, "INVITE", reinvite -> onReoffer(reinvite, app, aor, callId, networkLeg));
+		expectBrowserReoffer(app, dialog, aor, callId, networkLeg != null);
+	}
+
+	/// Take the browser's own re-offer ([SignalProtocol#CALL_REOFFER]) for the rest of the call: a
+	/// phone that changed networks restarts ICE from the new one, and the offer goes to the far end
+	/// as a re-INVITE. Its answer goes back as [SignalProtocol#CALL_REANSWER].
+	///
+	/// Pass-through only. On the anchored path the browser's half of the media ends on the media
+	/// server, which would have to take the new offer itself; that is refused, and the page keeps
+	/// the call it has.
+	private void expectBrowserReoffer(SipApplicationSession app, SipSession dialog, String aor, String callId,
+			boolean anchored) {
+		BrowserSignals.expect(app, SignalProtocol.CALL_REOFFER, event -> {
+			String sdp = SignalProtocol.field(event, "sdp");
+			if (anchored || sdp == null) {
+				expectBrowserReoffer(app, dialog, aor, callId, anchored);
+				BrowserRegistry.deliver(aor, SignalProtocol.event(SignalProtocol.CALL_REANSWER, callId,
+						SignalProtocol.data().put("status", 488).put("reason",
+								anchored ? "this call's media is anchored and cannot be re-offered from the browser"
+										: "call.reoffer needs an sdp")));
+				return;
+			}
+			SipServletRequest reinvite = dialog.createRequest("INVITE");
+			reinvite.setContent(sdp.getBytes(StandardCharsets.UTF_8), SDP_TYPE);
+			sendRequest(reinvite, response -> {
+				int status = response.getStatus();
+				if (status < 200) {
+					return;
+				}
+				expectBrowserReoffer(app, dialog, aor, callId, anchored);
+				if (status >= 300) {
+					sipLogger.warning(response, "webrtc: the far end refused the browser's re-offer: " + status);
+					BrowserRegistry.deliver(aor, SignalProtocol.event(SignalProtocol.CALL_REANSWER, callId,
+							SignalProtocol.data().put("status", status).put("reason", response.getReasonPhrase())));
+					return;
+				}
+				response.createAck().send();
+				byte[] answer = sdpOf(response);
+				ObjectNode data = SignalProtocol.data().put("status", status);
+				if (answer != null) {
+					data.put("sdp", new String(answer, StandardCharsets.UTF_8));
+				}
+				BrowserRegistry.deliver(aor, SignalProtocol.event(SignalProtocol.CALL_REANSWER, callId, data));
+			});
+		});
 	}
 
 	private void onReoffer(SipServletRequest reinvite, SipApplicationSession app, String aor, String callId,

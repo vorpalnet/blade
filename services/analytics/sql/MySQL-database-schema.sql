@@ -383,7 +383,7 @@ CREATE TABLE BLADE_MISHEARD_DISMISSAL (
 );
 
 -- ─────────────────────────────────────────────────────────────────────────
--- Video phone accounts (admin/phone); see migration 017
+-- Vorpal Phone accounts (admin/phone); see migration 017
 -- ─────────────────────────────────────────────────────────────────────────
 CREATE TABLE BLADE_PHONE_ACCOUNT (
    ID            VARCHAR(36) NOT NULL PRIMARY KEY,

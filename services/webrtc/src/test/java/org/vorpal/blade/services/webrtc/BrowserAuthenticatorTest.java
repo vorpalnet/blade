@@ -74,6 +74,36 @@ public class BrowserAuthenticatorTest {
 		return issuer.mint(user, Arrays.asList(roles), claims);
 	}
 
+	// ---- callee ---------------------------------------------------------------------------------
+
+	@Test
+	public void aTokenWithoutACalleeClaimMayCallAnyone() throws Exception {
+		BrowserAuthenticator.Decision d = authenticator.authorize(enabledConfig(),
+				tokenFor("alice", "alice@vorpal.net", "Admin"), null);
+
+		assertNull(d.getCallee());
+		assertTrue(BrowserAuthenticator.mayReach(d.getCallee(), "anyone@vorpal.net"));
+	}
+
+	@Test
+	public void aCalleeClaimLimitsWhomTheBrowserMayReach() throws Exception {
+		Map<String, String> claims = new LinkedHashMap<>();
+		claims.put("aor", "guest.59044f@vorpal.net");
+		claims.put("callee", "Bob@vorpal.net room-call-*@vorpal.net");
+		String token = issuer.mint("link:1", Arrays.asList("Admin"), claims);
+
+		String callee = authenticator.authorize(enabledConfig(), token, null).getCallee();
+
+		assertEquals("bob@vorpal.net room-call-*@vorpal.net", callee);
+		assertTrue(BrowserAuthenticator.mayReach(callee, "bob@vorpal.net"));
+		assertTrue(BrowserAuthenticator.mayReach(callee, "room-call-0a1b2c3d4e5f6071@vorpal.net"));
+		assertFalse(BrowserAuthenticator.mayReach(callee, "carol@vorpal.net"));
+		assertFalse(BrowserAuthenticator.mayReach(callee, "bob@example.com"));
+		assertFalse(BrowserAuthenticator.mayReach(callee, "room-call-x@other.net"));
+		assertFalse("a star never crosses the @", BrowserAuthenticator.mayReach(callee, "room-call-x@evil@vorpal.net"));
+		assertFalse(BrowserAuthenticator.mayReach(callee, null));
+	}
+
 	// ---- the happy path -----------------------------------------------------------------------
 
 	@Test

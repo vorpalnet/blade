@@ -15,7 +15,7 @@
 	</parent>
 	<artifactId>vorpal-blade-videophone</artifactId>
 	<packaging>war</packaging>
-	<name>BLADE Video Phone</name>
+	<name>BLADE Vorpal Phone</name>
 	<build>
 		<finalName>blade-videophone</finalName>
 		<plugins>

@@ -95,6 +95,15 @@ public class SignalEndpoint {
 			case SignalProtocol.CALL_OFFER:
 				placeCall(session, event);
 				break;
+			case SignalProtocol.CALL_REOFFER:
+				forwardToCall(session, event);
+				break;
+			case SignalProtocol.CALL_RESUME:
+				CallHandover.resume(session, event);
+				break;
+			case SignalProtocol.SESSION_PING:
+				send(session, SignalProtocol.event(SignalProtocol.SESSION_PONG, null, SignalProtocol.data()));
+				break;
 			case SignalProtocol.MESSAGE_SEND:
 				postMessage(session, event);
 				break;
@@ -102,6 +111,9 @@ public class SignalEndpoint {
 				publishPresence(session, event);
 				break;
 			case SignalProtocol.RING_SEND:
+				if (refusedCallee(session, event, SignalProtocol.field(event, "to"))) {
+					break;
+				}
 				org.vorpal.blade.services.webrtc.v3.Ring.send(session, event);
 				break;
 			default:
@@ -157,6 +169,14 @@ public class SignalEndpoint {
 		for (String callId : calls) {
 			SipApplicationSession app = Callflow.getSipUtil().getApplicationSessionById(callId);
 			if (app != null && app.isValid()) {
+				if (!CallHandover.heldBy(app, session)) {
+					continue; // its browser took it to another socket
+				}
+				if (CallHandover.hold(app, session, callId)) {
+					fine("webrtc: socket " + session.getId() + " closed; " + callId + " waits "
+							+ WebrtcServlet.resumeSeconds() + " s for its browser");
+					continue;
+				}
 				fine("webrtc: socket " + session.getId() + " closed; hanging up " + callId);
 				BrowserSignals.deliver(app, SignalProtocol.event(SignalProtocol.CALL_HANGUP, callId,
 						SignalProtocol.data().put("from", aor).put("reason", "socket closed")));
@@ -172,6 +192,32 @@ public class SignalEndpoint {
 
 	/// WebSocket session property: the roles the browser's token carried ([BrowserAuthenticator.Decision#getRoles]).
 	static final String ROLES = "roles";
+
+	/// WebSocket session property: the addresses this browser may call or ring
+	/// ([BrowserAuthenticator.Decision#getCallee]); absent when it may call anyone.
+	static final String CALLEE = "callee";
+
+	/// True, after telling the browser why, when its token names its callees and `target` is not
+	/// one of them, or is null because the request (a room message) has no callee.
+	private boolean refusedCallee(Session session, CloudEvent event, String target) {
+		String callee = (String) session.getUserProperties().get(CALLEE);
+		if (callee == null) {
+			return false;
+		}
+		String aor = BrowserRegistry.addressOf(session);
+		if (target != null && aor != null
+				&& BrowserAuthenticator.mayReach(callee, OutboundFromBrowser.targetAor(target, aor))) {
+			return false;
+		}
+		Logger logger = log();
+		if (logger != null) {
+			logger.warning("webrtc: refused " + event.getType() + " from " + aor + " to " + target
+					+ ": its token may reach only " + callee);
+		}
+		send(session, SignalProtocol.reason(SignalProtocol.ERROR, event.getSubject(),
+				"this token may reach only " + callee));
+		return true;
+	}
 
 	/// Claim an address so calls can be routed to this browser.
 	///
@@ -209,6 +255,11 @@ public class SignalEndpoint {
 		String aor = decision.getAor().toLowerCase();
 		BrowserRegistry.register(aor, session);
 		session.getUserProperties().put(ROLES, decision.getRoles());
+		if (decision.getCallee() != null) {
+			session.getUserProperties().put(CALLEE, decision.getCallee());
+		} else {
+			session.getUserProperties().remove(CALLEE);
+		}
 		if (logger != null) {
 			logger.info("webrtc: " + aor + " registered on this node"
 					+ (decision.isAuthenticated()
@@ -287,6 +338,9 @@ public class SignalEndpoint {
 					"session.connect required first"));
 			return;
 		}
+		if (refusedCallee(session, event, SignalProtocol.field(event, "target"))) {
+			return;
+		}
 		@SuppressWarnings("unchecked")
 		java.util.List<String> roles = (java.util.List<String>) session.getUserProperties().get(ROLES);
 		String callId = new OutboundFromBrowser().start(session, aor, roles, event);
@@ -301,6 +355,9 @@ public class SignalEndpoint {
 		String aor = BrowserRegistry.addressOf(session);
 		if (aor == null) {
 			send(session, SignalProtocol.reason(SignalProtocol.ERROR, null, "session.connect required first"));
+			return;
+		}
+		if (refusedCallee(session, event, null)) {
 			return;
 		}
 		new MessageFromBrowser().send(session, aor, event);

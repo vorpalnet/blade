@@ -224,6 +224,47 @@ final class Accounts {
 		return byId(accountId);
 	}
 
+	/// The account a call link belongs to, or null when the link is unknown, expired, or its
+	/// account is no longer active. Unlike [#useEmailToken] it is not used up: the person who got
+	/// the link may tap it again until it expires.
+	Account linkOwner(String token, String purpose) throws SQLException {
+		if (token == null || token.isEmpty()) {
+			return null;
+		}
+		String accountId = null;
+		try (Connection c = ds.getConnection();
+				PreparedStatement ps = c.prepareStatement("SELECT ACCOUNT_ID FROM BLADE_PHONE_EMAIL_TOKEN"
+						+ " WHERE TOKEN_HASH = ? AND PURPOSE = ? AND EXPIRES > ?")) {
+			ps.setString(1, Secrets.digest(token));
+			ps.setString(2, purpose);
+			ps.setTimestamp(3, now());
+			try (ResultSet rs = ps.executeQuery()) {
+				if (rs.next()) {
+					accountId = rs.getString(1);
+				}
+			}
+		}
+		Account a = (accountId == null) ? null : byId(accountId);
+		return (a != null && a.active()) ? a : null;
+	}
+
+	/// Whether the account has a link of `purpose`, still in date, whose digest starts with
+	/// `hashPrefix`: the hex a call link's caller is named for. Six hex digits among one account's
+	/// links leave a collision at about one in sixteen million per pair.
+	boolean hasLink(String accountId, String purpose, String hashPrefix) throws SQLException {
+		try (Connection c = ds.getConnection();
+				PreparedStatement ps = c.prepareStatement("SELECT 1 FROM BLADE_PHONE_EMAIL_TOKEN"
+						+ " WHERE ACCOUNT_ID = ? AND PURPOSE = ? AND EXPIRES > ? AND TOKEN_HASH LIKE ?")) {
+			ps.setString(1, accountId);
+			ps.setString(2, purpose);
+			ps.setTimestamp(3, now());
+			ps.setString(4, hashPrefix + "%");
+			try (ResultSet rs = ps.executeQuery()) {
+				return rs.next();
+			}
+		}
+	}
+
 	// ---- plumbing ------------------------------------------------------------------------------
 
 	private Account one(String sql, String key) throws SQLException {

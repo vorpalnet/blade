@@ -32,28 +32,30 @@ public class BrowserAuthenticator {
 		private final String user;
 		private final String reason;
 		private final java.util.List<String> roles;
+		private final String callee;
 
 		private Decision(boolean allowed, boolean authenticated, String aor, String user, String reason,
-				java.util.List<String> roles) {
+				java.util.List<String> roles, String callee) {
 			this.allowed = allowed;
 			this.authenticated = authenticated;
 			this.aor = aor;
 			this.user = user;
 			this.reason = reason;
 			this.roles = roles;
+			this.callee = callee;
 		}
 
-		static Decision allow(String aor, String user, java.util.List<String> roles) {
-			return new Decision(true, true, aor, user, null, roles);
+		static Decision allow(String aor, String user, java.util.List<String> roles, String callee) {
+			return new Decision(true, true, aor, user, null, roles, callee);
 		}
 
 		/// Allowed, but nothing was proved — authentication is switched off.
 		static Decision unauthenticated(String aor) {
-			return new Decision(true, false, aor, null, null, java.util.Collections.emptyList());
+			return new Decision(true, false, aor, null, null, java.util.Collections.emptyList(), null);
 		}
 
 		static Decision deny(String reason) {
-			return new Decision(false, false, null, null, reason, java.util.Collections.emptyList());
+			return new Decision(false, false, null, null, reason, java.util.Collections.emptyList(), null);
 		}
 
 		public boolean isAllowed() {
@@ -90,6 +92,43 @@ public class BrowserAuthenticator {
 		public java.util.List<String> getRoles() {
 			return roles;
 		}
+
+		/// The token's `callee` claim, lower case: the only addresses this browser may call or ring,
+		/// space-separated `user@host`, where `*` in the user stands for any run of letters, digits,
+		/// dots, dashes and underscores (`room-call-*@vorpal.net`). Null when the token has no such
+		/// claim and the browser may call anyone. A token handed to a stranger, such as a phone's
+		/// call link, names the person who sent it, so the stranger cannot use it to reach anybody
+		/// else. [BrowserAuthenticator#mayReach] applies it.
+		public String getCallee() {
+			return callee;
+		}
+	}
+
+	/// Whether `callee` (a [Decision#getCallee] claim) lets the browser reach `target`
+	/// (`user@host`, as [OutboundFromBrowser#targetAor] gives it). A null claim allows everyone.
+	public static boolean mayReach(String callee, String target) {
+		if (callee == null) {
+			return true;
+		}
+		if (target == null) {
+			return false;
+		}
+		for (String entry : callee.split("\\s+")) {
+			if (entry.isEmpty()) {
+				continue;
+			}
+			StringBuilder pattern = new StringBuilder();
+			for (String piece : entry.split("\\*", -1)) {
+				if (pattern.length() > 0) {
+					pattern.append("[a-z0-9._-]*");
+				}
+				pattern.append(java.util.regex.Pattern.quote(piece));
+			}
+			if (java.util.regex.Pattern.matches(pattern.toString(), target)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private volatile JwtAuthConfig boundConfig;
@@ -177,7 +216,9 @@ public class BrowserAuthenticator {
 					+ ", not " + requestedAor.trim());
 		}
 
-		return Decision.allow(granted, identity.getName(), held);
+		String callee = identity.claim("callee");
+		callee = (callee == null || callee.trim().isEmpty()) ? null : callee.trim().toLowerCase();
+		return Decision.allow(granted, identity.getName(), held, callee);
 	}
 
 	/// The validator for `config`, cached until the config object changes — the

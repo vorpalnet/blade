@@ -101,6 +101,12 @@ public final class BrowserRegistry {
 		return held == null || held.getId().equals(session.getId());
 	}
 
+	/// Bind `callId` to `session` in place of whatever socket held it: the call's browser came back
+	/// on a new socket ([CallHandover#resume]).
+	public static void rebind(String callId, Session session) {
+		BY_CALL.put(callId, session);
+	}
+
 	/// The socket holding `callId`, or null while the call is unbound.
 	public static Session holderOf(String callId) {
 		return (callId == null) ? null : BY_CALL.get(callId);
@@ -131,6 +137,16 @@ public final class BrowserRegistry {
 	///         none — a stale binding, since a call for this browser would otherwise have been routed
 	///         to the node that does hold it
 	public static boolean deliver(String aor, CloudEvent event) {
+		// A call whose first socket closed belongs to the socket its session names, on whichever
+		// node that is ([CallHandover]); while it waits, to none.
+		String moved = CallHandover.socketOf(event.getSubject());
+		if (moved != null) {
+			Session local = holderOf(event.getSubject());
+			if (local != null && local.getId().equals(moved)) {
+				return send(local, event);
+			}
+			return CallHandover.publish(event.getSubject(), moved, event);
+		}
 		Session holder = holderOf(event.getSubject());
 		if (holder != null) {
 			return send(holder, event);

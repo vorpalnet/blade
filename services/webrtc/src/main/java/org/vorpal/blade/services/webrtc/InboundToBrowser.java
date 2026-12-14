@@ -127,6 +127,11 @@ public class InboundToBrowser extends WebrtcCallflow {
 		// call. Without it the browser's answer has nowhere to go.
 		app.setAttribute(BrowserSignals.BROWSER_AOR, aor);
 
+		// Every call to this address arrives in the registration's application session, which lives
+		// on after each call: what the last call left there is not this one's.
+		CallHandover.reset(app);
+		BrowserRegistry.forgetCall(app.getId());
+
 		// The call begins here rather than in either media path: this method is the shared prologue,
 		// the one point both traverse exactly once. Published before the reachability check on
 		// purpose, so a call refused for an absent browser still appears as started-then-declined

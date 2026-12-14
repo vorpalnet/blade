@@ -1,5 +1,5 @@
 /*
- * Video Phone. One screen at a time: home (dial, people, recent calls), the first tap, an incoming
+ * Vorpal Phone. One screen at a time: home (dial, people, recent calls), the first tap, an incoming
  * call, or the call itself. Every state is said in words; colour only repeats what a word or a
  * shape already says.
  */
@@ -400,4 +400,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 	background: none;
 	color: var(--text);
 	font-size: 15px;
+}
+
+/* Send a link: the name the link's caller shows up as. 16px keeps iOS from zooming on focus. */
+.send-link .link-name {
+  display: block; width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 16px;
 }

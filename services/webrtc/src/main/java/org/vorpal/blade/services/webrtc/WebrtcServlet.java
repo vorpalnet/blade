@@ -198,6 +198,15 @@ public class WebrtcServlet extends AsyncSipServlet {
 				: current.getRelayedEventTypes();
 	}
 
+	/// How long a call waits for its browser after the socket closes
+	/// ([WebrtcSettings#getResumeSeconds]): 30 when settings are not loaded, 0 for no wait.
+	public static int resumeSeconds() {
+		SettingsManager<WebrtcSettings> sm = settings;
+		WebrtcSettings current = (sm == null) ? null : sm.getCurrent();
+		Integer s = (current == null) ? null : current.getResumeSeconds();
+		return (s == null) ? 30 : Math.max(0, s);
+	}
+
 	/// The configured media policy, AUTO when settings are not loaded.
 	public static MediaMode mediaMode() {
 		SettingsManager<WebrtcSettings> sm = settings;

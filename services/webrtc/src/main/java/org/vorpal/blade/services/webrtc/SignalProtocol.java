@@ -99,6 +99,24 @@ public final class SignalProtocol {
 	/// gets [#RING_NOTIFY]. See `v3.Ring`.
 	public static final String RING_SEND = "ring.send";
 
+	/// Take back a call after a new socket: the subject is the call's id. A phone that changes
+	/// networks loses its socket, and the gateway holds its established calls for
+	/// `WebrtcSettings.resumeSeconds`; the page reconnects, claims its address and sends this for
+	/// the call it had. The answer is [#CALL_RESUMED], or [#CALL_ENDED] when the call is gone. See
+	/// [CallHandover].
+	public static final String CALL_RESUME = "call.resume";
+
+	/// The page asking whether its socket still reaches the gateway; the answer is [#SESSION_PONG].
+	/// The gateway pings every socket itself ([SocketPing]), yet a browser never shows those pings to
+	/// the page, and a connection a network drops silently looks open to the page for ever: it
+	/// sends this, and a socket that hears nothing back is dead.
+	public static final String SESSION_PING = "session.ping";
+
+	/// A new offer for an established call from the browser: `data.sdp`. Sent after the network
+	/// changed (an ICE restart), it goes to the far end as a re-INVITE, and the answer comes back as
+	/// [#CALL_REANSWER]. Only a call whose media passes straight through can be re-offered this way.
+	public static final String CALL_REOFFER = "call.reoffer";
+
 	// ---- gateway -> browser -------------------------------------------------------------------
 
 	/// The address is claimed and calls can now arrive. `data.aor` is the address that was actually
@@ -167,6 +185,18 @@ public final class SignalProtocol {
 	/// A deployment that would rather not have that gap can anchor every call from the start; see
 	/// `WebrtcSettings.mediaMode`.
 	public static final String CALL_UPDATE = "call.update";
+
+	/// The call is this socket's again after [#CALL_RESUME]. Its media still runs on the old
+	/// network's path, so the page re-offers ([#CALL_REOFFER]).
+	public static final String CALL_RESUMED = "call.resumed";
+
+	/// The answer to [#SESSION_PING]: the socket reaches the gateway.
+	public static final String SESSION_PONG = "session.pong";
+
+	/// The far end's answer to a [#CALL_REOFFER]: `data.sdp`. Without one, `data.status` and
+	/// `data.reason` say why the re-offer failed (a `491` means both ends re-offered at once: wait a
+	/// moment and offer again); the call itself goes on.
+	public static final String CALL_REANSWER = "call.reanswer";
 
 	/// The room accepted a post: `data.ref` is the [#MESSAGE_SEND] event's `id`, `data.room`,
 	/// `data.seq` the room's number for it and `data.atMs` when it was accepted. Written to every

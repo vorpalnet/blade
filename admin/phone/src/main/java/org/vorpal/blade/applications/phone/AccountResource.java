@@ -13,6 +13,7 @@ import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
 import javax.ws.rs.Path;
+import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.core.Context;
 import javax.ws.rs.core.MediaType;
@@ -56,6 +57,8 @@ public class AccountResource {
 	static final String COOKIE = "blade_phone";
 	static final String VERIFY = "VERIFY";
 	static final String RESET = "RESET";
+	/// A call link's purpose in the mailed-link table.
+	static final String LINK = "CALL_LINK";
 
 	/// A name to be called by: lower case letters, digits, dots, dashes and underscores.
 	static final Pattern HANDLE = Pattern.compile("[a-z0-9][a-z0-9._-]{1,31}");
@@ -246,6 +249,79 @@ public class AccountResource {
 		return mint(settings, "account:" + a.id, a.handle);
 	}
 
+	/// A call link: whoever opens it calls the signed-in account, with no account or name of their
+	/// own. Sent by text message, so the page opens and the call starts at one tap.
+	///
+	/// The link's secret is stored as a one-time link is ([#LINK] in the mailed-link table, digest
+	/// only), but it is not used up: it works until `linkHours` pass, as often as it is tapped. The
+	/// caller it makes is the guest [#linkHandle] names, which the answer carries so the sender's
+	/// page knows the call when it rings and answers it.
+	@POST
+	@Path("link")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response link(Map<String, String> ignored) {
+		Response refused = guard(true);
+		if (refused != null) {
+			return refused;
+		}
+		PhoneSettings settings = PhoneStartupListener.current();
+		AccountSettings cfg = settings.getAccounts();
+		try {
+			Accounts store = store(cfg);
+			Accounts.Account a = store.bySession(cookie());
+			if (a == null) {
+				return error(Response.Status.UNAUTHORIZED, "Sign in first.");
+			}
+			if (cfg.isRequireVerifiedEmail() && a.verified == null) {
+				return error(Response.Status.FORBIDDEN, "Open the link we mailed to " + a.email + " first.");
+			}
+			int hours = Math.max(1, cfg.getLinkHours());
+			String token = store.newEmailToken(a.id, LINK, hours * 60);
+			String handle = linkHandle(token, null);
+			Map<String, Object> body = new LinkedHashMap<>();
+			body.put("url", appBase(cfg) + "?call=" + token);
+			body.put("caller", handle + "@" + settings.getAorDomain());
+			body.put("expires", System.currentTimeMillis() + hours * 3_600_000L);
+			log.info("accounts: " + a.handle + " made a call link for " + hours + " h, caller " + handle);
+			return Response.ok(body).header("Cache-Control", "no-store").build();
+		} catch (Exception e) {
+			log.log(Level.WARNING, "accounts: could not make a call link", e);
+			return error(Response.Status.SERVICE_UNAVAILABLE, "The account database is not answering.");
+		}
+	}
+
+	/// Whether `caller` (`<name>.<hex>`, with or without the domain) comes from a call link the
+	/// signed-in account made and is still in date: `{"mine": true|false}`. The page that sent a
+	/// link remembers it; the account's other phones ask here when such a caller rings, so they
+	/// answer it too.
+	@GET
+	@Path("link/{caller}")
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response linkMine(@PathParam("caller") String caller) {
+		AccountSettings cfg = PhoneStartupListener.current().getAccounts();
+		if (!cfg.isEnabled()) {
+			return error(Response.Status.FORBIDDEN, "Accounts are off: accounts.enabled is not set in blade-phone.json.");
+		}
+		String user = (caller == null) ? "" : caller.split("@", 2)[0].toLowerCase();
+		java.util.regex.Matcher shape = LINK_CALLER.matcher(user);
+		if (!shape.matches()) {
+			return Response.ok(Map.of("mine", false)).header("Cache-Control", "no-store").build();
+		}
+		try {
+			Accounts store = store(cfg);
+			Accounts.Account a = store.bySession(cookie());
+			if (a == null) {
+				return error(Response.Status.UNAUTHORIZED, "Sign in first.");
+			}
+			boolean mine = store.hasLink(a.id, LINK, shape.group(1));
+			return Response.ok(Map.of("mine", mine)).header("Cache-Control", "no-store").build();
+		} catch (Exception e) {
+			log.log(Level.WARNING, "accounts: could not look up a call link", e);
+			return error(Response.Status.SERVICE_UNAVAILABLE, "The account database is not answering.");
+		}
+	}
+
 	/// `{token}` from the link mailed at registration: the address is the person's.
 	@POST
 	@Path("verify")
@@ -318,7 +394,7 @@ public class AccountResource {
 			Accounts.Account a = store.byEmail(field(req, "email").toLowerCase());
 			if (a != null && a.active()) {
 				String token = store.newEmailToken(a.id, RESET, 60);
-				Mailer.send(cfg, a.email, "Reset your Video Phone password",
+				Mailer.send(cfg, a.email, "Reset your Vorpal Phone password",
 						"Someone, probably you, asked to reset the password for " + a.email + ".\n\n"
 								+ "Choose a new one here (the link works once, for an hour):\n" + link(cfg, "reset", token)
 								+ "\n\nIf it was not you, ignore this mail: the password stays as it is.\n");
@@ -419,6 +495,12 @@ public class AccountResource {
 
 	/// A gateway token for `handle`, carrying the first participant role.
 	static Response mint(PhoneSettings settings, String subject, String handle) {
+		return mint(settings, subject, handle, null);
+	}
+
+	/// A gateway token for `handle`; with `callee` (the gateway's `callee` claim: space-separated
+	/// `user@host`, `*` for any run of name characters), the gateway lets it call or ring only those.
+	static Response mint(PhoneSettings settings, String subject, String handle, String callee) {
 		List<String> participant = settings.getParticipantRoles();
 		if (participant.isEmpty() || participant.get(0) == null) {
 			return error(Response.Status.SERVICE_UNAVAILABLE, "There is no participant role to carry: participantRoles is empty.");
@@ -431,6 +513,9 @@ public class AccountResource {
 		String aor = handle + "@" + settings.getAorDomain();
 		Map<String, String> claims = new LinkedHashMap<>();
 		claims.put("aor", aor);
+		if (callee != null) {
+			claims.put("callee", callee);
+		}
 		try {
 			Map<String, Object> body = new LinkedHashMap<>();
 			body.put("token", issuer.mint(subject, List.of(participant.get(0)), claims));
@@ -533,8 +618,8 @@ public class AccountResource {
 		}
 		try {
 			String token = store.newEmailToken(a.id, VERIFY, 7 * 24 * 60);
-			Mailer.send(cfg, a.email, "Confirm your Video Phone address",
-					"Welcome to Video Phone. People call you at " + a.handle + ".\n\n"
+			Mailer.send(cfg, a.email, "Confirm your Vorpal Phone address",
+					"Welcome to Vorpal Phone. People call you at " + a.handle + ".\n\n"
 							+ "Confirm that this address is yours (the link works once, for a week):\n"
 							+ link(cfg, "verify", token) + "\n\nIf you did not sign up, ignore this mail.\n");
 			log.info("accounts: verification mailed to " + a.handle);
@@ -550,7 +635,50 @@ public class AccountResource {
 		return base + (base.contains("?") ? "&" : "?") + what + "=" + token;
 	}
 
+	/// The phone page's full address, for a link that leaves this browser: `appUrl` when set, else
+	/// the page's own origin (the browser names it on every POST), else this request's host.
+	private String appBase(AccountSettings cfg) {
+		if (cfg.getAppUrl() != null && !cfg.getAppUrl().isBlank()) {
+			String base = cfg.getAppUrl().trim();
+			int query = base.indexOf('?');
+			return (query < 0) ? base : base.substring(0, query);
+		}
+		String origin = http.getHeader("Origin");
+		if (origin == null || origin.isEmpty() || "null".equals(origin)) {
+			origin = "https://" + http.getHeader("Host");
+		}
+		return origin + "/blade/videophone/";
+	}
+
+	/// The caller a call link makes: the name its sender gave the person (`&name=` in the link),
+	/// a dot, and six hex digits of the link's digest, as `yolanda.afb1cd`; `guest` stands in for a
+	/// link sent with no name. The digits name the same caller each time the link is tapped, without
+	/// storing it, and tie the caller to its link ([#linkMine]). No account or chosen guest name can
+	/// end that way ([#reserved]), so a call from one is a link's: the sender's page answers it on
+	/// that shape. The name rides in the link, so its holder could change it; the token still
+	/// reaches only the sender, who sees the digits.
+	static String linkHandle(String token, String name) {
+		return linkName(name) + "." + Secrets.digest(token).substring(0, 6);
+	}
+
+	/// A link's name as an address: lower case, accents dropped, anything else between letters and
+	/// digits a single `-`, at most 24 characters so the handle stays within 32.
+	static String linkName(String name) {
+		String plain = java.text.Normalizer.normalize(name == null ? "" : name, java.text.Normalizer.Form.NFD)
+				.replaceAll("\\p{M}", "").toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
+		if (plain.length() > 24) {
+			plain = plain.substring(0, 24).replaceAll("-+$", "");
+		}
+		return plain.isEmpty() ? "guest" : plain;
+	}
+
+	/// A call link's caller: any name, a dot and six hex digits ([#linkHandle]).
+	static final Pattern LINK_CALLER = Pattern.compile("[a-z0-9-]+\\.([0-9a-f]{6})");
+
 	static boolean reserved(AccountSettings cfg, String handle) {
+		if (handle.startsWith("guest.") || LINK_CALLER.matcher(handle.toLowerCase()).matches()) {
+			return true; // call links' callers (linkHandle), whatever reservedHandles says
+		}
 		for (String pattern : cfg.getReservedHandles()) {
 			try {
 				if (Pattern.compile(pattern, Pattern.CASE_INSENSITIVE).matcher(handle).matches()) {

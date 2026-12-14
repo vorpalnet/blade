@@ -7,19 +7,19 @@
 	<meta name="apple-mobile-web-app-capable" content="yes">
 	<meta name="mobile-web-app-capable" content="yes">
 	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-	<meta name="apple-mobile-web-app-title" content="Video Phone">
-	<title>Video Phone</title>
+	<meta name="apple-mobile-web-app-title" content="Vorpal Phone">
+	<title>Vorpal Phone</title>
 	<link rel="manifest" href="manifest.webmanifest">
 	<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 	<link rel="apple-touch-icon" href="icons/icon-180.png">
-	<link rel="stylesheet" href="assets/app.css?v=4">
+	<link rel="stylesheet" href="assets/app.css?v=5">
 </head>
 <body>
 
 <!-- ----------------------------------------------------------------- home -->
 <main class="screen" id="home" data-screen="home">
 	<header class="home-head">
-		<h1>Video Phone</h1>
+		<h1>Vorpal Phone</h1>
 		<p class="who" id="who">Signing in…</p>
 		<p class="line-state" id="line-state" data-state="offline">Offline</p>
 	</header>
@@ -36,6 +36,14 @@
 	<div class="alerts" id="alerts" hidden>
 		<p id="alerts-text">Turn on call alerts so a call can ring this phone while the app is closed.</p>
 		<button type="button" id="btn-alerts" class="alerts-go">Turn on call alerts</button>
+	</div>
+
+	<!-- Signed in with an account: text someone a link that calls this phone when they tap it. -->
+	<div class="alerts send-link" id="send-link" hidden>
+		<p>Text someone a link. When they tap it, they are calling you: no app, no account.</p>
+		<label class="sr" for="link-name">Their name</label>
+		<input id="link-name" class="link-name" autocomplete="off" maxlength="40" placeholder="Their name, shown when they call">
+		<button type="button" id="btn-link" class="alerts-go">Send a link</button>
 	</div>
 
 	<h2>People</h2>
@@ -79,7 +87,7 @@
      sound. -->
 <section class="screen start" id="start" data-screen="start" hidden>
 	<form class="start-card" id="setup-form" autocomplete="off">
-		<h1>Video Phone</h1>
+		<h1>Vorpal Phone</h1>
 		<p>Pick a name people will call you by.</p>
 		<label>Your name
 			<input id="setup-name" autocapitalize="off" spellcheck="false" maxlength="32" placeholder="e.g. jeff" required>
@@ -90,9 +98,18 @@
 		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
 	</form>
 
+	<!-- Opened from a call link (?call=): one tap calls the person who sent it. -->
+	<form class="start-card" id="link-form" hidden>
+		<h1>Vorpal Phone</h1>
+		<p id="link-text">Opening the link…</p>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" id="btn-join" class="start-go" disabled>Call</button>
+		<p class="setup-note" id="link-note">Your phone will ask to use the camera and microphone.</p>
+	</form>
+
 	<!-- Accounts (blade-phone.json accounts.enabled): one of these forms at a time. -->
 	<form class="start-card" id="signin-form" hidden>
-		<h1>Video Phone</h1>
+		<h1>Vorpal Phone</h1>
 		<p>Sign in to make and take calls.</p>
 		<label>Email <input id="signin-email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
 		<label>Password <input id="signin-password" type="password" autocomplete="current-password" required></label>
@@ -194,6 +211,6 @@
 </section>
 
 <audio id="remote-audio" autoplay></audio>
-<script type="module" src="assets/app.js?v=6"></script>
+<script type="module" src="assets/app.js?v=19"></script>
 </body>
 </html>

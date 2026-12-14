@@ -117,6 +117,11 @@ public final class BrowserSignals {
 		}
 	}
 
+	/// [#deliver] for a thread that already holds the session's lock: a SIP timer's.
+	static void fireLocked(SipApplicationSession app, CloudEvent event) {
+		invokeStored(app, BROWSER_CB_ + event.getType(), event);
+	}
+
 	private static void invokeStored(SipApplicationSession app, String key, CloudEvent event) {
 		@SuppressWarnings("unchecked")
 		Callback<CloudEvent> continuation = (Callback<CloudEvent>) app.getAttribute(key);

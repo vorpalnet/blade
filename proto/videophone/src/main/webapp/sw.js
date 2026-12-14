@@ -1,10 +1,10 @@
 /*
- * Video Phone's service worker. Installing the app to a home screen needs one; it also lets the app
+ * Vorpal Phone's service worker. Installing the app to a home screen needs one; it also lets the app
  * open when the network is briefly gone. Network first, always: a redeploy must never leave a phone
  * running an old script. The cache is only a fallback for the app's own files.
  */
-const CACHE = 'videophone-v6';
-const SHELL = ['./', 'index.html', 'assets/app.css?v=4', 'assets/app.js?v=6', 'assets/blade-webrtc.js?v=3',
+const CACHE = 'videophone-v17';
+const SHELL = ['./', 'index.html', 'assets/app.css?v=5', 'assets/app.js?v=19', 'assets/blade-webrtc.js?v=6',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {

@@ -1,4 +1,4 @@
--- Accounts for the video phone (admin/phone): a person signs in with an email
+-- Accounts for Vorpal Phone (admin/phone): a person signs in with an email
 -- address and a password and is called at HANDLE@<aorDomain>. PASSWORD_HASH is
 -- PBKDF2 with its own salt and work factor in the value; no password is stored.
 -- VERIFIED is when the person proved they read mail at EMAIL, null until then.

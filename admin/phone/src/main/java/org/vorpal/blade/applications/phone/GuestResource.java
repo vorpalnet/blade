@@ -20,7 +20,8 @@ import org.vorpal.blade.framework.v3.security.JwtIssuer;
 
 /// Gateway tokens for people with no account: a guest picks a name and gets a token for
 /// `<name>@<aorDomain>`. Both paths are public in `web.xml`; with [PhoneSettings#isAllowGuests]
-/// off they answer that guests are off and mint nothing.
+/// off they answer that guests are off and mint nothing. A call link ([#link]) is the exception:
+/// it carries its own permission.
 ///
 /// What a guest token grants is what [TokenResource] grants a participant: one address, and the
 /// first of the deployment's participant roles, which the gateway must admit (its `browserRoles`).
@@ -96,6 +97,56 @@ public class GuestResource {
 			log.log(Level.WARNING, "could not mint a guest token for '" + name + "'", e);
 			return error(Response.Status.SERVICE_UNAVAILABLE, "Could not mint a token: " + e.getMessage());
 		}
+	}
+
+	/// Open a call link: `{"token": "...", "name": "..."}` from the link's `call=` and `name=`. A gateway token for the
+	/// link's guest ([AccountResource#linkHandle]), and who that guest is calling: the account that
+	/// made the link. Works with guests off, because the link is the permission; with accounts off
+	/// there are no links.
+	@POST
+	@Path("link")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	@SuppressWarnings("unchecked")
+	public Response link(Map<String, String> request) {
+		PhoneSettings settings = PhoneStartupListener.current();
+		AccountSettings cfg = settings.getAccounts();
+		if (!cfg.isEnabled()) {
+			return error(Response.Status.FORBIDDEN, "This phone service has no accounts, so no call links.");
+		}
+		String token = (request == null || request.get("token") == null) ? "" : request.get("token").trim();
+		Accounts.Account owner;
+		try {
+			owner = new Accounts(cfg.getDataSource()).linkOwner(token, AccountResource.LINK);
+		} catch (Exception e) {
+			log.log(Level.WARNING, "call link: could not read the link", e);
+			return error(Response.Status.SERVICE_UNAVAILABLE, "The account database is not answering.");
+		}
+		if (owner == null) {
+			return error(Response.Status.NOT_FOUND, "This link has expired. Ask for a new one.");
+		}
+		String handle = AccountResource.linkHandle(token, request.get("name"));
+		// The link reaches its sender and nobody else: the gateway refuses this token any other
+		// address but the rooms the call may move into.
+		String domain = settings.getAorDomain();
+		StringBuilder callee = new StringBuilder(owner.handle + "@" + domain);
+		for (String room : cfg.getLinkRooms()) {
+			if (room != null && room.trim().matches("[A-Za-z0-9._*-]+")) {
+				callee.append(' ').append(room.trim().toLowerCase()).append('@').append(domain);
+			}
+		}
+		Response minted = AccountResource.mint(settings, "link:" + owner.id, handle, callee.toString());
+		if (minted.getStatus() != 200) {
+			return minted;
+		}
+		Map<String, Object> body = (Map<String, Object>) minted.getEntity();
+		body.put("callee", owner.handle + "@" + domain);
+		body.put("calleeName", (owner.displayName == null || owner.displayName.isBlank()) ? owner.handle : owner.displayName);
+		body.put("domain", settings.getAorDomain());
+		body.put("gateway", settings.getGateway());
+		body.put("stunServer", settings.getStunServer());
+		log.info("call link: " + handle + " opened a link to " + owner.handle);
+		return Response.ok(body).header("Cache-Control", "no-store").build();
 	}
 
 	private static Response error(Response.Status status, String message) {

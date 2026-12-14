@@ -27,6 +27,9 @@ const EVENT = {
   CALL_DTMF: 'call.dtmf',
   PRESENCE_PUBLISH: 'presence.publish',
   RING_SEND: 'ring.send',
+  CALL_RESUME: 'call.resume',
+  CALL_REOFFER: 'call.reoffer',
+  SESSION_PING: 'session.ping',
   // gateway -> browser
   SESSION_READY: 'session.ready',
   CALL_INCOMING: 'call.incoming',
@@ -38,16 +41,31 @@ const EVENT = {
   PRESENCE_PUBLISHED: 'presence.published',
   PRESENCE_NOTIFY: 'presence.notify',
   RING_NOTIFY: 'ring.notify',
+  CALL_RESUMED: 'call.resumed',
+  CALL_REANSWER: 'call.reanswer',
+  SESSION_PONG: 'session.pong',
   ERROR: 'signal.error',
   // both
   ICE_CANDIDATE: 'ice.candidate',
 };
 
+/** How long a call waits for its socket to come back before the page gives it up, in ms. A little
+ * longer than the gateway's own wait (resumeSeconds, 30 by default), so the gateway decides. */
+const RESUME_MS = 35000;
+
+/** How often a registered socket proves it still reaches the gateway, in ms ([BladePhone#checkLine]). */
+const CHECK_MS = 20000;
+
 /**
  * A phone. Construct it, connect(), then call() or wait for onIncoming.
  *
  * Events you can assign: onRegistered, onIncoming, onProgress, onEstablished, onConnected, onEnded,
- * onError, onRemoteStream, onStateChange, onRing.
+ * onError, onRemoteStream, onStateChange, onRing, onRenegotiated, onResumed.
+ *
+ * A call survives its socket: when the socket closes during an established call the state goes to
+ * 'suspended' with the call's media kept; connect() again and the call is taken back (onResumed),
+ * then its media restarts from the new network. If the socket does not come back in time the call
+ * ends (onEnded).
  *
  * Every call offers a video section, so video shows whenever the far end sends some, and the
  * camera can be switched on mid-call with setCamera() without renegotiating. A far end that wants
@@ -75,6 +93,8 @@ export class BladePhone {
      */
     this.authenticated = false;
     this.ws = null;
+    this.heardAt = 0;
+    this.checkTimer = null;
     this.pc = null;
     this.callId = null;
     this.localStream = null;
@@ -95,6 +115,12 @@ export class BladePhone {
      * because the gateway may still enable it for some future path without a client change.
      */
     this.trickle = false;
+    /** A re-offer of ours is out (an ICE restart): no second one until it is answered. */
+    this.reoffering = false;
+    /** Gives up a call whose socket closed, if the socket does not come back (state 'suspended'). */
+    this.resumeTimer = null;
+    /** Restarts ICE when the media path stays 'disconnected'. */
+    this.stallTimer = null;
 
     this.onRegistered = () => {};
     this.onIncoming = () => {};
@@ -106,6 +132,8 @@ export class BladePhone {
     this.onRemoteStream = () => {};
     this.onStateChange = () => {};
     this.onRenegotiated = () => {};
+    /** A call whose socket closed is this page's again (state back to 'established'). */
+    this.onResumed = () => {};
     /** The presence server took a setReady(): called with true for Ready, false for Not Ready. */
     this.onPresence = () => {};
     /**
@@ -140,6 +168,7 @@ export class BladePhone {
       };
 
       this.ws.onmessage = (frame) => {
+        this.heardAt = Date.now();
         let event;
         try {
           event = JSON.parse(frame.data);
@@ -154,7 +183,14 @@ export class BladePhone {
           // the server's, instead of showing whatever was typed into the form.
           if (event.data && event.data.aor) this.aor = event.data.aor;
           registered = true;
-          this.#setState('registered');
+          clearInterval(this.checkTimer);
+          this.checkTimer = setInterval(() => this.checkLine(10000), CHECK_MS);
+          if (this.state === 'suspended' && this.callId) {
+            // Back after the socket closed mid-call: take the call back (call.resumed follows).
+            this.#send(EVENT.CALL_RESUME, this.callId, {});
+          } else {
+            this.#setState('registered');
+          }
           this.onRegistered(event.data);
           resolve();
           return;
@@ -174,18 +210,93 @@ export class BladePhone {
       };
 
       this.ws.onerror = () => reject(new Error('could not reach the gateway'));
-      this.ws.onclose = () => {
-        this.#teardown();
-        this.callId = null;
-        this.#setState('idle');
-      };
+      this.ws.onclose = () => this.#closed();
     });
+  }
+
+  /** The socket is gone, closed or found dead. */
+  #closed() {
+    clearInterval(this.checkTimer);
+    this.checkTimer = null;
+    this.ws = null;
+    if (this.callId && this.pc && (this.state === 'established' || this.state === 'suspended')) {
+      // The network changed under a call (Wi-Fi to cellular), or the server went away. The
+      // gateway holds the call for a while: keep its media and wait for connect() to come back.
+      this.#suspend();
+      return;
+    }
+    this.#teardown();
+    this.callId = null;
+    this.#setState('idle');
+  }
+
+  /**
+   * Prove the socket still reaches the gateway: send session.ping, and if nothing at all comes back
+   * within `ms`, treat the socket as closed (onStateChange 'idle', or 'suspended' in a call), so the
+   * page connects again. The gateway pings the socket from its end, but a browser never shows a
+   * page those pings, and a network that drops the connection silently (a phone asleep, a router
+   * forgetting it) leaves a socket that looks open and never closes: the line seems ready while
+   * calls cannot reach it. Runs every 20 s once registered; call it too when the page comes back
+   * into view. A gateway that knows no session.ping answers with an error, which serves as well.
+   */
+  checkLine(ms = 5000) {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const sent = Date.now();
+    this.#send(EVENT.SESSION_PING, null, {});
+    setTimeout(() => {
+      if (this.ws !== ws || this.heardAt >= sent) return;
+      // A dead socket's close handshake can hang as long as the connection does: let it go.
+      ws.onclose = null;
+      try { ws.close(); } catch { /* gone already */ }
+      this.#closed();
+    }, ms);
   }
 
   /** Close the socket, dropping any call in progress. */
   disconnect() {
     this.hangup();
     if (this.ws) this.ws.close();
+  }
+
+  /** A call outliving its socket: 'suspended' until connect() resumes it, or the wait runs out. */
+  #suspend() {
+    if (this.state !== 'suspended') {
+      clearTimeout(this.resumeTimer);
+      this.resumeTimer = setTimeout(() => this.#giveUp(), RESUME_MS);
+    }
+    this.reoffering = false;
+    this.#setState('suspended');
+  }
+
+  /** The call could not be taken back: it is over. */
+  #giveUp() {
+    clearTimeout(this.resumeTimer);
+    this.resumeTimer = null;
+    this.#teardown();
+    this.callId = null;
+    this.#setState(this.ws && this.ws.readyState === WebSocket.OPEN ? 'registered' : 'idle');
+    this.onEnded({ reason: 'the connection to the server was lost' });
+  }
+
+  /**
+   * Find a new media path for the call: a fresh offer with new ICE credentials, sent to the far end
+   * as a re-INVITE. For a network change; the call's sound pauses until the answer comes back.
+   */
+  async restartIce() {
+    if (!this.pc || !this.callId || this.reoffering || this.state !== 'established') return;
+    if (this.pc.signalingState !== 'stable') return;   // an offer from the far end is in hand
+    this.reoffering = true;
+    try {
+      const offer = await this.pc.createOffer({ iceRestart: true });
+      await this.pc.setLocalDescription(offer);
+      await this.#iceGatheringComplete();
+      if (!this.pc || this.state !== 'established') { this.reoffering = false; return; }
+      this.#send(EVENT.CALL_REOFFER, this.callId, { sdp: upright(this.pc.localDescription.sdp) });
+    } catch (e) {
+      this.reoffering = false;
+      this.onError(`could not restart the media path: ${e}`);
+    }
   }
 
   // ---- placing and answering --------------------------------------------------------------
@@ -212,7 +323,7 @@ export class BladePhone {
 
     this.#send(EVENT.CALL_OFFER, null, {
       target,
-      sdp: this.pc.localDescription.sdp,
+      sdp: upright(this.pc.localDescription.sdp),
     });
   }
 
@@ -223,7 +334,7 @@ export class BladePhone {
     await this.pc.setLocalDescription(answer);
     if (!this.trickle) await this.#iceGatheringComplete();
 
-    this.#send(EVENT.CALL_ANSWER, this.callId, { sdp: this.pc.localDescription.sdp });
+    this.#send(EVENT.CALL_ANSWER, this.callId, { sdp: upright(this.pc.localDescription.sdp) });
     this.#setState('answering');
   }
 
@@ -232,6 +343,8 @@ export class BladePhone {
     if (this.callId) {
       this.#send(EVENT.CALL_HANGUP, this.callId, {});
     }
+    clearTimeout(this.resumeTimer);
+    this.resumeTimer = null;
     this.#teardown();
     this.callId = null;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) this.#setState('registered');
@@ -299,7 +412,7 @@ export class BladePhone {
         // Per call, not per session: a relayed call trickles, an anchored one does not.
         if (typeof event.data.trickle === 'boolean') this.trickle = event.data.trickle;
         await this.#newPeerConnection();
-        await this.pc.setRemoteDescription({ type: 'offer', sdp: event.data.sdp });
+        await this.pc.setRemoteDescription({ type: 'offer', sdp: upright(event.data.sdp) });
         await this.#drainCandidates();
         this.#adoptVideo();
         this.#setState('ringing');
@@ -313,7 +426,7 @@ export class BladePhone {
         // The gateway answers our offer during alerting rather than at pickup, so the browser has
         // a media path in time to hear ringback and any early media from the carrier.
         if (event.data && event.data.sdp && this.pc && !this.pc.currentRemoteDescription) {
-          await this.pc.setRemoteDescription({ type: 'answer', sdp: event.data.sdp });
+          await this.pc.setRemoteDescription({ type: 'answer', sdp: upright(event.data.sdp) });
           await this.#drainCandidates();
         }
         this.#setState(event.data?.status === 'ringing' ? 'ringing-remote' : 'progress');
@@ -329,13 +442,13 @@ export class BladePhone {
         // Escalation puts a media server in the path, and it does not take trickled candidates —
         // so from here the complete SDP carries them.
         this.trickle = false;
-        await this.pc.setRemoteDescription({ type: 'offer', sdp: event.data.sdp });
+        await this.pc.setRemoteDescription({ type: 'offer', sdp: upright(event.data.sdp) });
         await this.#drainCandidates();
         this.#adoptVideo();
         const updated = await this.pc.createAnswer();
         await this.pc.setLocalDescription(updated);
         if (!this.trickle) await this.#iceGatheringComplete();
-        this.#send(EVENT.CALL_ANSWER, this.callId, { sdp: this.pc.localDescription.sdp });
+        this.#send(EVENT.CALL_ANSWER, this.callId, { sdp: upright(this.pc.localDescription.sdp) });
         this.onRenegotiated({ callId: this.callId });
         break;
       }
@@ -345,7 +458,7 @@ export class BladePhone {
         // The call was answered -- this is the 200 OK, not the end of setup. In a relayed call the
         // far browser's answer arrives here, since there was no media server to answer us earlier.
         if (event.data && event.data.sdp && this.pc && !this.pc.currentRemoteDescription) {
-          await this.pc.setRemoteDescription({ type: 'answer', sdp: event.data.sdp });
+          await this.pc.setRemoteDescription({ type: 'answer', sdp: upright(event.data.sdp) });
           await this.#drainCandidates();
         }
         this.#setState('established');
@@ -360,7 +473,7 @@ export class BladePhone {
         // Reserved by the protocol -- an ACK can carry SDP on a late-media call. No gateway path
         // sends it today, so tolerate its absence instead of depending on it.
         if (event.data?.sdp && this.pc && !this.pc.currentRemoteDescription) {
-          await this.pc.setRemoteDescription({ type: 'answer', sdp: event.data.sdp });
+          await this.pc.setRemoteDescription({ type: 'answer', sdp: upright(event.data.sdp) });
           await this.#drainCandidates();
         }
         const negotiated = event.data?.negotiated !== false;
@@ -373,7 +486,41 @@ export class BladePhone {
         break;
       }
 
+      case EVENT.CALL_RESUMED:
+        if (event.subject !== this.callId) break;
+        clearTimeout(this.resumeTimer);
+        this.resumeTimer = null;
+        this.#setState('established');
+        this.onResumed({ callId: this.callId });
+        await this.restartIce();
+        break;
+
+      case EVENT.CALL_REANSWER: {
+        if (event.subject !== this.callId || !this.pc) break;
+        this.reoffering = false;
+        if (event.data?.sdp) {
+          await this.pc.setRemoteDescription({ type: 'answer', sdp: upright(event.data.sdp) });
+          this.onRenegotiated({ callId: this.callId });
+          break;
+        }
+        // Refused: put our offer back and keep the call. Both ends offering at once (491) is
+        // settled by waiting a random moment and offering again.
+        if (this.pc.signalingState === 'have-local-offer') {
+          await this.pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
+        if (event.data?.status === 491) {
+          // Only while there is still no path: the far end's own offer may have found one.
+          setTimeout(() => { if (this.pc?.connectionState !== 'connected') this.restartIce(); },
+            500 + Math.random() * 1500);
+        } else {
+          this.onError(`the far end refused a new media path: ${event.data?.status} ${event.data?.reason || ''}`);
+        }
+        break;
+      }
+
       case EVENT.CALL_ENDED:
+        clearTimeout(this.resumeTimer);
+        this.resumeTimer = null;
         this.#teardown();
         this.callId = null;
         this.#setState('registered');
@@ -459,10 +606,24 @@ export class BladePhone {
       });
     };
     this.pc.onconnectionstatechange = () => {
-      if (this.pc && (this.pc.connectionState === 'failed')) {
-        // Almost always a NAT-traversal problem rather than a signaling one.
-        this.onError('media connection failed — check STUN/TURN reachability');
+      if (!this.pc) return;
+      clearTimeout(this.stallTimer);
+      if (this.pc.connectionState === 'disconnected' && this.state === 'established') {
+        // No packets for a few seconds. A brief stall recovers on its own; a path that stays gone
+        // would take half a minute more to be declared failed, so look for a new one sooner.
+        this.stallTimer = setTimeout(() => {
+          if (this.pc?.connectionState === 'disconnected') this.restartIce();
+        }, 4000);
+        return;
       }
+      if (this.pc.connectionState !== 'failed') return;
+      if (this.state === 'established') {
+        // The path the call had is gone (this end or the far one moved): look for another.
+        this.restartIce();
+        return;
+      }
+      // Failed before the call was up: almost always a NAT-traversal problem, not a signaling one.
+      this.onError('media connection failed — check STUN/TURN reachability');
     };
 
     this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -511,6 +672,8 @@ export class BladePhone {
   }
 
   #teardown() {
+    clearTimeout(this.stallTimer);
+    this.reoffering = false;
     if (this.pc) {
       this.pc.close();
       this.pc = null;
@@ -573,4 +736,16 @@ function presenceView(xml) {
     }
   }
   return view;
+}
+
+/**
+ * The SDP without the video-orientation header extension (CVO, `urn:3gpp:video-orientation`).
+ * With it, an iPhone sends its camera's frames unrotated and tags each with the rotation, and
+ * WebKit sizes the receiving `<video>` from the unrotated frame: a portrait picture is laid out as
+ * landscape and never fills the screen. Without it the sender turns the pixels itself, as it already
+ * must toward the media server, which never offers CVO. Taken out of every description sent and
+ * received, so neither end can negotiate it whatever the other runs.
+ */
+function upright(sdp) {
+  return sdp ? sdp.replace(/^a=extmap:\d+(\/\w+)? urn:3gpp:video-orientation\r?\n/gm, '') : sdp;
 }
