@@ -100,8 +100,8 @@ public class GuestResource {
 	}
 
 	/// Open a call link: `{"token": "...", "name": "..."}` from the link's `call=` and `name=`. A gateway token for the
-	/// link's guest ([AccountResource#linkHandle]), and who that guest is calling: the account that
-	/// made the link. Works with guests off, because the link is the permission; with accounts off
+	/// link's guest ([AccountResource#linkHandle]), who that guest is calling (the account that made
+	/// the link), and the link's conference room ([#linkRoom]). Works with guests off, because the link is the permission; with accounts off
 	/// there are no links.
 	@POST
 	@Path("link")
@@ -125,7 +125,11 @@ public class GuestResource {
 		if (owner == null) {
 			return error(Response.Status.NOT_FOUND, "This link has expired. Ask for a new one.");
 		}
-		String handle = AccountResource.linkHandle(token, request.get("name"));
+		// Everyone who opens the link is someone else in its conference, though the link carries one
+		// name: `--` and four hex digits tell them apart (`rosa--3f2a.afb1cd`). A typed name never
+		// holds `--` (linkName), so the page can drop it again for the name it shows.
+		String handle = AccountResource.linkName(request.get("name")) + "--" + Secrets.digest(Secrets.random()).substring(0, 4)
+				+ "." + Secrets.digest(token).substring(0, 6);
 		// The link reaches its sender and nobody else: the gateway refuses this token any other
 		// address but the rooms the call may move into.
 		String domain = settings.getAorDomain();
@@ -142,11 +146,20 @@ public class GuestResource {
 		Map<String, Object> body = (Map<String, Object>) minted.getEntity();
 		body.put("callee", owner.handle + "@" + domain);
 		body.put("calleeName", (owner.displayName == null || owner.displayName.isBlank()) ? owner.handle : owner.displayName);
+		body.put("room", linkRoom(token));
 		body.put("domain", settings.getAorDomain());
 		body.put("gateway", settings.getGateway());
 		body.put("stunServer", settings.getStunServer());
 		log.info("call link: " + handle + " opened a link to " + owner.handle);
 		return Response.ok(body).header("Cache-Control", "no-store").build();
+	}
+
+	/// The link's conference room: everyone who opens the link meets in it, and the sender's phones
+	/// are rung into it. Named for the link's digest, past the six hex digits its callers carry, so
+	/// it takes the token to find it; `room-call-*` is in the default `linkRooms`, so the link's
+	/// token may dial it.
+	static String linkRoom(String token) {
+		return "room-call-" + Secrets.digest(token).substring(6, 22);
 	}
 
 	private static Response error(Response.Status status, String message) {

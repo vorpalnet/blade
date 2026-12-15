@@ -280,7 +280,8 @@ public class AccountResource {
 			String token = store.newEmailToken(a.id, LINK, hours * 60);
 			String handle = linkHandle(token, null);
 			Map<String, Object> body = new LinkedHashMap<>();
-			body.put("url", appBase(cfg) + "?call=" + token);
+			// The link page (LinkPage), which titles the link for messaging apps, then opens the phone.
+			body.put("url", origin() + "/blade/phone/api/v1/c/" + token);
 			body.put("caller", handle + "@" + settings.getAorDomain());
 			body.put("expires", System.currentTimeMillis() + hours * 3_600_000L);
 			log.info("accounts: " + a.handle + " made a call link for " + hours + " h, caller " + handle);
@@ -635,19 +636,13 @@ public class AccountResource {
 		return base + (base.contains("?") ? "&" : "?") + what + "=" + token;
 	}
 
-	/// The phone page's full address, for a link that leaves this browser: `appUrl` when set, else
-	/// the page's own origin (the browser names it on every POST), else this request's host.
-	private String appBase(AccountSettings cfg) {
-		if (cfg.getAppUrl() != null && !cfg.getAppUrl().isBlank()) {
-			String base = cfg.getAppUrl().trim();
-			int query = base.indexOf('?');
-			return (query < 0) ? base : base.substring(0, query);
-		}
+	/// The page's own origin, which the browser names on every POST, else this request's host.
+	private String origin() {
 		String origin = http.getHeader("Origin");
 		if (origin == null || origin.isEmpty() || "null".equals(origin)) {
 			origin = "https://" + http.getHeader("Host");
 		}
-		return origin + "/blade/videophone/";
+		return origin;
 	}
 
 	/// The caller a call link makes: the name its sender gave the person (`&name=` in the link),
@@ -656,7 +651,9 @@ public class AccountResource {
 	/// storing it, and tie the caller to its link ([#linkMine]). No account or chosen guest name can
 	/// end that way ([#reserved]), so a call from one is a link's: the sender's page answers it on
 	/// that shape. The name rides in the link, so its holder could change it; the token still
-	/// reaches only the sender, who sees the digits.
+	/// reaches only the sender, who sees the digits. Each person who opens the link calls as that
+	/// name with `--` and four hex digits of their own before the dot ([GuestResource#link]), so the
+	/// people on one link are told apart.
 	static String linkHandle(String token, String name) {
 		return linkName(name) + "." + Secrets.digest(token).substring(0, 6);
 	}

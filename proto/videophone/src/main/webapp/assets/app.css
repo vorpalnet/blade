@@ -407,3 +407,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
   display: block; width: 100%; box-sizing: border-box; margin: 0 0 10px; padding: 10px 12px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 16px;
 }
+.send-link #btn-link-pick:not([hidden]) { display: block; margin: -4px 0 12px; }
+.install-steps { margin: 0 0 12px; padding-left: 22px; font-size: 15px; line-height: 1.5; }
+.install-steps li { margin-bottom: 6px; }
+.share-icon { width: 15px; height: 18px; vertical-align: -3px; color: var(--brand); }
+.alerts .install-actions { display: flex; align-items: center; gap: 18px; margin: 0; }
+.link-setup { margin-top: 4px; }
+.link-choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0;
+  border-top: 1px solid var(--line); font-size: 16px; color: var(--text); }
+.link-choice select { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--text); font-size: 16px; max-width: 60%; }
+.link-choice input[type=checkbox] { width: 24px; height: 24px; accent-color: var(--brand); }
+.alerts .link-actions { display: flex; align-items: center; gap: 18px; margin: 12px 0 0; }
+.start-card label.link-choice { display: flex; color: var(--text); font-size: 16px; }
+.link-opener { margin: 4px 0; border-bottom: 1px solid var(--line); }

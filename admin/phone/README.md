@@ -29,6 +29,7 @@ So the app mints a short-lived signed token instead:
 | `POST api/v1/guest/token` | **none**, while `allowGuests` is on | `{name}`: a token for `<name>@<aorDomain>` with the first participant role |
 | `GET api/v1/account` | **none** | Who is signed in on this browser, and what the page needs before anyone is |
 | `POST api/v1/account/register`, `login`, `logout` | **none**, while `accounts.enabled` is on | Create an account, sign in, sign out (`{"everywhere": true}` on every browser) |
+| `GET api/v1/c/<secret>`, `…/card.png` | **none** | A call link's page: its title and picture for messaging apps, then the Vorpal Phone page |
 | `POST api/v1/account/token` | the account's sign-in cookie | A token for the account's own address, `<handle>@<aorDomain>` |
 | `POST api/v1/account/verify`, `resend`, `forgot`, `reset`, `password` | as the name says | The emailed links (confirm the address, reset the password) and a password change |
 

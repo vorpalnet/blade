@@ -12,7 +12,7 @@
 	<link rel="manifest" href="manifest.webmanifest">
 	<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
 	<link rel="apple-touch-icon" href="icons/icon-180.png">
-	<link rel="stylesheet" href="assets/app.css?v=5">
+	<link rel="stylesheet" href="assets/app.css?v=9">
 </head>
 <body>
 
@@ -33,6 +33,16 @@
 
 	<p class="notice" id="notice" role="status" hidden></p>
 
+	<!-- Opened in the browser, not from the home screen: how to put it there. -->
+	<div class="alerts install-card" id="install-card" hidden>
+		<p>Put Vorpal Phone on your home screen. It opens like an app, and calls can ring it while it is closed.</p>
+		<ol class="install-steps" id="install-steps" hidden></ol>
+		<p class="install-actions">
+			<button type="button" id="btn-install" class="alerts-go" hidden>Install</button>
+			<button type="button" id="btn-install-later" class="linklike">Not now</button>
+		</p>
+	</div>
+
 	<div class="alerts" id="alerts" hidden>
 		<p id="alerts-text">Turn on call alerts so a call can ring this phone while the app is closed.</p>
 		<button type="button" id="btn-alerts" class="alerts-go">Turn on call alerts</button>
@@ -41,21 +51,35 @@
 	<!-- Signed in with an account: text someone a link that calls this phone when they tap it. -->
 	<div class="alerts send-link" id="send-link" hidden>
 		<p>Text someone a link. When they tap it, they are calling you: no app, no account.</p>
-		<label class="sr" for="link-name">Their name</label>
-		<input id="link-name" class="link-name" autocomplete="off" maxlength="40" placeholder="Their name, shown when they call">
 		<button type="button" id="btn-link" class="alerts-go">Send a link</button>
+		<!-- How the call the link makes starts. The media server's choices come from features.js. -->
+		<form class="link-setup" id="link-setup" hidden>
+			<label class="sr" for="link-name">Their name</label>
+			<input id="link-name" class="link-name" autocomplete="off" maxlength="40" placeholder="Their name, shown when they call">
+			<button type="button" id="btn-link-pick" class="linklike" hidden>Choose from my contacts</button>
+			<label class="link-choice">Their camera
+				<select id="link-cam"><option value="">On</option><option value="off">Off at the start</option></select>
+			</label>
+			<div id="link-choices"></div>
+			<p class="link-actions">
+				<button type="submit" id="btn-link-send" class="alerts-go">Make the link and send it</button>
+				<button type="button" id="btn-link-cancel" class="linklike">Cancel</button>
+			</p>
+		</form>
 	</div>
 
 	<h2>People</h2>
 	<ul class="contacts" id="contacts" aria-label="People you can call"></ul>
 	<p class="empty" id="contacts-empty">No one yet. Call someone and they appear here, or add them below.</p>
+	<p class="change"><button type="button" id="btn-export" class="linklike" hidden>Save these people to this phone's Contacts</button></p>
 
-	<details class="add">
+	<details class="add" id="add">
 		<summary>Add someone</summary>
 		<form id="add-form" class="add-form">
 			<label>Name <input id="add-name" autocomplete="off" required></label>
 			<label>Address or phone number <input id="add-address" autocomplete="off" spellcheck="false" autocapitalize="off"
 				placeholder="name@vorpal.net or +1 415 555 0100" required></label>
+			<button type="button" id="btn-pick" hidden>Choose from my contacts</button>
 			<button type="submit">Save</button>
 		</form>
 	</details>
@@ -98,12 +122,22 @@
 		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
 	</form>
 
-	<!-- Opened from a call link (?call=): one tap calls the person who sent it. -->
+	<!-- Opened from a call link (?call=): one tap joins the person who sent it, and anyone else on the link. -->
 	<form class="start-card" id="link-form" hidden>
 		<h1>Vorpal Phone</h1>
 		<p id="link-text">Opening the link…</p>
+		<!-- How the call starts, as the link's sender set it up; the person may change it. -->
+		<div class="link-opener" id="link-opener" hidden>
+			<label class="link-choice" id="opener-name-row">Your name
+				<input id="opener-name" autocomplete="name" maxlength="40" placeholder="Shown to the others">
+			</label>
+			<label class="link-choice">Your camera
+				<select id="opener-cam"><option value="">On</option><option value="off">Off at the start</option></select>
+			</label>
+			<div id="opener-choices"></div>
+		</div>
 		<p class="setup-error" data-error hidden role="alert"></p>
-		<button type="submit" id="btn-join" class="start-go" disabled>Call</button>
+		<button type="submit" id="btn-join" class="start-go" disabled>Join</button>
 		<p class="setup-note" id="link-note">Your phone will ask to use the camera and microphone.</p>
 	</form>
 
@@ -211,6 +245,6 @@
 </section>
 
 <audio id="remote-audio" autoplay></audio>
-<script type="module" src="assets/app.js?v=19"></script>
+<script type="module" src="assets/app.js?v=28"></script>
 </body>
 </html>

@@ -28,15 +28,27 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
   `?reset=`.
 - **Guests:** with accounts off and `allowGuests` on, the person picks a name and nothing checks
   who they are. `?as=<name>@<domain>` makes the page a guest by that name, for the headless tests.
-- **Call links:** someone signed in taps Send a link, and the phone's share sheet sends a text
-  holding `?call=<secret>&name=<name>`. Whoever opens it needs no account: the link alone gets a
-  token, one tap calls the sender, and every phone signed in to the sender's account answers by
-  itself. A link works for `accounts.linkHours` (24 by default), as often as it is tapped. The
-  caller's address carries the name the sender typed (`yolanda.afb1cd`), so every screen shows
-  "Yolanda". Someone already signed in who opens a link calls the sender as themselves, and that
-  call rings. A link still works with `allowGuests` off. The link's token reaches the
+- **Call links:** someone signed in taps Send a link, and the phone's share sheet sends the link
+  alone, `/blade/phone/api/v1/c/<secret>?name=<name>`. That page is written for messaging apps:
+  Messages, WhatsApp and Slack fetch it with no script and show its title, "Conference with Jeff",
+  under a picture drawn for the link: the camera, a label for each choice, and "Vorpal Phone · tap
+  to join", on Vorpal purple. A browser goes straight on to `?call=<secret>&name=<name>` here.
+  Whoever opens it needs no account: the link alone gets a token, and one tap joins the link's own
+  media-server room and rings the sender, whose signed-in phone joins it by itself. A link is a
+  conference: five people can open the same one, each under the name they type (prefilled from the
+  link) and an address of their own (`yolanda--3f2a.afb1cd`), and later arrivals walk into the room
+  the sender is in. Everyone sees one picture, whoever is talking, at full size; the room finds
+  the talker by ear, and the picture changes with no renegotiation. A deployment without media
+  server features makes a link a plain call to the sender. A link works for `accounts.linkHours`
+  (24 by default), as often as it is tapped. Before it goes, the sender sets up how the call
+  starts: their camera on or off, and, where the deployment has media server features, Record,
+  their captions in a language, and Alice. The choices ride in the link too
+  (`&cam=off&rec=1&cc=es&alice=1`); the page that opens it shows them, to keep or change, and turns
+  them on as the call connects, signed in or not, and the sender's phone turns on its own captions
+  in its language. Someone already signed in who opens a link joins the room as themselves, and
+  the sender's phone rings. A link still works with `allowGuests` off. The link's token reaches the
   sender and nobody else: the gateway refuses it every other address but the rooms in
-  `accounts.linkRooms`, where a call goes when a feature needs the media server.
+  `accounts.linkRooms`, which is where the link's room is.
 - **Changing networks:** a call goes on when the phone moves from Wi-Fi to cellular. The page's
   socket closes, the gateway holds the call (`resumeSeconds` in `webrtc.json`, 30 by default), and
   the page reconnects, takes the call back and finds a new media path. The screen says
@@ -54,6 +66,18 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
   both browsers join the room, and each puts the direct call down only once it sees the other
   there, so the sound does not drop. The gateway carries the request as a ring with the action
   `anchor`.
+- **The phone's contacts:** where the browser has the contact picker (Chrome on Android; Safari
+  only behind a feature flag), Add someone and Send a link offer "Choose from my contacts", and the
+  page sees only the person picked. A page cannot write to Contacts, so "Save these people to this
+  phone's Contacts" hands the phone a vCard to add. Each card links back with `?dial=<address>`, so
+  tapping it in Contacts opens the app with that person in the dial box. On Android the installed
+  app is also a share target: a contact or a number shared to it opens Add someone filled in.
+- **Home screen:** opened in a browser, the home screen carries a card on putting the app there.
+  Chrome on Android gets one Install button (the browser's own install sheet); Safari offers no
+  such sheet, so iPhones get the taps, Share and then Add to Home Screen. "Not now" shrinks it to a
+  line at the bottom.
+- **Missed-call badge:** calls missed while the app was out of sight are counted on its
+  home-screen icon, whether the page or a push saw them. Opening the app clears the count.
 - **The name, people and recent calls** are kept in the browser (localStorage), not on
   the server.
 
@@ -82,5 +106,9 @@ Served at `/blade/videophone` on the AdminServer (`blade-videophone.war`).
   TLS on 443. `?relay=1` on the page sends every call through the relay, to test it.
 - **One call at a time.** A second call arriving during a call is not refused yet: the client
   library starts the new call and drops the media of the one in progress.
+- **Contacts stay apart:** the app keeps its own people list. The phone's Contacts feed it one
+  person at a time and take it back as vCards, but nothing keeps the two in step, and a call never
+  shows on the phone's own call list (that, like a ringing call on a locked screen, needs a native
+  app).
 - **iOS:** the page cannot choose earpiece or speaker, and the camera stops while the app is in
   the background.

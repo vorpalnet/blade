@@ -19,7 +19,8 @@
 	-->
 	<!-- Public paths. The key set: the webrtc service fetches it from the engine
 	     tier, where it has no session; the private key never leaves this JVM. The
-	     login form, which answers before anyone is signed in. The guest pair
+	     login form, which answers before anyone is signed in. A call link's page
+	     (LinkPage), which messaging apps fetch with no session. The guest pair
 	     (GuestResource), off until allowGuests is set. And the phone accounts
 	     (AccountResource), which sign people in themselves and are off until
 	     accounts.enabled is set. -->
@@ -30,6 +31,7 @@
 			<url-pattern>/api/v1/guest</url-pattern>
 			<url-pattern>/api/v1/guest/token</url-pattern>
 			<url-pattern>/api/v1/guest/link</url-pattern>
+			<url-pattern>/api/v1/c/*</url-pattern>
 			<url-pattern>/api/v1/account</url-pattern>
 			<url-pattern>/api/v1/account/*</url-pattern>
 			<url-pattern>/login/*</url-pattern>

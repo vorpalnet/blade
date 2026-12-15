@@ -71,6 +71,8 @@ let accountMode = false;
 /// Opened from a call link: `{ token, callee, calleeName }`. The page is then only a way to call
 /// the person who sent it.
 let link = null;
+/** The call a link this page opened is for, signed in or not: `{ callee, choices }`, set up as it says. */
+let linkCall = null;
 /// A call link made ahead of the tap, so the share sheet opens inside it: `{ url, caller, expires }`.
 let readyLink = null;
 let myName = null;
@@ -88,6 +90,7 @@ let backoff = 1000;
 let call = null;        // the call in progress: { role, peer, video, startedAt, ... }
 let ringing = null;     // the call ringing this page: { from }
 let camera = null;      // our camera, while it is on
+let nextVideo = null;   // a conference picture waiting for its first frames (host.showVideo)
 let facing = 'user';
 let contacts = [];
 let recents = [];
@@ -143,8 +146,10 @@ function nameOf(address) {
   if (c) return c.name;
   const linked = LINK_CALLER.exec(a);
   if (linked) {
-    return linked[1] === 'guest' ? 'Guest'
-      : linked[1].split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    // `--` and what follows tells apart two people who opened the same link (GuestResource#link).
+    const who = linked[1].replace(/--[0-9a-f]+$/, '');
+    return who === 'guest' ? 'Guest'
+      : who.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
   return phoneNumber(a.split('@')[0]) && !a.includes('@') ? a : a.split('@')[0];
 }
@@ -250,6 +255,7 @@ function renderLists() {
   $('btn-dial').disabled = !ready;
   const people = contacts.filter((c) => c.address !== myAor);
   $('contacts-empty').hidden = people.length > 0;
+  $('btn-export').hidden = !people.length;
   $('contacts').replaceChildren(...people.map((c) => {
     const li = document.createElement('li');
     const b = document.createElement('button');
@@ -326,6 +332,131 @@ $('dial-form').addEventListener('submit', (e) => {
   $('dial').value = '';
   placeCall(to);
 });
+
+// ==== the phone's own contacts =================================================================
+
+/*
+ * The contact picker (navigator.contacts) shows the phone's own list and hands the page only the
+ * people the person picks. Chrome on Android has it; Safari has it behind a feature flag, so the
+ * buttons stay hidden until the browser offers it. Nothing writes to the phone's Contacts from a page:
+ * the way in is a vCard, which the phone offers to add.
+ */
+const PICKER = 'contacts' in navigator && 'select' in navigator.contacts;
+$('btn-pick').hidden = !PICKER;
+$('btn-link-pick').hidden = !PICKER;
+
+/** One person from the phone's contacts, or null when none was picked. */
+async function pickContact() {
+  try {
+    const [c] = await navigator.contacts.select(['name', 'tel', 'email'], { multiple: false });
+    return c || null;
+  } catch (e) {
+    log('contact picker', e.message);
+    return null;
+  }
+}
+
+/** What to call someone at: an address on our domain, else a phone number, else any address. */
+function bestAddress(tels, emails) {
+  const domain = (myAor || '').split('@')[1];
+  const ours = (emails || []).map(bare).find((e) => domain && e.endsWith(`@${domain}`));
+  const tel = (tels || []).map(phoneNumber).find(Boolean);
+  return ours || tel || (emails || []).map(bare).find((e) => e.includes('@')) || '';
+}
+
+/** Opens Add someone with a person filled in, for the person to check and save. */
+function offerContact(name, address) {
+  $('add').open = true;
+  $('add-name').value = name || '';
+  $('add-address').value = address || '';
+  $('add').scrollIntoView({ block: 'center' });
+  notice(address ? 'Check the details and tap Save.' : 'No phone number or address came with that contact.');
+}
+
+$('btn-pick').addEventListener('click', async () => {
+  const c = await pickContact();
+  if (c) offerContact(c.name?.[0], bestAddress(c.tel, c.email));
+});
+
+$('btn-link-pick').addEventListener('click', async () => {
+  const c = await pickContact();
+  if (c?.name?.[0]) $('link-name').value = c.name[0];
+});
+
+/**
+ * The people as vCards. Each carries a link back into this app that puts them in the dial box, so
+ * tapping it in the phone's Contacts starts a call here; a phone number goes in as a number too.
+ */
+function vcards(people) {
+  const app = new URL('./', location.href).href;
+  const esc = (v) => String(v).replace(/[\\,;]/g, (m) => `\\${m}`).replace(/\n/g, '\\n');
+  return people.map((c) => [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `FN:${esc(c.name)}`,
+    `N:;${esc(c.name)};;;`,
+    ...(phoneNumber(c.address) ? [`TEL;TYPE=CELL:${c.address}`] : []),
+    `item1.URL:${app}?dial=${encodeURIComponent(c.address)}`,
+    'item1.X-ABLabel:Vorpal Phone',
+    'END:VCARD',
+  ].join('\r\n')).join('\r\n') + '\r\n';
+}
+
+$('btn-export').addEventListener('click', async () => {
+  const people = contacts.filter((c) => c.address !== myAor);
+  if (!people.length) return;
+  const file = new File([vcards(people)], 'Vorpal Phone.vcf', { type: 'text/vcard' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      log('share', e.message);
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+});
+
+/** Opened from the phone: ?dial= from a contact's link, ?add= from something shared to the app. */
+function openedWith() {
+  const dial = params.get('dial');
+  const add = params.get('add');
+  if (!dial && !add) return;
+  history.replaceState(null, '', location.pathname);
+  if (dial) {
+    $('dial').value = dial;
+    notice(`Tap Call to call ${nameOf(dial)}.`);
+  } else {
+    offerContact(params.get('name'), bestAddress([params.get('tel')], [params.get('email')]));
+  }
+}
+
+// ==== missed-call badge ========================================================================
+
+/*
+ * The count of calls missed while the app was out of sight, on its home-screen icon. The service
+ * worker counts the ones pushed while the app was closed, so the count lives where both can reach it.
+ */
+const BADGE = 'videophone-badge';
+
+async function badge(more) {
+  if (!navigator.setAppBadge) return;
+  try {
+    const c = await caches.open(BADGE);
+    const r = more ? await c.match('./badge') : null;
+    const n = more ? (r ? Number(await r.text()) || 0 : 0) + 1 : 0;
+    await c.put('./badge', new Response(String(n)));
+    if (n) await navigator.setAppBadge(n);
+    else await navigator.clearAppBadge();
+  } catch (e) {
+    log('badge', e.message);
+  }
+}
 
 // ==== the line: one registered socket ==========================================================
 
@@ -643,7 +774,10 @@ async function placeCall(to) {
   call = { role: 'caller', peer: to, video, startedAt: 0 };
   remember(to);
   showCall(`Calling ${nameOf(to)}…`);
-  if (video) {
+  // A link can ask for the camera off at the start; the Camera button turns it on.
+  const cameraOff = video && linkCall?.choices.cam === 'off' && to === linkCall.callee;
+  if (cameraOff) setPressed($('btn-camera'), true, 'Camera off', 'Camera on');
+  if (video && !cameraOff) {
     camera = await openCamera();
     if (camera) $('self').srcObject = camera;
   }
@@ -710,6 +844,7 @@ function missed(text) {
   stopCamera();
   keepAwake(false);
   if (from) addRecent(from, 'in', 'missed');
+  if (document.visibilityState === 'hidden') badge(true);
   showHome();
   notice(text);
   renderLists();
@@ -804,6 +939,16 @@ function connected() {
   $('remote-state').textContent = 'Connected';
   watchMedia(true);
   features?.callConnected(call);
+  // A call a link set up: the page that opened the link turns its choices on, and the phone that
+  // sent it turns on its own captions, in its own language.
+  if (call.role === 'caller' && linkCall?.callee === call.peer && Object.keys(linkCall.choices).length) {
+    features?.applyLinkChoices?.(linkCall.choices);
+    // Signed in, the link was for one call; a link's guest keeps it for Call again.
+    if (!link) linkCall = null;
+  } else if (call.role !== 'caller') {
+    const sent = sentChoices(call.peer);
+    if (sent?.cc) features?.followLinkChoices?.({ cc: (navigator.language || 'en').slice(0, 2).toLowerCase() });
+  }
   const pad = (n) => String(n).padStart(2, '0');
   call.clock = setInterval(() => {
     const s = Math.floor((Date.now() - call.startedAt) / 1000);
@@ -835,6 +980,7 @@ function endCall(text, outcome) {
   $('btn-sound').hidden = true;
   stopCamera();
   phone.cameraStream = null;
+  nextVideo = null;
   $('remote').srcObject = null;
   $('remote-audio').srcObject = null;
   keepAwake(false);
@@ -942,9 +1088,8 @@ function showAlerts() {
   const can = 'PushManager' in window && 'Notification' in window && !!session?.vapidPublicKey;
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
   if (ios && !standalone()) {
-    $('alerts-text').textContent = 'To get calls while the app is closed, add it to your home screen first (Share, then Add to Home Screen), and open it from there.';
-    $('btn-alerts').hidden = true;
-    $('alerts').hidden = false;
+    // Alerts on an iPhone need the home-screen app: the install card says how, and why.
+    $('alerts').hidden = true;
     return;
   }
   $('btn-alerts').hidden = false;
@@ -1005,6 +1150,7 @@ document.addEventListener('visibilitychange', () => {
   // died while the phone slept without the page hearing of it: check it, and a dead one closes,
   // which reconnects.
   asleep = false;
+  badge(false);
   if (!lineReady && !settingUp) { backoff = 1000; register(); }
   else if (lineReady) phone?.checkLine(4000);
   if (call) keepAwake(true);
@@ -1057,6 +1203,42 @@ const host = {
   },
 
   /**
+   * The one picture on screen, from the room: whoever is talking. A stream of its own, so the
+   * room's sound, playing in remote-audio, is never touched when the picture changes.
+   */
+  showVideo(track) {
+    const v = $('remote');
+    if (!track) { v.srcObject = null; paintRemote(); return; }
+    if (v.srcObject instanceof MediaStream && v.srcObject.getVideoTracks()[0] === track) return;
+    nextVideo = track;
+    const swap = () => {
+      if (nextVideo !== track) return;
+      nextVideo = null;
+      v.srcObject = new MediaStream([track]);
+      track.addEventListener('unmute', paintRemote);
+      // A moment without frames (a layer change, a lost packet) is not a camera turned off.
+      track.addEventListener('mute', () => setTimeout(paintRemote, 1000));
+      track.addEventListener('ended', paintRemote);
+      paintRemote();
+    };
+    // The picture on screen stays until the next one has frames, so a new speaker never flashes
+    // "Camera off" while their full-size picture starts.
+    if (track.muted && v.srcObject) {
+      track.addEventListener('unmute', swap, { once: true });
+      setTimeout(swap, 1500);
+    } else {
+      swap();
+    }
+  },
+
+  /** In a conference, the name on the call screen is whoever is on screen. */
+  showSpeaker(name) {
+    $('call-name').textContent = name;
+    $('remote-name').textContent = name;
+    $('remote-avatar').textContent = initial(name);
+  },
+
+  /**
    * The call is moving into room `id`. The room gets the same microphone and camera, so the direct
    * call lets go of them now: whichever page puts the direct call down first, the other's library
    * would otherwise stop the tracks the room is using. The direct call keeps sending them meanwhile.
@@ -1091,11 +1273,24 @@ const host = {
   /** The call is over, from the room's side: the other person left, or the room failed. */
   endCall(text) { if (call) endCall(text, call.startedAt ? 'answered' : 'not answered'); },
 
-  /** Someone rang us into a room: ring like a call, and Answer joins the room. */
-  ringFromRoom(from, room) {
+  /**
+   * Someone rang us into a room: ring like a call, and Answer joins the room. A ring from one of
+   * this account's links is its conference: this phone joins by itself, and the next person on the
+   * link rings into the room this phone is already in.
+   */
+  async ringFromRoom(from, room) {
+    if (call?.room === room || ringing?.room === room) return;
+    if (call || ringing) { phone.ring(from, room, 'decline'); return; }
+    const mine = await fromMyLink(from);
+    if (call?.room === room || ringing?.room === room) return;
     if (call || ringing) { phone.ring(from, room, 'decline'); return; }
     ringing = { from: bare(from), room };
     remember(ringing.from);
+    if (mine) {
+      log("joining the conference one of this account's links opened", room);
+      $('btn-answer').click();
+      return;
+    }
     $('incoming-name').textContent = nameOf(ringing.from);
     $('incoming-address').textContent = ringing.from;
     show('incoming');
@@ -1118,9 +1313,10 @@ const host = {
 /** The deployment's media server features, if it overlaid a module; the page works without one. */
 async function loadFeatures() {
   try {
-    const mod = await import('./features.js?v=2');
+    const mod = await import('./features.js?v=6');
     features = mod.install(host);
     log('media server features:', features.names?.join(', ') || 'on');
+    if (linkCall && !call) showOpenerChoices();
   } catch (e) {
     features = null;
     log('no media server features here', e.message);
@@ -1171,7 +1367,63 @@ async function makeLink() {
   }
 }
 
-$('btn-link').addEventListener('click', async () => {
+/*
+ * Send a link opens the link's setup: their name, their camera, and whatever the media server
+ * offers (features.js: Record, Captions, Alice). The choices ride in the link beside the name
+ * (`&cam=off&rec=1&cc=es&alice=1`): the page that opens it starts the call that way. This phone keeps
+ * them with the link too, to turn on its own captions when the call comes.
+ */
+$('btn-link').addEventListener('click', () => {
+  if (!readyLink) makeLink();
+  $('link-choices').replaceChildren(...(features?.linkChoices?.('sender') || []).map((c) => choiceField(c)));
+  $('link-cam').value = '';
+  $('btn-link').hidden = true;
+  $('link-setup').hidden = false;
+  $('link-name').focus();
+});
+
+$('btn-link-cancel').addEventListener('click', closeLinkSetup);
+
+function closeLinkSetup() {
+  $('link-setup').hidden = true;
+  $('btn-link').hidden = false;
+  $('link-name').value = '';
+}
+
+/** One media server choice, set to `value`: a check box, or a list where it has options (a spin wheel on a phone). */
+function choiceField({ key, label, options }, value = '') {
+  const row = document.createElement('label');
+  row.className = 'link-choice';
+  row.append(label);
+  let input;
+  if (options) {
+    input = document.createElement('select');
+    for (const [v, text] of options) input.append(new Option(text, v));
+    input.value = value;
+  } else {
+    input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = '1';
+    input.checked = !!value;
+  }
+  input.dataset.choice = key;
+  row.append(input);
+  return row;
+}
+
+/** The choices on a form, only those made: `{ cam: 'off', rec: '1', cc: 'es' }`. */
+function choicesIn(cam, list) {
+  const made = {};
+  if ($(cam).value) made.cam = $(cam).value;
+  for (const el of $(list).querySelectorAll('[data-choice]')) {
+    const v = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value;
+    if (v) made[el.dataset.choice] = v;
+  }
+  return made;
+}
+
+$('link-setup').addEventListener('submit', async (e) => {
+  e.preventDefault();
   // Inside the tap: lets the page play the caller's sound when the link's call answers itself.
   unlockAudio();
   playRemote();
@@ -1180,17 +1432,20 @@ $('btn-link').addEventListener('click', async () => {
   if (!made) { notice('Could not make a link. Try again.'); return; }
   readyLink = null;
   const name = $('link-name').value.trim();
+  const choices = choicesIn('link-cam', 'link-choices');
   try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify([...myLinks(), { caller: made.caller, expires: made.expires }]));
+    localStorage.setItem(LINKS_KEY, JSON.stringify([...myLinks(), { caller: made.caller, expires: made.expires, choices }]));
   } catch { /* a private window keeps nothing: the call then rings instead */ }
-  // The name rides in the link and becomes the caller's address, so every screen shows it.
-  const url = name ? `${made.url}&name=${encodeURIComponent(name)}` : made.url;
-  const me = session.account?.displayName || session.account?.handle || myName;
-  const text = `${me} wants to talk. Tap to call: ${url}`;
+  // The name rides in the link and becomes the caller's address, so every screen shows it; the
+  // choices ride beside it.
+  const extra = new URLSearchParams(name ? { name, ...choices } : choices).toString();
+  const url = extra ? `${made.url}${made.url.includes('?') ? '&' : '?'}${extra}` : made.url;
   let sent = false;
   if (navigator.share) {
     try {
-      await navigator.share({ text });
+      // The URL alone: its page (the phone app's LinkPage) gives Messages the card's title and
+      // picture, "Conference with <you>" and the choices, so no words need to go with it.
+      await navigator.share({ url });
       sent = true;
     } catch (e) {
       if (e.name === 'AbortError') { notice('Not sent. The link still works if you send it later.'); makeLink(); return; }
@@ -1207,16 +1462,52 @@ $('btn-link').addEventListener('click', async () => {
   } else {
     notice('Sent. When they tap it, this phone answers by itself.');
   }
-  $('link-name').value = '';
+  closeLinkSetup();
   makeLink();
 });
+
+/** The choices one of this phone's links was sent with, for a call from it; null when none. */
+function sentChoices(from) {
+  const linked = LINK_CALLER.exec(bare(from));
+  if (!linked) return null;
+  return myLinks().find((l) => LINK_CALLER.exec(l.caller)?.[2] === linked[2])?.choices || null;
+}
+
+/**
+ * The link's choices on the screen of the person who opened it, to keep or change before tapping
+ * Call. Drawn again once features.js is in, which brings the media server's choices.
+ */
+function showOpenerChoices() {
+  if (!linkCall) return;
+  $('opener-cam').value = linkCall.choices.cam || '';
+  $('opener-choices').replaceChildren(...(features?.linkChoices?.('opener') || [])
+    .map((c) => choiceField(c, linkCall.choices[c.key] || '')));
+  $('link-opener').hidden = false;
+}
+
+/**
+ * The tap on Join: the choices as the person left them, and a link's guest's name as they typed it.
+ * The name is what the room shows the others; the address stays the one the link gave.
+ */
+function takeOpenerChoices() {
+  if (linkCall && !$('link-opener').hidden) linkCall.choices = choicesIn('opener-cam', 'opener-choices');
+  const typed = $('opener-name').value.trim();
+  if (link && typed) myName = typed;
+}
+
+/** The choices the link this page opened carries. */
+function openedChoices() {
+  const made = {};
+  for (const key of ['cam', 'rec', 'cc', 'alice']) if (params.get(key)) made[key] = params.get(key);
+  return made;
+}
 
 /** After a call, a link's guest goes back to the one button; everyone else to home. */
 function showHome(text) {
   if (!link) { show('home'); return; }
   showAuth('link-form', '');
   $('link-text').textContent = text ? `${text} ${link.calleeName} is a tap away.` : `${link.calleeName} sent you this link.`;
-  $('btn-join').textContent = `Call ${link.calleeName} again`;
+  $('btn-join').textContent = `Join ${link.calleeName} again`;
 }
 
 /**
@@ -1224,6 +1515,7 @@ function showHome(text) {
  * account, as a call from it, which rings. The link is asked only whom it calls. Back home after.
  */
 async function linkSignedIn(token) {
+  const choices = openedChoices();
   history.replaceState(null, '', location.pathname);
   let grant;
   try {
@@ -1233,13 +1525,16 @@ async function linkSignedIn(token) {
     return;
   }
   if (bare(grant.callee) === bare(myAor)) { notice('That link is one of yours.'); return; }
+  linkCall = { callee: grant.callee, choices, room: grant.room };
+  $('opener-name-row').hidden = true;     // signed in: the account's name
+  showOpenerChoices();
   contacts = [...contacts.filter((c) => c.address !== grant.callee), { name: grant.calleeName, address: grant.callee }];
   saveLists();
   renderLists();
   showAuth('link-form', '');
   $('link-text').textContent = `${grant.calleeName} sent you this link.`;
   $('link-note').hidden = true;
-  $('btn-join').textContent = `Call ${grant.calleeName}`;
+  $('btn-join').textContent = `Join ${grant.calleeName}`;
   $('btn-join').disabled = false;
   $('link-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -1248,8 +1543,41 @@ async function linkSignedIn(token) {
     playRemote();
     if (call || ringing) return;
     if (!await lineUp(10000)) { notice('No connection to the phone service yet. Tap again.'); return; }
-    placeCall(grant.callee);
+    takeOpenerChoices();
+    startLinkCall();
   };
+}
+
+/**
+ * The tap on Join. A link is a conference: everyone who opens it meets in the link's room on the
+ * media server, and the sender's phones are rung into it and join by themselves. Where there is no
+ * media server (no features.js), the link calls the sender directly, as a two-person call.
+ */
+function startLinkCall() {
+  if (linkCall?.room && features?.joinConference) joinLinkRoom();
+  else placeCall(linkCall.callee);
+}
+
+async function joinLinkRoom() {
+  if (call || ringing || !lineReady) return;
+  const { callee, room, choices } = linkCall;
+  notice('');
+  call = { role: 'caller', peer: callee, video: true, startedAt: 0 };
+  remember(callee);
+  showCall(`Waiting for ${nameOf(callee)}…`);
+  if (choices.cam === 'off') setPressed($('btn-camera'), true, 'Camera off', 'Camera on');
+  else {
+    camera = await openCamera();
+    if (camera) $('self').srcObject = camera;
+  }
+  paintSelf();
+  const ending = call;
+  phone.ring(callee, room, 'offer');
+  try {
+    await features.joinConference(room);
+  } catch (e) {
+    if (call === ending) endCall(`Could not join: ${e.message}`, 'failed');
+  }
 }
 
 /** Wait for the line, up to `ms`: true once it is up. */
@@ -1280,8 +1608,11 @@ async function startLink(token, name) {
   }
   link.callee = grant.callee;
   link.calleeName = grant.calleeName;
+  linkCall = { callee: grant.callee, choices: openedChoices(), room: grant.room };
+  showOpenerChoices();
   myAor = grant.aor;
   myName = nameOf(myAor);
+  if (name) $('opener-name').value = name;
   phone = new BladePhone({ url: grant.gateway, aor: myAor, iceServers: grant.stunServer ? [{ urls: grant.stunServer }] : [] });
   wirePhone();
   session = { domain: grant.domain, gateway: grant.gateway, stunServer: grant.stunServer };
@@ -1289,7 +1620,7 @@ async function startLink(token, name) {
   contacts.push({ name: grant.calleeName, address: grant.callee });
   saveLists();
   $('link-text').textContent = `${grant.calleeName} sent you this link.`;
-  $('btn-join').textContent = `Call ${grant.calleeName}`;
+  $('btn-join').textContent = `Join ${grant.calleeName}`;
   $('btn-join').disabled = false;
   $('link-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -1303,7 +1634,8 @@ async function startLink(token, name) {
       err.hidden = false;
       return;
     }
-    placeCall(link.callee);
+    takeOpenerChoices();
+    startLinkCall();
   };
   await loadFeatures();
   await register();
@@ -1311,15 +1643,67 @@ async function startLink(token, name) {
 
 // ==== start ====================================================================================
 
+/*
+ * Opened in a browser rather than from the home screen, the home screen shows how to put the app
+ * there. Chrome on Android offers its own install sheet (beforeinstallprompt), so there it is one
+ * button. Safari has no such sheet, so the card spells out the taps, with the Share icon drawn as
+ * Safari draws it. "Not now" folds the card into one line at the bottom of the screen.
+ */
+const INSTALL_LATER_KEY = 'videophone.installLater';
+const SHARE_ICON = '<svg class="share-icon" viewBox="0 0 20 24" aria-label="Share" role="img">'
+  + '<path d="M10 2v13M5.5 6.5 10 2l4.5 4.5M6.5 10H3.5v11.5h13V10h-3" fill="none" stroke="currentColor"'
+  + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let installPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  installHint();
+});
+
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  $('install-card').hidden = true;
+  $('install').hidden = true;
+});
+
 function installHint() {
-  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  if (standalone) return;
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (standalone()) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);     // an iPad asks for the Mac site
+  let later = false;
+  try { later = !!localStorage.getItem(INSTALL_LATER_KEY); } catch { /* a private window keeps nothing */ }
+  const steps = ios
+    ? [`Tap Share ${SHARE_ICON} in Safari's toolbar. If you do not see it, tap <b>⋯</b> first.`,
+      'Scroll down the list and tap <b>Add to Home Screen</b>, then <b>Add</b>.',
+      'Open Vorpal Phone from your home screen from now on.'
+        + (accountMode ? ' It asks you to sign in once more there.' : '')]
+    : ['Open the browser menu <b>⋮</b>.',
+      'Tap <b>Install app</b> or <b>Add to Home screen</b>.'];
+  $('install-steps').innerHTML = steps.map((s) => `<li>${s}</li>`).join('');
+  const oneTap = !!installPrompt && !ios;
+  $('install-steps').hidden = oneTap;
+  $('btn-install').hidden = !oneTap;
+  $('install-card').hidden = later;
   $('install').textContent = ios
     ? 'Keep it on your home screen: tap Share, then Add to Home Screen.'
     : 'Keep it on your home screen: open the browser menu, then Install app or Add to Home screen.';
-  $('install').hidden = false;
+  $('install').hidden = !later;
 }
+
+$('btn-install').addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  const { outcome } = await installPrompt.userChoice;
+  log('install', outcome);
+  installPrompt = null;
+  installHint();
+});
+
+$('btn-install-later').addEventListener('click', () => {
+  try { localStorage.setItem(INSTALL_LATER_KEY, '1'); } catch { /* a private window keeps nothing */ }
+  installHint();
+});
 
 // ==== accounts =================================================================================
 
@@ -1567,6 +1951,7 @@ async function start() {
   if (params.get('call') && !session.account) return startLink(params.get('call'), params.get('name'));
   // A test names itself on the address (?as=<name>@<domain>) and is a guest, where guests are on.
   accountMode = !!session.accounts && !(params.get('as') && session.guests);
+  installHint();                       // its steps differ for accounts
   if (accountMode) {
     await followMailLink();
     if (session.account) setAccount(session.account);
@@ -1601,6 +1986,8 @@ async function start() {
   showAlerts();
   await register();
   if (accountMode) makeLink();
+  badge(false);
+  openedWith();
 }
 
 start();
