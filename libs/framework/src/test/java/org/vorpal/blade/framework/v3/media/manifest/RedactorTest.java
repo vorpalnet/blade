@@ -50,6 +50,27 @@ class RedactorTest {
 		}
 
 		@Test
+		void aMemberIdentifierInFrenchWords() {
+			assertEquals("Mon numéro d'adhérent est le [number].",
+					masked("Mon numéro d'adhérent est le quatre cinq sept deux neuf un."));
+		}
+
+		@Test
+		void aPhoneNumberInRussianAndGreekWords() {
+			assertEquals("Мой номер [phone].", masked("Мой номер восемь один шесть пять пять пять ноль один четыре два."));
+			assertEquals("Ο αριθμός μου είναι [phone].",
+					masked("Ο αριθμός μου είναι οκτώ ένα έξι πέντε πέντε πέντε μηδέν ένα τέσσερα δύο."));
+		}
+
+		@Test
+		void aPhoneNumberInUkrainianSwedishAndMalteseWords() {
+			assertEquals("Мій номер [phone].", masked("Мій номер вісім один шість п'ять п'ять п'ять нуль один чотири два."));
+			assertEquals("Mitt nummer är [phone].", masked("Mitt nummer är åtta ett sex fem fem fem noll ett fyra två."));
+			assertEquals("In-numru tiegħi hu [phone].",
+					masked("In-numru tiegħi hu tmienja wieħed sitta ħamsa ħamsa ħamsa żero wieħed erbgħa tnejn."));
+		}
+
+		@Test
 		void ohReadsAsZero() {
 			assertEquals("[phone]", masked("eight one six five five five oh one four two"));
 		}

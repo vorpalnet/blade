@@ -21,8 +21,8 @@ import java.util.regex.Pattern;
 /// The expressions are written for digits, yet recognizers do not agree on how
 /// they write a number read out digit by digit: one writes `4111`, another
 /// "four one one one", and a multilingual one "cuatro uno uno uno". So the
-/// rules run over a view of the text in which each digit word, English or
-/// Spanish, stands as its digit, and every span found is mapped back onto the
+/// rules run over a view of the text in which each digit word, in any language
+/// of [DigitView]'s table, stands as its digit, and every span found is mapped back onto the
 /// words as they were written. Without the view, a card number the recognizer
 /// spelled out would pass through unredacted.
 ///
@@ -206,24 +206,67 @@ public final class Redactor {
 	/// character of the view the span of original text it stands for.
 	static final class DigitView {
 
-		// Hindi words take marks (vowel signs) that are not letters, so a boundary is neither a
-		// letter nor a mark: otherwise "दो" (two) would match inside "दोनों" (both).
-		private static final Pattern DIGIT_WORD = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])(zero|oh|one|two|three|four|five|six"
-				+ "|seven|eight|nine|cero|uno|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve"
-				+ "|शून्य|एक|दो|तीन|चार|पाँच|पांच|छह|छः|सात|आठ|नौ)(?![\\p{L}\\p{M}])");
+		/// Digit words by language, zero to nine; a slash separates the words one digit has
+		/// ("zero/oh"), an empty cell none. Adding a language is a row here. A word two languages
+		/// give different digits stops the class from loading, rather than redact the wrong number.
+		///
+		/// Every transcript is read with every row, so a digit word that is an everyday word in
+		/// another language is left out: Swedish, Danish and Slovenian "en" (Spanish and French
+		/// "in"), Danish "et" (French "and"), "to" and "fire" (English) and "ni" (Spanish
+		/// "nor"), Lithuanian "du" (French "of the"). Those digits go unredacted when spoken in
+		/// those languages; the digits themselves still are.
+		private static final String[][] LANGUAGES = {
+				{"en", "zero/oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"},
+				{"es", "cero", "uno/una", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"},
+				{"hi", "शून्य", "एक", "दो", "तीन", "चार", "पाँच/पांच", "छह/छः", "सात", "आठ", "नौ"},
+				{"fr", "zéro", "un/une", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf"},
+				{"pt", "zero", "um/uma", "dois/duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove"},
+				{"de", "null", "eins", "zwei/zwo", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"},
+				{"it", "zero", "uno/una", "due", "tre", "quattro", "cinque", "sei", "sette", "otto", "nove"},
+				{"nl", "nul", "een/één", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen"},
+				{"ru", "ноль/нуль", "один/одна", "два/две", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять"},
+				{"pl", "zero", "jeden/jedna", "dwa/dwie", "trzy", "cztery", "pięć", "sześć", "siedem", "osiem", "dziewięć"},
+				{"el", "μηδέν", "ένα/μία", "δύο", "τρία/τρεις", "τέσσερα/τέσσερις", "πέντε", "έξι", "επτά/εφτά", "οκτώ/οχτώ", "εννέα/εννιά"},
+				{"hu", "nulla", "egy", "kettő/két", "három", "négy", "öt", "hat", "hét", "nyolc", "kilenc"},
+				{"fi", "nolla", "yksi", "kaksi", "kolme", "neljä", "viisi", "kuusi", "seitsemän", "kahdeksan", "yhdeksän"},
+				{"uk", "нуль", "один/одна", "два/дві", "три", "чотири", "п'ять/пʼять", "шість", "сім", "вісім", "дев'ять/девʼять"},
+				{"ro", "zero", "unu/una", "doi/două", "trei", "patru", "cinci", "șase/şase", "șapte/şapte", "opt", "nouă"},
+				{"sv", "noll", "ett", "två", "tre", "fyra", "fem", "sex", "sju", "åtta", "nio"},
+				{"cs", "nula", "jeden/jedna", "dva/dvě", "tři", "čtyři", "pět", "šest", "sedm", "osm", "devět"},
+				{"bg", "нула", "едно/един/една", "две/два", "три", "четири", "пет", "шест", "седем", "осем", "девет"},
+				{"hr", "nula", "jedan/jedna", "dva/dvije", "tri", "četiri", "pet", "šest", "sedam", "osam", "devet"},
+				{"da", "nul", "én", "", "tre", "", "fem", "seks", "syv", "otte", ""},
+				{"sk", "nula", "jeden/jedna", "dva/dve", "tri", "štyri", "päť", "šesť", "sedem", "osem", "deväť"},
+				{"lt", "nulis", "vienas/viena", "dvi", "trys", "keturi", "penki", "šeši", "septyni", "aštuoni", "devyni"},
+				{"sl", "nič", "ena", "dva/dve", "tri", "štiri", "pet", "šest", "sedem", "osem", "devet"},
+				{"lv", "nulle", "viens/viena", "divi", "trīs", "četri", "pieci", "seši", "septiņi", "astoņi", "deviņi"},
+				{"et", "null", "üks", "kaks", "kolm", "neli", "viis", "kuus", "seitse", "kaheksa", "üheksa"},
+				{"mt", "żero", "wieħed/waħda", "tnejn/żewġ", "tlieta", "erbgħa", "ħamsa", "sitta", "sebgħa", "tmienja", "disgħa"}};
 
 		private static final Map<String, Character> DIGITS = new java.util.HashMap<>();
 		static {
-			String[][] words = {{"zero", "oh", "cero", "शून्य"}, {"one", "uno", "una", "एक"}, {"two", "dos", "दो"},
-					{"three", "tres", "तीन"}, {"four", "cuatro", "चार"}, {"five", "cinco", "पाँच", "पांच"},
-					{"six", "seis", "छह", "छः"}, {"seven", "siete", "सात"}, {"eight", "ocho", "आठ"},
-					{"nine", "nueve", "नौ"}};
-			for (int d = 0; d < words.length; d++) {
-				for (String w : words[d]) {
-					DIGITS.put(w, (char) ('0' + d));
+			for (String[] row : LANGUAGES) {
+				for (int d = 0; d < 10; d++) {
+					for (String w : row[d + 1].split("/")) {
+						if (w.isEmpty()) {
+							continue;
+						}
+						Character was = DIGITS.put(w, (char) ('0' + d));
+						if (was != null && was != '0' + d) {
+							throw new IllegalStateException("digit word " + w + " is " + was + " and " + d);
+						}
+					}
 				}
 			}
 		}
+
+		// Hindi words take marks (vowel signs) that are not letters, so a boundary is neither a
+		// letter nor a mark: otherwise "दो" (two) would match inside "दोनों" (both). Longest words
+		// first, so no word is cut short by another it starts with.
+		private static final Pattern DIGIT_WORD = Pattern.compile("(?iu)(?<![\\p{L}\\p{M}])("
+				+ DIGITS.keySet().stream().sorted((x, y) -> y.length() - x.length()).map(Pattern::quote)
+						.collect(java.util.stream.Collectors.joining("|"))
+				+ ")(?![\\p{L}\\p{M}])");
 
 		final String text;
 		final int[] from; // view index -> start of what it stands for in the original
