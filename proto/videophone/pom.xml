@@ -16,6 +16,10 @@
 	<artifactId>vorpal-blade-videophone</artifactId>
 	<packaging>war</packaging>
 	<name>BLADE Vorpal Phone</name>
+	<properties>
+		<!-- The build time, for build.json (the timestamp itself is not seen by resource filtering). -->
+		<videophone.built>${maven.build.timestamp}</videophone.built>
+	</properties>
 	<build>
 		<finalName>blade-videophone</finalName>
 		<plugins>
@@ -32,6 +36,12 @@
 							<includes>
 								<include>blade-webrtc.js</include>
 							</includes>
+						</resource>
+						<!-- build.json: what this build is. The page shows it in its trace and
+						     compares it with the server's copy to catch a page older than the deploy. -->
+						<resource>
+							<directory>${project.basedir}/src/main/build</directory>
+							<filtering>true</filtering>
 						</resource>
 					</webResources>
 				</configuration>

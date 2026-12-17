@@ -259,6 +259,16 @@ export class BladePhone {
     if (this.ws) this.ws.close();
   }
 
+  /**
+   * Close the socket and keep the call, for a page the browser is about to freeze. A frozen page
+   * cannot answer, and its socket would stay open with nobody behind it; closed, the gateway knows
+   * at once and holds the call for resumeSeconds. A page that thaws in time takes it back the way a
+   * changed network does ('suspended', then connect()); one that does not is hung up.
+   */
+  dropLine() {
+    if (this.ws) this.ws.close();
+  }
+
   /** A call outliving its socket: 'suspended' until connect() resumes it, or the wait runs out. */
   #suspend() {
     if (this.state !== 'suspended') {

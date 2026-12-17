@@ -127,8 +127,13 @@ public class GuestResource {
 		}
 		// Everyone who opens the link is someone else in its conference, though the link carries one
 		// name: `--` and four hex digits tell them apart (`rosa--3f2a.afb1cd`). A typed name never
-		// holds `--` (linkName), so the page can drop it again for the name it shows.
-		String handle = AccountResource.linkName(request.get("name")) + "--" + Secrets.digest(Secrets.random()).substring(0, 4)
+		// holds `--` (linkName), so the page can drop it again for the name it shows. The digits come
+		// from the browser's own id when the page sends one: every tab of one browser is then the
+		// same address, so the room takes a second tab as the same person coming back and hangs up
+		// the tab left behind. Without one (a private window keeps nothing), each opening is new.
+		String browser = (request == null) ? null : request.get("browser");
+		String who = (browser != null && browser.matches("[A-Za-z0-9-]{8,64}")) ? browser + token : Secrets.random();
+		String handle = AccountResource.linkName(request.get("name")) + "--" + Secrets.digest(who).substring(0, 4)
 				+ "." + Secrets.digest(token).substring(0, 6);
 		// The link reaches its sender and nobody else: the gateway refuses this token any other
 		// address but the rooms the call may move into.

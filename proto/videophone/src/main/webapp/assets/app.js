@@ -34,7 +34,7 @@
  * and this page loads it at start through the `host` object below. Without it the page is a phone.
  */
 
-import { BladePhone } from './blade-webrtc.js?v=6';
+import { BladePhone } from './blade-webrtc.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 
@@ -111,6 +111,71 @@ function notice(text) {
 function log(...args) {
   // Kept on purpose: the headless tests read these from the console.
   console.log('[videophone]', ...args);
+  if (traceOn) trace(args);
+}
+
+/// The trace: every log line, running down over the call's picture, so a person on a bad call can
+/// see what the page sees (and screenshot it) without a console. On by default while calls are
+/// being shaken out; tap the sound line to turn it off or on, and the choice stays in this browser.
+/// `?trace=0` or `?trace=1` sets it from a link.
+const TRACE_KEY = 'videophone.trace';
+let traceOn = params.get('trace') === '1'
+  || (params.get('trace') !== '0' && localStorage.getItem(TRACE_KEY) !== '0');
+
+function trace(args) {
+  const box = document.getElementById('trace');
+  if (!box) return;
+  const text = args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+  const line = document.createElement('div');
+  line.textContent = `${new Date().toTimeString().slice(0, 8)} ${text}`;
+  box.append(line);
+  while (box.childElementCount > 80) box.firstElementChild.remove();
+}
+
+function showTrace(on) {
+  traceOn = on;
+  localStorage.setItem(TRACE_KEY, on ? '1' : '0');
+  $('trace').hidden = !on;
+  if (on) log('trace on');
+  checkBuild();
+}
+
+/// Which build this page runs, and which the server has now. A page left open, or an installed app
+/// brought back, keeps the scripts it loaded across a redeploy, and an old page against a new
+/// server is the mismatch to rule out first. The build writes build.json (the phone) and
+/// assets/features-build.json (the media server features overlay); the first read is what this
+/// page loaded with, and a later read that differs says the server has moved on. Shown at the top
+/// of the call screen with the trace on, and always when the page is behind.
+const BUILD_FILES = {
+  phone: new URL('../build.json', import.meta.url),
+  features: new URL('features-build.json', import.meta.url),
+};
+let loadedBuild = null;
+
+async function readBuild() {
+  const out = {};
+  for (const [name, url] of Object.entries(BUILD_FILES)) {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      const b = r.ok ? await r.json() : null;
+      out[name] = b ? `${b.version} ${b.built.replace(/^\d{4}-(\d\d-\d\d)T(\d\d:\d\d:\d\d).*$/, '$1 $2Z')}` : 'none';
+    } catch {
+      out[name] = 'unknown';
+    }
+  }
+  return out;
+}
+
+async function checkBuild() {
+  const now = await readBuild();
+  loadedBuild ||= now;
+  const behind = Object.keys(now).some((k) => now[k] !== loadedBuild[k] && now[k] !== 'unknown');
+  const text = `build: phone ${loadedBuild.phone} · features ${loadedBuild.features}`
+    + (behind ? ` · OUT OF DATE, the server has phone ${now.phone} · features ${now.features}: reload` : '');
+  $('build').textContent = text;
+  $('build').classList.toggle('stale', behind);
+  $('build').hidden = !traceOn && !behind;
+  log(text);
 }
 
 /** `sip:alice@host;x=y` or `"Alice" <sip:alice@host>` to `alice@host`. */
@@ -206,11 +271,31 @@ async function mintToken(name) {
   return r.json();
 }
 
+/**
+ * This browser's own id, kept in localStorage: every tab of one browser shares it. A call link
+ * gives its guest an address made from it, so the same link opened again in another tab is the
+ * same person, and the room hangs up the leftover tab's leg; another phone is someone else. A
+ * private window that keeps nothing gets a new id each time, as every page did before.
+ */
+function browserId() {
+  try {
+    let id = localStorage.getItem(BROWSER_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(BROWSER_KEY, id);
+    }
+    return id;
+  } catch {
+    return '';
+  }
+}
+const BROWSER_KEY = 'videophone.browser';
+
 /** A token for a call link's guest, and who the link calls. */
 async function linkToken(token) {
   const r = await fetch(`${PHONE_API}/guest/link`, {
     method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, cache: 'no-store',
-    body: JSON.stringify({ token, name: link?.name || '' }),
+    body: JSON.stringify({ token, name: link?.name || '', browser: browserId() }),
   });
   if (!r.ok) {
     const e = new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
@@ -673,16 +758,27 @@ function playRemote() {
   }
 }
 
+$('trace').hidden = !traceOn;
+checkBuild();
+$('media-state').addEventListener('click', () => showTrace(!traceOn));
+
 $('btn-sound').addEventListener('click', () => {
   unlockAudio();
   playRemote();
 });
 
 /// Every 2 s while a call is up: is sound arriving, and is ours leaving? Said in words on the call
-/// screen, because "I can't hear them" has two causes and this tells them apart.
+/// screen, because "I can't hear them" has two causes and this tells them apart. Bytes arriving
+/// do not mean sound arriving: a media server's mix with no one in it still sends a packet every
+/// 20 ms, three bytes of Opus silence each. So the words come from the sound's energy
+/// (totalAudioEnergy), and bytes only where a browser does not report energy.
 let mediaTimer = null;
 let lastIn = 0;
 let lastOut = 0;
+let lastEnergyIn = null;
+let lastEnergyOut = null;
+/// Energy over 2 s below this is silence: a quiet room on a real microphone is about 10x above it.
+const QUIET = 1e-5;
 
 function watchMedia(on) {
   clearInterval(mediaTimer);
@@ -691,29 +787,60 @@ function watchMedia(on) {
   if (!on) return;
   lastIn = 0;
   lastOut = 0;
+  lastEnergyIn = null;
+  lastEnergyOut = null;
   mediaTimer = setInterval(async () => {
     const pc = call?.anchored ? features?.peerConnection() : phone?.pc;
     if (!pc || !call) return;
     let bytesIn = 0;
     let bytesOut = 0;
     let level = null;
+    let energyIn = null;
+    let energyOut = null;
+    let video = '';
+    let path = '';
+    let pair = null;
+    const candidates = new Map();
     try {
       (await pc.getStats()).forEach((s) => {
+        if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
+        if (s.type === 'local-candidate') candidates.set(s.id, s.candidateType);
+        if (s.type === 'inbound-rtp' && s.kind === 'video' && s.frameWidth) {
+          video = `${s.frameWidth}x${s.frameHeight}@${Math.round(s.framesPerSecond || 0)}`;
+        }
+        if (s.type === 'media-source' && s.kind === 'audio' && typeof s.totalAudioEnergy === 'number') {
+          energyOut = (energyOut || 0) + s.totalAudioEnergy;
+        }
         if (s.kind !== 'audio') return;
-        if (s.type === 'inbound-rtp') { bytesIn += s.bytesReceived || 0; if (typeof s.audioLevel === 'number') level = s.audioLevel; }
+        if (s.type === 'inbound-rtp') {
+          bytesIn += s.bytesReceived || 0;
+          if (typeof s.audioLevel === 'number') level = s.audioLevel;
+          if (typeof s.totalAudioEnergy === 'number') energyIn = (energyIn || 0) + s.totalAudioEnergy;
+        }
         if (s.type === 'outbound-rtp') bytesOut += s.bytesSent || 0;
       });
     } catch { return; }
+    if (pair) path = candidates.get(pair.localCandidateId) || '';
     const hearing = bytesIn > lastIn;
     const sending = bytesOut > lastOut;
+    const kbpsIn = Math.round(((bytesIn - lastIn) * 8) / 2000);
+    const kbpsOut = Math.round(((bytesOut - lastOut) * 8) / 2000);
+    // null: this browser reports no energy, so bytes are all there is to go on
+    const voiceIn = energyIn === null || lastEnergyIn === null ? null : energyIn - lastEnergyIn > QUIET;
+    const voiceOut = energyOut === null || lastEnergyOut === null ? null : energyOut - lastEnergyOut > QUIET;
     lastIn = bytesIn;
     lastOut = bytesOut;
+    lastEnergyIn = energyIn;
+    lastEnergyOut = energyOut;
     const ice = pc.iceConnectionState;
     const audio = $('remote-audio');
     const playing = !audio.paused && !audio.muted;
-    $('media-state').textContent = `Sound in: ${hearing ? 'arriving' : 'none'}${hearing && !playing ? ' (not playing)' : ''}`
-      + ` · out: ${sending ? 'sending' : 'none'} · link: ${ice}`;
-    log('media', { ice, hearing, sending, playing, level, bytesIn, bytesOut });
+    const heard = !hearing ? 'none' : voiceIn === false ? 'silence' : voiceIn ? 'sound' : 'arriving';
+    const said = !sending ? 'none' : voiceOut === false ? 'silent mic' : 'sending';
+    $('media-state').textContent = `Sound in: ${heard}${hearing && !playing ? ' (not playing)' : ''}`
+      + ` · out: ${said} · link: ${ice}`;
+    log(`media in ${heard} ${kbpsIn}k lvl ${level === null ? '-' : level.toFixed(2)}${playing ? '' : ' NOT PLAYING'}`
+      + ` · out ${said} ${kbpsOut}k · video ${video || 'none'} · ${ice} ${path}`);
     if (hearing && !playing) $('btn-sound').hidden = false;
   }, 2000);
 }
@@ -805,7 +932,9 @@ async function placeCall(to) {
 
 async function incoming(from) {
   const tapped = autoAnswer && Date.now() < autoAnswer.until && bare(from) === bare(autoAnswer.from);
-  if (!call && (tapped || await fromMyLink(from))) {
+  // Only a page on screen answers a link's call by itself. Every page this account has open rings,
+  // and each one answering put the person into the room once per page.
+  if (!call && (tapped || (document.visibilityState === 'visible' && await fromMyLink(from)))) {
     if (tapped) autoAnswer = null;
     ringing = { from: bare(from) };
     remember(ringing.from);
@@ -938,6 +1067,7 @@ function connected() {
   stopTone();
   $('remote-state').textContent = 'Connected';
   watchMedia(true);
+  checkBuild();
   features?.callConnected(call);
   // A call a link set up: the page that opened the link turns its choices on, and the phone that
   // sent it turns on its own captions, in its own language.
@@ -1156,6 +1286,21 @@ document.addEventListener('visibilitychange', () => {
   if (call) keepAwake(true);
 });
 
+// Chrome warns a page just before it freezes it (a tab in the background, mostly on Android). A
+// frozen page keeps its sockets open but answers nothing: the room's re-offers go unanswered and
+// the person stays on everyone's screen. A call in a room ends here, since the room's connection
+// cannot be taken back afterwards; the others wait a minute for the person to come back. A direct
+// call keeps going on the server: the line closes, the gateway holds the call 30 s, and the page
+// takes it back if it thaws in time. Safari has no such event.
+document.addEventListener('freeze', () => {
+  if (call?.anchored || call?.room) {
+    log('page freezing: leaving the room');
+    endCall('This page was put to sleep in the background, so it left the call.', 'answered');
+  }
+  log('page freezing: line down');
+  phone?.dropLine();
+});
+
 // Leaving the page hangs up, rather than leaving the other person looking at a frozen picture; and
 // puts the line down, since the page may be kept frozen rather than closed.
 window.addEventListener('pagehide', () => {
@@ -1204,17 +1349,20 @@ const host = {
 
   /**
    * The one picture on screen, from the room: whoever is talking. A stream of its own, so the
-   * room's sound, playing in remote-audio, is never touched when the picture changes.
+   * room's sound, playing in remote-audio, is never touched when the picture changes. `rebind`
+   * binds the same track again: iOS Safari can stop drawing a remote picture after the connection
+   * is renegotiated, while it keeps decoding it.
    */
-  showVideo(track) {
+  showVideo(track, rebind) {
     const v = $('remote');
     if (!track) { v.srcObject = null; paintRemote(); return; }
-    if (v.srcObject instanceof MediaStream && v.srcObject.getVideoTracks()[0] === track) return;
+    if (!rebind && v.srcObject instanceof MediaStream && v.srcObject.getVideoTracks()[0] === track) return;
     nextVideo = track;
     const swap = () => {
       if (nextVideo !== track) return;
       nextVideo = null;
       v.srcObject = new MediaStream([track]);
+      v.play().catch(() => {}); // autoplay alone does not always restart a reused element on iOS
       track.addEventListener('unmute', paintRemote);
       // A moment without frames (a layer change, a lost packet) is not a camera turned off.
       track.addEventListener('mute', () => setTimeout(paintRemote, 1000));
@@ -1286,7 +1434,7 @@ const host = {
     if (call || ringing) { phone.ring(from, room, 'decline'); return; }
     ringing = { from: bare(from), room };
     remember(ringing.from);
-    if (mine) {
+    if (mine && document.visibilityState === 'visible') {   // a page in the background rings instead
       log("joining the conference one of this account's links opened", room);
       $('btn-answer').click();
       return;
@@ -1313,7 +1461,7 @@ const host = {
 /** The deployment's media server features, if it overlaid a module; the page works without one. */
 async function loadFeatures() {
   try {
-    const mod = await import('./features.js?v=6');
+    const mod = await import('./features.js?v=11');
     features = mod.install(host);
     log('media server features:', features.names?.join(', ') || 'on');
     if (linkCall && !call) showOpenerChoices();
