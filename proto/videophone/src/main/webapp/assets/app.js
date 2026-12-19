@@ -115,12 +115,12 @@ function log(...args) {
 }
 
 /// The trace: every log line, running down over the call's picture, so a person on a bad call can
-/// see what the page sees (and screenshot it) without a console. On by default while calls are
-/// being shaken out; tap the sound line to turn it off or on, and the choice stays in this browser.
-/// `?trace=0` or `?trace=1` sets it from a link.
+/// see what the page sees (and screenshot it) without a console. Off by default, so a call looks
+/// clean; `?trace=1` turns it on from a link and `?trace=0` off, tapping the sound line toggles it,
+/// and the choice stays in this browser.
 const TRACE_KEY = 'videophone.trace';
 let traceOn = params.get('trace') === '1'
-  || (params.get('trace') !== '0' && localStorage.getItem(TRACE_KEY) !== '0');
+  || (params.get('trace') !== '0' && localStorage.getItem(TRACE_KEY) === '1');
 
 function trace(args) {
   const box = document.getElementById('trace');
@@ -837,8 +837,12 @@ function watchMedia(on) {
     const playing = !audio.paused && !audio.muted;
     const heard = !hearing ? 'none' : voiceIn === false ? 'silence' : voiceIn ? 'sound' : 'arriving';
     const said = !sending ? 'none' : voiceOut === false ? 'silent mic' : 'sending';
-    $('media-state').textContent = `Sound in: ${heard}${hearing && !playing ? ' (not playing)' : ''}`
-      + ` · out: ${said} · link: ${ice}`;
+    // On a healthy call the line stays empty; it speaks up when sound fails either way, or always
+    // while the trace is on.
+    const healthy = heard === 'sound' || heard === 'silence' || heard === 'arriving';
+    const fine = healthy && playing && said === 'sending' && (ice === 'connected' || ice === 'completed');
+    $('media-state').textContent = fine && !traceOn ? ''
+      : `Sound in: ${heard}${hearing && !playing ? ' (not playing)' : ''} · out: ${said} · link: ${ice}`;
     log(`media in ${heard} ${kbpsIn}k lvl ${level === null ? '-' : level.toFixed(2)}${playing ? '' : ' NOT PLAYING'}`
       + ` · out ${said} ${kbpsOut}k · video ${video || 'none'} · ${ice} ${path}`);
     if (hearing && !playing) $('btn-sound').hidden = false;
@@ -2153,4 +2157,17 @@ window.callState = () => ({
 });
 /** For the headless tests: what a network change does to the line, the socket closing under a call. */
 window.dropLine = () => phone?.ws?.close();
+/**
+ * For the headless tests: ring `to` into this call's room straight through the gateway, past the
+ * page's own rules (a link's guest has no Add button). Resolves the gateway's refusal, or null when
+ * none came within 5 s.
+ */
+window.ringAttempt = (to) => new Promise((resolve) => {
+  if (!phone) return resolve('no line');
+  const before = phone.onError;
+  const done = (reason) => { phone.onError = before; resolve(reason); };
+  phone.onError = (reason) => done(reason);
+  phone.ring(to, call?.room || null, 'offer');
+  setTimeout(() => done(null), 5000);
+});
 window.callPeerConnection = () => (call?.anchored ? features?.peerConnection() : phone?.pc) || null;

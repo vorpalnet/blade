@@ -119,13 +119,21 @@ public class PhoneSettings extends Configuration implements Serializable {
 		this.participantRoles = (participantRoles == null) ? new java.util.ArrayList<>() : participantRoles;
 	}
 
-	@JsonPropertyDescription("Lets people with no account use the browser phones: anyone who reaches the page may pick a name and be issued a token for <name>@<aorDomain>, carrying the first participant role. Off by default. While it is on, anyone may take any name, including one that belongs to a person with an account.")
+	@JsonPropertyDescription("Lets people with no account use the browser phones: anyone who reaches the page may pick a name and be issued a token for <name>@<aorDomain>, carrying the first participant role, that may call or add anyone. Off by default, and ignored while accounts are on: then the only way in without an account is a call link, whose token reaches only the person who sent it.")
 	public boolean isAllowGuests() {
 		return allowGuests;
 	}
 
 	public void setAllowGuests(boolean allowGuests) {
 		this.allowGuests = allowGuests;
+	}
+
+	/// Whether a person may pick a name and get a token with no account: [#isAllowGuests], and only
+	/// while accounts are off. With accounts on, a name-only guest would be the one way to call or add
+	/// anyone without a confirmed address, so the only token without an account is a call link's.
+	@com.fasterxml.jackson.annotation.JsonIgnore
+	public boolean takesGuests() {
+		return allowGuests && (accounts == null || !accounts.isEnabled());
 	}
 
 	@JsonPropertyDescription("Accounts for the browser phones: an email address and a password, a name to be called at, and a sign-in that lasts on the browser.")

@@ -79,7 +79,7 @@ public class AccountSettings implements Serializable {
 		this.linkRooms = linkRooms;
 	}
 
-	@JsonPropertyDescription("Issue no phone token until the person has opened the link mailed to them, proving the address is theirs. Needs the mail settings below.")
+	@JsonPropertyDescription("Issue no phone token until the person has opened the link mailed to them, proving the address is theirs. Needs the mail settings below: without an smtpHost, sign-up is refused, since no one could confirm.")
 	public boolean isRequireVerifiedEmail() {
 		return requireVerifiedEmail;
 	}
@@ -169,7 +169,7 @@ public class AccountSettings implements Serializable {
 		this.smtpUser = smtpUser;
 	}
 
-	@JsonPropertyDescription("The SMTP account's password.")
+	@JsonPropertyDescription("The SMTP account's password. Type it as {CLEARTEXT}password; the Configurator saves it encrypted ({AES256}...) and the app decrypts it on load.")
 	public String getSmtpPassword() {
 		return smtpPassword;
 	}

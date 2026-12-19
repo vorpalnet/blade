@@ -19,9 +19,10 @@ import org.vorpal.blade.framework.v3.security.JwtAuthException;
 import org.vorpal.blade.framework.v3.security.JwtIssuer;
 
 /// Gateway tokens for people with no account: a guest picks a name and gets a token for
-/// `<name>@<aorDomain>`. Both paths are public in `web.xml`; with [PhoneSettings#isAllowGuests]
-/// off they answer that guests are off and mint nothing. A call link ([#link]) is the exception:
-/// it carries its own permission.
+/// `<name>@<aorDomain>`. Both paths are public in `web.xml`; unless [PhoneSettings#takesGuests]
+/// (guests allowed and accounts off) they answer that guests are off and mint nothing. A call link
+/// ([#link]) is the exception: it carries its own permission, a token that reaches only the
+/// person who sent it and the private rooms a call moves into.
 ///
 /// What a guest token grants is what [TokenResource] grants a participant: one address, and the
 /// first of the deployment's participant roles, which the gateway must admit (its `browserRoles`).
@@ -45,7 +46,7 @@ public class GuestResource {
 	public Response info() {
 		PhoneSettings settings = PhoneStartupListener.current();
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("guests", settings.isAllowGuests());
+		body.put("guests", settings.takesGuests());
 		body.put("domain", settings.getAorDomain());
 		body.put("gateway", settings.getGateway());
 		body.put("stunServer", settings.getStunServer());
@@ -60,8 +61,8 @@ public class GuestResource {
 	@Produces(MediaType.APPLICATION_JSON)
 	public Response token(Map<String, String> request) {
 		PhoneSettings settings = PhoneStartupListener.current();
-		if (!settings.isAllowGuests()) {
-			return error(Response.Status.FORBIDDEN, "Guests are off: allowGuests is not set in blade-phone.json.");
+		if (!settings.takesGuests()) {
+			return error(Response.Status.FORBIDDEN, settings.isAllowGuests() ? "Guests are off while accounts are on: sign up, or open a call link." : "Guests are off: allowGuests is not set in blade-phone.json.");
 		}
 		String name = (request == null || request.get("name") == null) ? "" : request.get("name").trim().toLowerCase();
 		if (!NAME.matcher(name).matches()) {

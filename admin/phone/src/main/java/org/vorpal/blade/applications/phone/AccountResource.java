@@ -76,7 +76,7 @@ public class AccountResource {
 		AccountSettings cfg = settings.getAccounts();
 		Map<String, Object> body = new LinkedHashMap<>();
 		body.put("accounts", cfg.isEnabled());
-		body.put("guests", settings.isAllowGuests());
+		body.put("guests", settings.takesGuests());
 		body.put("domain", settings.getAorDomain());
 		body.put("gateway", settings.getGateway());
 		body.put("stunServer", settings.getStunServer());
@@ -109,6 +109,12 @@ public class AccountResource {
 		}
 		PhoneSettings settings = PhoneStartupListener.current();
 		AccountSettings cfg = settings.getAccounts();
+		// An account that must confirm its address, on a server that cannot mail the link, could never
+		// be used: refuse it rather than make it.
+		if (cfg.isRequireVerifiedEmail() && !cfg.canMail()) {
+			log.warning("accounts: sign-up refused: requireVerifiedEmail is on but no smtpHost is set");
+			return error(Response.Status.SERVICE_UNAVAILABLE, "Sign-up is closed: this server cannot send the confirmation mail.");
+		}
 		String email = field(req, "email").toLowerCase();
 		String handle = field(req, "handle").toLowerCase();
 		String displayName = field(req, "displayName");
@@ -562,14 +568,17 @@ public class AccountResource {
 		return null;
 	}
 
-	/// The browser's address: the first X-Forwarded-For hop when the request came through the
+	/// The browser's address: the last X-Forwarded-For hop when the request came through the
 	/// front proxy on a private address, else the connection's own.
 	private String clientAddress() {
 		String peer = http.getRemoteAddr();
 		String forwarded = http.getHeader("X-Forwarded-For");
 		if (forwarded != null && !forwarded.isEmpty() && peer != null
 				&& (peer.startsWith("10.") || peer.startsWith("127.") || peer.startsWith("192.168.") || peer.equals("::1"))) {
-			return forwarded.split(",")[0].trim();
+			// The last hop is the one the front proxy wrote: the address that connected to it. Hops
+			// before it came from the browser, which can write anything there to dodge the limit.
+			String[] hops = forwarded.split(",");
+			return hops[hops.length - 1].trim();
 		}
 		return peer;
 	}
