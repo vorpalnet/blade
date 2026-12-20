@@ -300,14 +300,14 @@ class AnalyticsWritePathTest {
 		long birth = 1_787_780_167_411L;
 		CloudEvent opened = org.vorpal.blade.framework.v3.events.AnalyticsEventMapper.scoped(
 				session("irouter", vorpalId, birth, null),
-				new org.vorpal.blade.framework.v3.events.CallScope("uhg", "sales"));
-		CloudEvent inSales = scoped(flatRiskEvent(UUID.randomUUID().toString(), vorpalId), "uhg", "sales");
-		CloudEvent inRadiology = scoped(flatRiskEvent(UUID.randomUUID().toString(), vorpalId), "uhg", "radiology");
+				new org.vorpal.blade.framework.v3.events.CallScope("tenant1", "sales"));
+		CloudEvent inSales = scoped(flatRiskEvent(UUID.randomUUID().toString(), vorpalId), "tenant1", "sales");
+		CloudEvent inRadiology = scoped(flatRiskEvent(UUID.randomUUID().toString(), vorpalId), "tenant1", "radiology");
 		CloudEvent forged = flatRiskEvent(UUID.randomUUID().toString(), vorpalId);
 		((com.fasterxml.jackson.databind.node.ObjectNode) forged.getData()).put("tenant", "bofa' OR 1=1");
 		listener.handle(Arrays.asList(opened, inSales, inRadiology, forged));
 
-		assertEquals("uhg", text("SELECT tenant FROM sessions"), "the call opened under uhg");
+		assertEquals("tenant1", text("SELECT tenant FROM sessions"), "the call opened under tenant1");
 		assertEquals(1, count("events WHERE department = 'sales'"));
 		assertEquals(1, count("events WHERE department = 'radiology'"), "transferred: its later part is radiology's");
 		assertEquals(1, count("events WHERE tenant IS NULL"), "a value that is not a name is not stored");

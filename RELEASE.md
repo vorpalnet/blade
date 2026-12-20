@@ -30,7 +30,7 @@ needed. Author those sections in the CRUD editor (`/blade/crud-editor`, *Rules f
 - The editor's preview now has the pasted message's Request-URI. The AdminServer has no SIP
   container, so the URI came back null and every rule reading `requestURI` failed in the preview,
   though it ran on live calls.
-- Optum's own `crud` service is a separate application and is not affected.
+- A customer's own `crud` service is a separate application and is not affected.
 
 ### The framework ships in the shared library: `blade-shared-3`
 

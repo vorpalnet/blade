@@ -103,8 +103,8 @@
 	<add as="convertValueToString">
 		function(cell)
 		{
-			// Transitions get a derived display label: plan-dispatch
-			// conditions render as "INVITE · tier=gold" and the
+			// Transitions get a derived display label: an arrow whose
+			// condition is a plan's renders as "INVITE · Gold" and the
 			// unconditional member of a family as "INVITE · default".
 			// Stored label attribute stays the bare SIP method. When the
 			// Route Simulator's live overlay is on, the hit count is
@@ -268,13 +268,62 @@
 			<add as="strokeColor" value="#888888"/>
 			<add as="dashPattern" value="6 4"/>
 		</add>
-		<add as="group">
+		<!-- The UML initial pseudostate: where FSMAR begins the walk for a
+		     request an application sends itself (flowGroups.js). Never saved. -->
+		<add as="start">
+			<add as="shape" value="ellipse"/>
+			<add as="perimeter" value="ellipsePerimeter"/>
+			<add as="fillColor" value="#333333"/>
+			<add as="strokeColor" value="#333333"/>
+			<add as="noLabel" value="1"/>
+		</add>
+		<add as="startEdge">
+			<add as="strokeWidth" value="1.5"/>
+			<add as="strokeColor" value="#333333"/>
+			<add as="fontStyle" value="2"/>
+		</add>
+		<!-- A stand-in, on a group's page, for a state that lives on another
+		     page (flowGroups.js). Dashed outline and plain text: a pointer to the
+		     real box, not a box of its own. Never saved. -->
+		<add as="ref">
 			<add as="shape" value="rectangle"/>
 			<add as="rounded" value="1"/>
-			<add as="verticalAlign" value="top"/>
-			<add as="strokeColor" value="black"/>
 			<add as="dashed" value="1"/>
-			<add as="opacity" value="50"/>
+			<add as="dashPattern" value="5 4"/>
+			<add as="fillColor" value="#FFFFFF"/>
+			<add as="strokeColor" value="#6C8EBF"/>
+			<add as="strokeWidth" value="1.5"/>
+			<add as="fontSize" value="11"/>
+			<add as="fontColor" value="#333333"/>
+		</add>
+		<!-- The arrow to or from a stand-in: a copy of a real transition that is
+		     drawn on another page. Dashed like the stand-in. -->
+		<add as="refEdge">
+			<add as="dashed" value="1"/>
+			<add as="dashPattern" value="5 4"/>
+			<add as="strokeWidth" value="1.5"/>
+			<add as="strokeColor" value="#666666"/>
+		</add>
+		<!-- A group: a UML composite state. Drawn as a state (same box, same
+		     colors) carrying the decomposition icon in its lower right corner,
+		     the mark that it opens into a page of its own. The icon, not color,
+		     is what tells it apart from a plain state. -->
+		<add as="group">
+			<add as="shape" value="label"/>
+			<add as="rounded" value="1"/>
+			<add as="fillColor" value="#DAE8FC"/>
+			<add as="strokeColor" value="#6C8EBF"/>
+			<add as="strokeWidth" value="2"/>
+			<add as="fontSize" value="12"/>
+			<add as="fontStyle" value="1"/>
+			<add as="align" value="center"/>
+			<add as="verticalAlign" value="middle"/>
+			<add as="spacingBottom" value="8"/>
+			<add as="image" value="svg/composite-state.svg"/>
+			<add as="imageWidth" value="24"/>
+			<add as="imageHeight" value="12"/>
+			<add as="imageAlign" value="right"/>
+			<add as="imageVerticalAlign" value="bottom"/>
 		</add>
 	</mxStylesheet>
 </mxGraph>

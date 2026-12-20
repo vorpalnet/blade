@@ -52,13 +52,13 @@ class AccessTest {
 	void aViewerHoldsTheGrantsOfTheirGroups() {
 		DashboardSettings s = new DashboardSettings();
 		s.setGrants(Arrays.asList(grant("operators", Arrays.asList("*"), Arrays.asList()),
-				grant("uhg-sales", Arrays.asList(), Arrays.asList("uhg"))));
+				grant("tenant1-sales", Arrays.asList(), Arrays.asList("tenant1"))));
 
 		Access operator = Access.forRequest(inGroups("operators"), s);
 		assertTrue(operator.rules().isEmpty(), "the operator sees no calls");
 		assertTrue(operator.seesPlatform("ashburn"));
 
-		Access sales = Access.forRequest(inGroups("uhg-sales", "Admin"), s);
+		Access sales = Access.forRequest(inGroups("tenant1-sales", "Admin"), s);
 		assertEquals(1, sales.rules().size(), "grants exist, so Admin alone grants nothing extra");
 		assertFalse(sales.seesPlatform("ashburn"));
 	}
@@ -72,9 +72,9 @@ class AccessTest {
 
 	@Test
 	void theAccountMenuSaysWhatAGrantShows() {
-		DashboardGrant radiology = grant("uhg-radiology", Arrays.asList(), Arrays.asList("uhg"));
+		DashboardGrant radiology = grant("tenant1-radiology", Arrays.asList(), Arrays.asList("tenant1"));
 		radiology.setDepartments(Arrays.asList("radiology"));
-		assertEquals(Arrays.asList("Calls: tenant uhg \u00b7 department radiology", "Servers: none",
+		assertEquals(Arrays.asList("Calls: tenant tenant1 \u00b7 department radiology", "Servers: none",
 				"Transcripts and callers: no"), Access.describe(Access.of(Arrays.asList(radiology))));
 		assertEquals(Arrays.asList("Calls: none", "Servers: none", "Transcripts and callers: no"),
 				Access.describe(Access.of(Arrays.<DashboardGrant>asList())));

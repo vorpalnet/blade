@@ -117,6 +117,10 @@ window.flowSimulate = (function() {
 
 	function addHighlight(list, cell, strokeWidth, dashed, color) {
 		if (!cell) return;
+		// A path through a closed group lights up the group's box, and one
+		// through another page lights up that page's stand-ins here.
+		if (window.flowGroups) cell = window.flowGroups.shownFor(cell);
+		if (!cell) return;
 		var state = graph().view.getState(cell);
 		if (!state) return;
 		var hl = new mxCellHighlight(graph(), color || PATH_COLOR, strokeWidth, !!dashed);
@@ -242,6 +246,12 @@ window.flowSimulate = (function() {
 			'   style="width:100%; height:90px; box-sizing:border-box;"></textarea>' +
 			'  <button id="sim-parse-raw" type="button" class="vorpal-btn vorpal-btn-secondary vorpal-btn-sm" style="margin-top:4px;">Fill form from message</button></div>' +
 			'<fieldset class="vorpal-panel" style="margin-top:8px;">' +
+			'  <legend class="vorpal-label">Pinned values <span id="sim-pin-plan"></span></legend>' +
+			'  <div class="hint">Hold for the whole call, even over a selector that sets the same name. ' +
+			'   Click a plan in the Plans list to fill these in.</div>' +
+			'  <div id="sim-pins"></div>' +
+			'  <a href="#" id="sim-add-pin" style="font-size:11px;">+ value</a></fieldset>' +
+			'<fieldset class="vorpal-panel" style="margin-top:8px;">' +
 			'  <legend class="vorpal-label">Pseudo-variable overrides (blank = live values)</legend>' +
 			'  <div style="display:flex; gap:6px;">' +
 			'    <label class="vorpal-field" style="flex:1;"><span class="vorpal-label">${hour}</span><input id="sim-hour" type="text" placeholder="0-23"/></label>' +
@@ -265,7 +275,29 @@ window.flowSimulate = (function() {
 			'<a href="#" class="sim-h-del" style="align-self:center; font-size:11px;" title="Remove header">&#10005;</a></div>';
 	}
 
+	function pinRowHtml(name, value) {
+		return '<div class="sim-pin-row" style="display:flex; gap:4px; margin-top:4px;">' +
+			'<input class="sim-p-name" type="text" placeholder="variable" value="' + esc(name || '') + '" style="flex:1;"/>' +
+			'<input class="sim-p-value" type="text" placeholder="value" value="' + esc(value || '') + '" style="flex:2;"/>' +
+			'<a href="#" class="sim-p-del" style="align-self:center; font-size:11px;" title="Remove value">&#10005;</a></div>';
+	}
+
+	function addPinRow(div, name, value) {
+		var d = document.createElement('div');
+		d.innerHTML = pinRowHtml(name, value);
+		var row = d.firstChild;
+		row.querySelector('.sim-p-del').onclick = function(e) {
+			e.preventDefault();
+			row.parentNode.removeChild(row);
+		};
+		div.querySelector('#sim-pins').appendChild(row);
+	}
+
 	function wireSimulateTab(div) {
+		div.querySelector('#sim-add-pin').onclick = function(e) {
+			e.preventDefault();
+			addPinRow(div, '', '');
+		};
 		div.querySelector('#sim-add-header').onclick = function(e) {
 			e.preventDefault();
 			var d = document.createElement('div');
@@ -398,7 +430,15 @@ window.flowSimulate = (function() {
 		if (day !== '') pseudo['dayOfWeek'] = day;
 		if (hash !== '') pseudo['hash100'] = hash;
 
+		var pinned = {};
+		var pins = div.querySelectorAll('.sim-pin-row');
+		for (var p = 0; p < pins.length; p++) {
+			var pn = pins[p].querySelector('.sim-p-name').value.trim().replace(/^\$\{|\}$/g, '');
+			if (pn) pinned[pn] = pins[p].querySelector('.sim-p-value').value;
+		}
+
 		return {
+			pinned: pinned,
 			request: {
 				method: div.querySelector('#sim-method').value,
 				requestURI: div.querySelector('#sim-uri').value.trim(),
@@ -766,9 +806,34 @@ window.flowSimulate = (function() {
 		};
 	}
 
+	// Runs the simulation for a plan's callers: `values` (variable -> value,
+	// chosen by flowPlans to satisfy the plan) replace the pinned values, and
+	// the route animates. The values stay in the form to edit and run again.
+	function simulatePlan(editor, planName, values) {
+		open(editor);
+		var div = wnd.div;
+		var tab = div.querySelector('.sim-tab[data-tab="simulate"]');
+		if (tab) tab.click();
+		div.querySelector('#sim-pins').innerHTML = '';
+		Object.keys(values).forEach(function(name) {
+			addPinRow(div, name, values[name]);
+		});
+		div.querySelector('#sim-pin-plan').textContent = '(plan: ' + planName + ')';
+		runSimulation(div);
+	}
+
+	// Redraws the current hop's highlights; called when another page opens.
+	function refresh() {
+		if (wnd != null && trace != null) {
+			renderStep();
+		}
+	}
+
 	return {
 		open: open,
-		decorate: decorate
+		decorate: decorate,
+		simulatePlan: simulatePlan,
+		refresh: refresh
 	};
 
 })();

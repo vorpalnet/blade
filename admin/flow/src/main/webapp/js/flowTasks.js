@@ -877,11 +877,11 @@ window.flowTasks = (function() {
 			return false;
 		});
 
-		// Plan dispatch dialog
+		// Branch on a value: one arrow per value, each named for its plan (flowPlans.js)
 		$(document).off('click.flowSel', '.add-plan-dispatch').on('click.flowSel', '.add-plan-dispatch', function() {
 			var cell = window.flowSelectedCell;
 			if (cell && cell.value && window.flowPlans) {
-				window.flowPlans.showDispatchDialog(cell);
+				window.flowPlans.showBranchDialog(cell);
 			}
 			return false;
 		});
@@ -926,6 +926,7 @@ window.flowTasks = (function() {
 		$('#transition-route-modifier').val(cell.getAttribute('routeModifier') || '');
 		var target = cell.target;
 		$('#transition-next').val(target ? (target.getAttribute('label') || '') : '');
+		if (window.flowPlans) window.flowPlans.loadTransition(cell);
 		renderRoutes(cell);
 
 		// An egress node owns its own routes, so for an egress target we point
@@ -1062,7 +1063,6 @@ window.flowTasks = (function() {
 	// the undo stack.
 
 	var hiddenMethods = {};
-	var hiddenPlans = {};
 
 	function collectMethods(graph) {
 		var set = {};
@@ -1072,30 +1072,6 @@ window.flowTasks = (function() {
 			if (cell && cell.edge && cell.value && cell.value.tagName === 'Transition') {
 				var label = cell.getAttribute('label') || '(none)';
 				set[label] = true;
-			}
-		}
-		return Object.keys(set).sort();
-	}
-
-	// Plan key for an edge: "tier=gold" for dispatch conditions, "default"
-	// for the unconditional member of a family, null for everything else
-	// (non-dispatch edges are never plan-filtered).
-	function planKeyOf(cell) {
-		if (!window.flowPlans) return null;
-		var when = cell.getAttribute('when') || '';
-		var d = window.flowPlans.parseDispatch(when);
-		if (d) return d.variable + '=' + d.value;
-		return null;
-	}
-
-	function collectPlans(graph) {
-		var set = {};
-		var cells = graph.getModel().cells;
-		for (var id in cells) {
-			var cell = cells[id];
-			if (cell && cell.edge && cell.value && cell.value.tagName === 'Transition') {
-				var key = planKeyOf(cell);
-				if (key) set[key] = true;
 			}
 		}
 		return Object.keys(set).sort();
@@ -1119,25 +1095,6 @@ window.flowTasks = (function() {
 				escapeAttr(m) + '"' + checked + '> ' + escapeAttr(m) + '</label>'
 			);
 		}
-
-		// Plans section: one checkbox per dispatch variable=value. Only shown
-		// when the model actually contains dispatch-shaped conditions, so
-		// non-plan flows don't grow UI. "Show only the gold path" = uncheck
-		// the others.
-		var plans = collectPlans(graph);
-		for (var pkey in hiddenPlans) {
-			if (plans.indexOf(pkey) < 0) delete hiddenPlans[pkey];
-		}
-		$('#view-plans-header').css('display', plans.length > 0 ? '' : 'none');
-		var $plans = $('#view-plans').empty();
-		for (var p = 0; p < plans.length; p++) {
-			var pk = plans[p];
-			var pchecked = hiddenPlans[pk] ? '' : ' checked';
-			$plans.append(
-				'<label class="view-item"><input type="checkbox" class="view-plan" value="' +
-				escapeAttr(pk) + '"' + pchecked + '> ' + escapeAttr(pk) + '</label>'
-			);
-		}
 	}
 
 	function applyFilter(graph) {
@@ -1146,8 +1103,7 @@ window.flowTasks = (function() {
 			var cell = cells[id];
 			if (cell && cell.edge && cell.value && cell.value.tagName === 'Transition') {
 				var label = cell.getAttribute('label') || '(none)';
-				var planKey = planKeyOf(cell);
-				cell.visible = !hiddenMethods[label] && !(planKey && hiddenPlans[planKey]);
+				cell.visible = !hiddenMethods[label];
 			}
 		}
 		graph.refresh();
@@ -1163,18 +1119,8 @@ window.flowTasks = (function() {
 			}
 			applyFilter(graph);
 		});
-		$(document).off('change.flowView', '.view-plan').on('change.flowView', '.view-plan', function() {
-			var p = $(this).val();
-			if ($(this).is(':checked')) {
-				delete hiddenPlans[p];
-			} else {
-				hiddenPlans[p] = true;
-			}
-			applyFilter(graph);
-		});
 		$(document).off('click.flowView', '#view-show-all').on('click.flowView', '#view-show-all', function() {
 			hiddenMethods = {};
-			hiddenPlans = {};
 			rebuildView(graph);
 			applyFilter(graph);
 			return false;
@@ -1222,6 +1168,8 @@ window.flowTasks = (function() {
 			loadTransition(cell);
 		} else if (tag === 'FlowModel') {
 			loadFlowModel(cell);
+		} else if (tag === 'Group' && window.flowGroups) {
+			window.flowGroups.loadPanel(cell);
 		}
 	}
 

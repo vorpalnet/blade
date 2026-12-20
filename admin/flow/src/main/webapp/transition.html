@@ -30,8 +30,14 @@
 				<option>NOTIFY</option>
 			</select>
 
+			<label class="vorpal-label">Plan <span class="hint">(a name for the callers who take this arrow; it and everything after it is the plan. Drawing only: routing ignores it)</span></label>
+			<input id="transition-plan" type="text" list="transition-plan-names" placeholder="none: every caller" />
+			<datalist id="transition-plan-names"></datalist>
+			<div id="transition-plan-note" class="state-hint" style="display:none;"></div>
+
 			<label class="vorpal-label">When <span class="hint">(condition over extracted values; empty = always matches)</span></label>
 			<textarea id="transition-when" class="vorpal-mono" placeholder="${To.user} == 'bob' &amp;&amp; ${tier} == 'gold'"></textarea>
+			<a href="#" id="transition-build" style="font-size:11px;">build the condition from tests&hellip;</a>
 
 			<!-- What the expression engine actually supports. None of this was
 			     discoverable from the editor before, so configs used == and

@@ -146,6 +146,22 @@
 					return origAddVertex.apply(this, arguments);
 				};
 
+				// Groups: double-click to open, the Group and Ungroup buttons,
+				// the breadcrumb trail (flowGroups.js).
+				if (window.flowGroups) {
+					window.flowGroups.install(editor);
+				}
+				// Arrows between the same two boxes draw as one (flowBundles.js).
+				if (window.flowBundles) {
+					// Plans hide what is outside the plan in view; merging runs on what is left.
+					if (window.flowPlans) window.flowPlans.installVisibility(editor);
+					window.flowBundles.install(editor);
+				}
+				// Plans: the Plans panel, plan names on arrows (flowPlans.js).
+				if (window.flowPlans) {
+					window.flowPlans.install(editor);
+				}
+
 				// Updates the window title after opening new files
 				var title = document.title;
 				var funct = function(sender)

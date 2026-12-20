@@ -705,13 +705,13 @@ class AnalyticsReportsTest {
 	/// A tenant sees its own calls, wherever they ran, and not the platform.
 	@Test
 	void aTenantSeesItsCallsAndNotThePlatform() {
-		AnalyticsReports.Filter uhg = as(grant("", "uhg", null));
-		assertEquals(2L, n(only(reports.run("calls.summary", uhg)).get(0)), "c3 and c6, not the conference's");
-		assertEquals(6L, n(only(reports.run("events.summary", uhg)).get(0)), "e2..e7");
-		assertEquals(0, reports.run("platform.servers", uhg).rows.size(), "no other tenant's load");
-		assertThrows(SecurityException.class, () -> reports.run("highrisk.calls", uhg),
+		AnalyticsReports.Filter tenant1 = as(grant("", "tenant1", null));
+		assertEquals(2L, n(only(reports.run("calls.summary", tenant1)).get(0)), "c3 and c6, not the conference's");
+		assertEquals(6L, n(only(reports.run("events.summary", tenant1)).get(0)), "e2..e7");
+		assertEquals(0, reports.run("platform.servers", tenant1).rows.size(), "no other tenant's load");
+		assertThrows(SecurityException.class, () -> reports.run("highrisk.calls", tenant1),
 				"individual calls need content");
-		assertThrows(SecurityException.class, () -> reports.run("calls.by-outcome", uhg.forNumber("6465550100")),
+		assertThrows(SecurityException.class, () -> reports.run("calls.by-outcome", tenant1.forNumber("6465550100")),
 				"finding a person's calls by number needs content, whatever the report");
 	}
 
@@ -719,12 +719,12 @@ class AnalyticsReportsTest {
 	/// c6 began in Sales and was answered in Radiology.
 	@Test
 	void aDepartmentSeesOnlyItsOwnPartOfACall() {
-		AnalyticsReports.Filter sales = reading(grant("", "uhg", "sales"));
+		AnalyticsReports.Filter sales = reading(grant("", "tenant1", "sales"));
 		assertEquals(1L, n(only(reports.run("calls.summary", sales)).get(0)), "c6 only: Sales never touched c3");
 		assertEquals(1L, n(only(reports.run("events.summary", sales)).get(0)), "c6's start, not Radiology's answer");
 		assertEquals(0L, n(only(reports.run("conversation.summary", sales)).get(0)), "c3's words were Radiology's");
 
-		AnalyticsReports.Filter radiology = reading(grant("", "uhg", "radiology"));
+		AnalyticsReports.Filter radiology = reading(grant("", "tenant1", "radiology"));
 		assertEquals(2L, n(only(reports.run("calls.summary", radiology)).get(0)), "c3, and c6 once transferred");
 		assertEquals(5L, n(only(reports.run("events.summary", radiology)).get(0)), "c3's four and c6's answer");
 	}
@@ -733,10 +733,10 @@ class AnalyticsReportsTest {
 	/// caller only on the calls it took part in, and searching takes content.
 	@Test
 	void aDepartmentFindsACallerOnlyOnItsOwnCalls() {
-		AnalyticsReports.Filter radiology = reading(grant("", "uhg", "radiology"));
+		AnalyticsReports.Filter radiology = reading(grant("", "tenant1", "radiology"));
 		assertEquals(2L, n(only(reports.run("calls.summary", radiology.forAccount("jeff"))).get(0)), "c3 and c6");
 
-		AnalyticsReports.Filter sales = reading(grant("", "uhg", "sales"));
+		AnalyticsReports.Filter sales = reading(grant("", "tenant1", "sales"));
 		assertEquals(1L, n(only(reports.run("calls.summary", sales.forAccount("jeff"))).get(0)),
 				"c6 only: Sales never learns jeff called Radiology on c3");
 		assertEquals(0L, n(only(reports.run("calls.summary", sales.forAccount("pat"))).get(0)),
@@ -744,7 +744,7 @@ class AnalyticsReportsTest {
 		assertEquals(1L, n(only(reports.run("events.summary", sales.forAccount("jeff"))).get(0)),
 				"and on c6, only Sales's own part");
 
-		AnalyticsReports.Filter counts = as(grant("", "uhg", "radiology"));
+		AnalyticsReports.Filter counts = as(grant("", "tenant1", "radiology"));
 		assertThrows(SecurityException.class, () -> reports.run("calls.summary", counts.forAccount("jeff")),
 				"looking up a caller takes content");
 	}
@@ -752,7 +752,7 @@ class AnalyticsReportsTest {
 	/// Grants add up: a person in two groups sees what either shows.
 	@Test
 	void grantsAddUp() {
-		AnalyticsReports.Filter both = as(grant("", "uhg", "sales"), grant("east-1", "", null));
+		AnalyticsReports.Filter both = as(grant("", "tenant1", "sales"), grant("east-1", "", null));
 		assertEquals(1L, n(only(reports.run("calls.summary", both)).get(0)));
 		assertEquals(2, reports.run("platform.servers", both).rows.size());
 		assertEquals(0L, n(only(reports.run("calls.summary", as())).get(0)), "no grant, nothing");
@@ -894,7 +894,7 @@ class AnalyticsReportsTest {
 		assertTrue(t.rows.contains(Arrays.asList("caller", "sip:+16465550100@carrier.example")), t.rows.toString());
 		assertTrue(t.rows.contains(Arrays.asList("origin", "198.51.100.7")));
 		assertEquals(0, reports.run("call.keys", filter(7, false, "east-1")).rows.size(), "no call, no keys");
-		assertThrows(SecurityException.class, () -> reports.run("call.keys", as(grant("", "uhg", null)).forCall("000000C3")),
+		assertThrows(SecurityException.class, () -> reports.run("call.keys", as(grant("", "tenant1", null)).forCall("000000C3")),
 				"a key can be a caller's number: it needs content");
 	}
 

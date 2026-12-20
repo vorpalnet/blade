@@ -65,7 +65,9 @@ public final class RouteSimulator {
 	}
 
 	/// Simulates one request. `simRequest` is the editor's POST body:
-	/// `{ config, request: {method, requestURI, headers}, pseudo, undeployed }`.
+	/// `{ config, request: {method, requestURI, headers}, pseudo, pinned, undeployed }`.
+	/// `pinned` holds variables that keep their value for the whole walk, even
+	/// over a selector that writes the same name.
 	public static ObjectNode simulate(JsonNode simRequest, ObjectMapper mapper) {
 		JsonNode config = simRequest.path("config");
 		JsonNode req = simRequest.path("request");
@@ -100,6 +102,11 @@ public final class RouteSimulator {
 		Map<String, String> beforeFirstHop = new HashMap<>(contextMap);
 		publishPseudoVariables(contextMap, method, requestURI,
 				(String) payload.get("Call-ID"), simRequest.path("pseudo"));
+		// Pinned values ("simulate a Gold caller") hold for the whole walk:
+		// set now and set again after each state's selectors, which would
+		// otherwise overwrite them from a request that does not carry them.
+		JsonNode pinned = simRequest.path("pinned");
+		pin(contextMap, pinned);
 
 		ObjectNode out = mapper.createObjectNode();
 		out.put("method", method);
@@ -174,6 +181,7 @@ public final class RouteSimulator {
 					}
 				}
 			}
+			pin(contextMap, pinned);
 			hop.set("extracted", diff(before, contextMap, mapper));
 
 			JsonNode trigger = state.path("triggers").path(method);
@@ -420,6 +428,19 @@ public final class RouteSimulator {
 				Map.Entry<String, JsonNode> e = it.next();
 				ctx.put(e.getKey(), e.getValue().asText());
 			}
+		}
+	}
+
+	/// Sets each pinned name to its value, so a plan's variables read as the
+	/// editor chose them however the selectors ran.
+	private static void pin(Map<String, String> ctx, JsonNode pinned) {
+		if (pinned == null || !pinned.isObject()) {
+			return;
+		}
+		Iterator<Map.Entry<String, JsonNode>> it = pinned.fields();
+		while (it.hasNext()) {
+			Map.Entry<String, JsonNode> e = it.next();
+			ctx.put(e.getKey(), e.getValue().asText());
 		}
 	}
 

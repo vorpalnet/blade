@@ -3,10 +3,12 @@ package org.vorpal.blade.applications.console.mxgraph;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -25,6 +27,7 @@ import javax.xml.transform.stream.StreamResult;
 
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -101,6 +104,11 @@ public class FsmarImportServlet extends HttpServlet {
 	// the retired `description` (folded into Configuration.notes) — rides the
 	// egress cell's `extra` so the round-trip never silently drops it.
 	static final Set<String> EGRESS_KNOWN = setOf("routes", "returnState");
+	// Group fields handled explicitly; anything else rides the Group cell's extra.
+	static final Set<String> GROUP_KNOWN = setOf("parent", "members");
+	// A collapsed group's box. Auto-layout moves it; the size stays.
+	private static final int GROUP_WIDTH = 150;
+	private static final int GROUP_HEIGHT = 56;
 
 	static Set<String> setOf(String... names) {
 		Set<String> s = new HashSet<>();
@@ -191,6 +199,11 @@ public class FsmarImportServlet extends HttpServlet {
 		// mirror of ingresses; a terminal transition (no `next`) connects to one.
 		// returnState present = ROUTE_BACK (resume there); absent = ROUTE_FINAL.
 		JsonNode egresses = diagram.path("egresses");
+		// Plan names by the transition they are written on (see planKey). An
+		// array here is the short-lived shape of named conditions; ignored.
+		Map<String, String> planByTransition = plansByTransition(diagram.path("plans"));
+		// Egress cell id -> its name, so a transition into an exit finds its plan.
+		Map<String, String> egressNameById = new HashMap<>();
 
 		// State name (incl "null") -> cell id. An ingress box IS a state, so
 		// edges resolve to vertices directly — no gateway attachment maps.
@@ -267,6 +280,8 @@ public class FsmarImportServlet extends HttpServlet {
 		// one) by matching (routes, routeModifier). Placed in a column to the
 		// right of the state grid.
 		Map<String, String> egressCellIdByKey = new HashMap<>();
+		// Egress name -> cell id, so a group can list an egress as a member.
+		Map<String, String> egressCellIdByName = new HashMap<>();
 		int egressRow = 0;
 		final int egressCol = stateColOffset + COLS * COL_SPACING;
 		if (egresses.isObject()) {
@@ -283,6 +298,8 @@ public class FsmarImportServlet extends HttpServlet {
 				createEgressBox(doc, root, cellId, name, egJson.path("routes"), egJson,
 						statePlacements, egressCol, MARGIN_Y + egressRow++ * ROW_SPACING);
 				egressCellIdByKey.putIfAbsent(key, cellId);
+				egressCellIdByName.put(name, cellId);
+				egressNameById.put(cellId, name);
 				// Draw the route-back line from the egress back to its return state.
 				if (!returnState.isEmpty() && stateCellIds.get(returnState) != null) {
 					nextId = createRouteBackEdge(doc, root, cellId, stateCellIds.get(returnState), nextId);
@@ -317,6 +334,7 @@ public class FsmarImportServlet extends HttpServlet {
 					int seq = 0;
 					for (JsonNode tx : txList) {
 						String targetName = tx.path("next").asText("");
+						String txWhen = tx.path("when").asText("");
 						boolean hasRoutes = tx.path("routes").isArray() && tx.path("routes").size() > 0;
 						boolean routeBack = "ROUTE_BACK".equals(tx.path("routeModifier").asText(""));
 						// An egress transition takes the call out of the application
@@ -380,6 +398,7 @@ public class FsmarImportServlet extends HttpServlet {
 								createEgressBox(doc, root, targetId, synthName, tx.path("routes"), null,
 										statePlacements, egressCol, MARGIN_Y + egressRow++ * ROW_SPACING);
 								egressCellIdByKey.put(key, targetId);
+								egressNameById.put(targetId, synthName);
 								if (routeBackEgress && stateCellIds.get(returnState) != null) {
 									nextId = createRouteBackEdge(doc, root, targetId,
 											stateCellIds.get(returnState), nextId);
@@ -399,6 +418,10 @@ public class FsmarImportServlet extends HttpServlet {
 
 						Element transition = doc.createElement("Transition");
 						transition.setAttribute("label", method);
+						// The plan name written on this transition, if any.
+						String plan = planByTransition.get(planKey(sourceName, method,
+								egressTx ? egressNameById.get(targetId) : targetName, txWhen));
+						setIfPresent(transition, "plan", plan != null ? plan : "");
 						// Evaluation order within this trigger — first match
 						// wins at routing time, so the diagram must remember it.
 						transition.setAttribute("seq", String.valueOf(seq));
@@ -447,6 +470,11 @@ public class FsmarImportServlet extends HttpServlet {
 			}
 		}
 
+		// Groups last: every cell they gather exists by now.
+		Map<String, String> memberCellIds = new HashMap<>(egressCellIdByName);
+		memberCellIds.putAll(stateCellIds);
+		nextId = applyGroups(doc, root, layer, diagram.path("groups"), memberCellIds, nextId);
+
 		// Serialize to string
 		TransformerFactory tf = TransformerFactory.newInstance();
 		Transformer t = tf.newTransformer();
@@ -455,6 +483,156 @@ public class FsmarImportServlet extends HttpServlet {
 		StringWriter sw = new StringWriter();
 		t.transform(new DOMSource(doc), new StreamResult(sw));
 		return sw.toString();
+	}
+
+	/// Draws `diagram.groups`: one collapsed `<Group>` vertex per group, its
+	/// members re-parented into it, and every edge re-parented to the nearest
+	/// group holding both of its ends.
+	///
+	/// The edge parent is what puts an arrow on the right page. mxGraph draws an
+	/// edge on the page of the cell that contains it, and draws an arrow into a
+	/// collapsed group's member as an arrow into the group's box. So an edge
+	/// between two members of one group belongs to that group (its page only),
+	/// and an edge that crosses a group's border belongs to the page above, where
+	/// it lands on the box.
+	///
+	/// Forgiving by design, since groups are only presentation: a member name
+	/// that matches nothing, a second claim on a cell, the `"null"` state, and a
+	/// parent that is missing or would close a loop are all ignored (the cell or
+	/// group stays on the page above), and the next save writes what was drawn.
+	/// Group elements go right after the layer, parents before children, so
+	/// every parent idref already names a decoded cell. Returns the next free id.
+	int applyGroups(Document doc, Element root, Element layer, JsonNode groups,
+			Map<String, String> memberCellIds, int nextId) {
+		if (!groups.isObject() || groups.size() == 0) {
+			return nextId;
+		}
+
+		// A parent counts only if it exists and following parents from it never
+		// comes back around.
+		Map<String, String> parentOf = new LinkedHashMap<>();
+		Iterator<String> names = groups.fieldNames();
+		while (names.hasNext()) {
+			String name = names.next();
+			String parent = groups.path(name).path("parent").asText("");
+			parentOf.put(name, (!parent.isEmpty() && groups.has(parent)) ? parent : null);
+		}
+		for (String name : parentOf.keySet()) {
+			Set<String> seen = new HashSet<>();
+			seen.add(name);
+			String p = parentOf.get(name);
+			while (p != null) {
+				if (!seen.add(p)) {
+					parentOf.put(name, null);
+					break;
+				}
+				p = parentOf.get(p);
+			}
+		}
+
+		// Parents first: a group is emitted once its parent has been.
+		Map<String, String> groupCellIds = new LinkedHashMap<>();
+		Node insertAt = layer.getNextSibling();
+		while (groupCellIds.size() < parentOf.size()) {
+			for (Map.Entry<String, String> e : parentOf.entrySet()) {
+				String name = e.getKey();
+				String parent = e.getValue();
+				if (groupCellIds.containsKey(name)
+						|| (parent != null && !groupCellIds.containsKey(parent))) {
+					continue;
+				}
+				String cellId = String.valueOf(nextId++);
+				groupCellIds.put(name, cellId);
+
+				Element group = doc.createElement("Group");
+				group.setAttribute("label", name);
+				group.setAttribute("id", cellId);
+				setExtra(group, groups.path(name), GROUP_KNOWN);
+				Element cell = doc.createElement("mxCell");
+				cell.setAttribute("vertex", "1");
+				cell.setAttribute("parent", (parent != null) ? groupCellIds.get(parent) : "1");
+				cell.setAttribute("style", "group");
+				cell.setAttribute("collapsed", "1");
+				cell.setAttribute("connectable", "0");
+				Element geom = doc.createElement("mxGeometry");
+				geom.setAttribute("width", String.valueOf(GROUP_WIDTH));
+				geom.setAttribute("height", String.valueOf(GROUP_HEIGHT));
+				geom.setAttribute("as", "geometry");
+				cell.appendChild(geom);
+				group.appendChild(cell);
+				root.insertBefore(group, insertAt);
+			}
+		}
+
+		// Every wrapper's inner mxCell, by the wrapper's id.
+		Map<String, Element> innerById = new HashMap<>();
+		for (Node n = root.getFirstChild(); n != null; n = n.getNextSibling()) {
+			if (n.getNodeType() == Node.ELEMENT_NODE) {
+				Element inner = firstChildElement((Element) n, "mxCell");
+				if (inner != null) {
+					innerById.put(((Element) n).getAttribute("id"), inner);
+				}
+			}
+		}
+
+		// Members into their groups; first claim wins.
+		Set<String> claimed = new HashSet<>();
+		for (Map.Entry<String, String> e : groupCellIds.entrySet()) {
+			JsonNode members = groups.path(e.getKey()).path("members");
+			if (!members.isArray()) {
+				continue;
+			}
+			for (JsonNode m : members) {
+				String member = m.asText("");
+				String cellId = memberCellIds.get(member);
+				if ("null".equals(member) || cellId == null || !claimed.add(cellId)) {
+					continue;
+				}
+				Element inner = innerById.get(cellId);
+				if (inner != null) {
+					inner.setAttribute("parent", e.getValue());
+				}
+			}
+		}
+
+		// Each edge into the nearest cell that holds both of its ends.
+		for (Element inner : innerById.values()) {
+			if (!"1".equals(inner.getAttribute("edge"))) {
+				continue;
+			}
+			List<String> up = ancestors(innerById, inner.getAttribute("source"));
+			for (String a : ancestors(innerById, inner.getAttribute("target"))) {
+				if (up.contains(a)) {
+					inner.setAttribute("parent", a);
+					break;
+				}
+			}
+		}
+		return nextId;
+	}
+
+	private static Element firstChildElement(Element parent, String tagName) {
+		for (Node n = parent.getFirstChild(); n != null; n = n.getNextSibling()) {
+			if (n.getNodeType() == Node.ELEMENT_NODE && tagName.equals(n.getNodeName())) {
+				return (Element) n;
+			}
+		}
+		return null;
+	}
+
+	/// The cells above `cellId`, nearest first, ending at the layer.
+	private static List<String> ancestors(Map<String, Element> innerById, String cellId) {
+		List<String> chain = new ArrayList<>();
+		Element inner = innerById.get(cellId);
+		while (inner != null) {
+			String parent = inner.getAttribute("parent");
+			if (parent.isEmpty() || chain.contains(parent)) {
+				break;
+			}
+			chain.add(parent);
+			inner = innerById.get(parent);
+		}
+		return chain;
 	}
 
 	/// Creates an ingress box: a `<Gateway>`-styled vertex for an entry state.
@@ -726,6 +904,33 @@ public class FsmarImportServlet extends HttpServlet {
 			}
 		}
 		return out;
+	}
+
+	/// `diagram.plans` turned around: the plan name for each transition it is
+	/// written on, keyed by [#planKey]. Empty for none, and for the array of
+	/// named conditions an earlier editor build wrote.
+	static Map<String, String> plansByTransition(JsonNode plans) {
+		Map<String, String> out = new HashMap<>();
+		if (!plans.isObject()) {
+			return out;
+		}
+		Iterator<Map.Entry<String, JsonNode>> it = plans.fields();
+		while (it.hasNext()) {
+			Map.Entry<String, JsonNode> e = it.next();
+			for (JsonNode t : e.getValue().path("transitions")) {
+				out.putIfAbsent(planKey(t.path("state").asText(""), t.path("method").asText(""),
+						t.path("next").asText(""), t.path("when").asText("")), e.getKey());
+			}
+		}
+		return out;
+	}
+
+	/// A transition by what it is (state, method, target, condition) rather
+	/// than its position, so reordering a trigger keeps each plan name on its
+	/// transition. `next` is the target state, or the egress name for an exit.
+	static String planKey(String state, String method, String next, String when) {
+		return state + '\u0000' + method + '\u0000' + (next != null ? next : "") + '\u0000'
+				+ (when != null ? when.trim() : "");
 	}
 
 	private static void setIfPresent(Element el, String name, String value) {

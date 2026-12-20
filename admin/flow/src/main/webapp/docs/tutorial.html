@@ -208,11 +208,12 @@
 						<b>What FSMAR 3 does.</b> A <b>table selector</b> classifies
 						the caller through a <b>translation table</b> — the tiers
 						are <em>table rows an operator edits</em>, not code. The
-						routing just tests <code>${tier}</code>. In the editor this
-						renders as a <b>plan dispatch family</b>: the edges are
-						badged <code>INVITE · tier=gold</code>,
+						routing just tests <code>${tier}</code>. In the editor the
+						edges are badged <code>INVITE · tier=gold</code>,
 						<code>tier=silver</code>, <code>tier=bronze</code>, and an
-						unconditional default. Tables also support
+						unconditional default. Type a <b>plan</b> name on each
+						arrow (Gold, Silver, Bronze) and the Plans panel can show one
+						tier's path through the diagram at a time. Tables also support
 						<b>longest-prefix</b> matching (dial plans, via a trie) and
 						<b>range</b> matching (<code>"8-17"</code>), not just exact.
 					</p>
@@ -222,9 +223,7 @@
 							Click the <code>null</code> state → <b>Selectors</b> →
 							open the <code>customerTier</code> table to see the rows
 							(alice → gold, carol → gold, bob → silver, dave →
-							bronze). In the <b>Tasks</b> window, use
-							<b>View filter → Plans</b> and uncheck all but
-							<code>gold</code> to isolate that one path. In the
+							bronze). In the
 							<b>Route Simulator</b>: From <code>sip:alice@…</code> →
 							gold team; From <code>sip:dave@…</code> → bronze; From
 							<code>sip:zoe@…</code> (no row) → the general queue via
@@ -423,7 +422,7 @@
 						<tr><td>Pseudo-vars <code>${hour}</code> <code>${dayOfWeek}</code> <code>${hash100}</code></td><td>2</td></tr>
 						<tr><td><code>${}</code> route templating</td><td>1, 3, 4</td></tr>
 						<tr><td><code>subscriber</code> + <code>region</code></td><td>1, 5</td></tr>
-						<tr><td>Service-plan dispatch + Plans filter</td><td>3</td></tr>
+						<tr><td>Service-plan dispatch</td><td>3</td></tr>
 						<tr><td>Table strategies hash / prefix / range</td><td>3</td></tr>
 						<tr><td>State id ≠ application (invoke twice)</td><td>5</td></tr>
 						<tr><td><code>defaultApplication</code> fallback</td><td>6</td></tr>

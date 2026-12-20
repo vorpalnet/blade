@@ -137,8 +137,15 @@ public class FsmarExportServlet extends HttpServlet {
 		// round-trip. Empty = ROUTE_FINAL (the call leaves OCCAS for good).
 		Map<String, String> egressReturnByName = new HashMap<>();
 
+		// Groups: cell id -> name, and every cell's parent id, so membership is
+		// read off the nesting the editor drew (see FsmarImportServlet.applyGroups).
+		Map<String, String> groupNameById = new java.util.LinkedHashMap<>();
+		Map<String, String> parentById = new HashMap<>();
+
 		String defaultApplication = null;
 		String rootExtra = null;
+		// Plan name -> the transitions it is written on, for diagram.plans.
+		Map<String, ArrayNode> planTransitions = new java.util.TreeMap<>();
 
 		// Vertex positions for the diagram `states` section: state name -> {x, y}.
 		// Includes "null" (the default ingress box) and every ingress state.
@@ -183,6 +190,7 @@ public class FsmarExportServlet extends HttpServlet {
 
 			String tag = wrapper.getTagName();
 			wrappersById.put(cellId, wrapper);
+			parentById.put(cellId, mxCell.getAttribute("parent"));
 
 			switch (tag) {
 				case "State":
@@ -255,6 +263,18 @@ public class FsmarExportServlet extends HttpServlet {
 						stateNamesById.put(cellId, "null");
 						defaultIngressEls.add(wrapper);
 					}
+					break;
+				case "Group":
+					String groupName = wrapper.getAttribute("label").trim();
+					if (groupName.isEmpty()) {
+						throw new IllegalArgumentException("A group needs a name. "
+								+ "Select it, press F2 to name it, and save again.");
+					}
+					if (groupNameById.containsValue(groupName)) {
+						throw new IllegalArgumentException("Two groups are named '" + groupName
+								+ "'. Rename one of them (press F2 on it).");
+					}
+					groupNameById.put(cellId, groupName);
 					break;
 				case "FlowModel":
 					String def = wrapper.getAttribute("defaultApplication");
@@ -437,6 +457,17 @@ public class FsmarExportServlet extends HttpServlet {
 				mergeExtra(txNode, tx.getAttribute("extra"));
 			}
 
+			// A plan name on this edge: recorded by what the transition is (its
+			// state, method, target and condition), which is how import finds it.
+			String plan = tx.getAttribute("plan").trim();
+			if (!plan.isEmpty()) {
+				ObjectNode ref = planTransitions.computeIfAbsent(plan, k -> mapper.createArrayNode()).addObject();
+				ref.put("state", sourceState);
+				ref.put("method", method);
+				ref.put("next", (egressName != null) ? egressName : targetState);
+				addIfPresent(ref, "when", tx.getAttribute("when"));
+			}
+
 			TxEntry e = new TxEntry();
 			e.seq = parseSeq(tx.getAttribute("seq"));
 			e.node = txNode;
@@ -556,7 +587,17 @@ public class FsmarExportServlet extends HttpServlet {
 		// keeping one would mean every save rewrote coordinates nobody reads.
 		// Older files may still carry `diagram.states`; import tolerates it and
 		// the next save drops it.
-		if (!ingressMatch.isEmpty() || !egressDefByName.isEmpty()) {
+		ObjectNode groupsNode = buildGroups(wrappersById, groupNameById, parentById,
+				stateNamesById, egressNameByCellId);
+		ObjectNode plansNode = null;
+		if (!planTransitions.isEmpty()) {
+			plansNode = mapper.createObjectNode();
+			for (Map.Entry<String, ArrayNode> e : planTransitions.entrySet()) {
+				plansNode.putObject(e.getKey()).set("transitions", e.getValue());
+			}
+		}
+		if (!ingressMatch.isEmpty() || !egressDefByName.isEmpty() || groupsNode != null
+				|| plansNode != null) {
 			ObjectNode diagramNode = rootNode.putObject("diagram");
 			if (!ingressMatch.isEmpty()) {
 				ObjectNode ing = diagramNode.putObject("ingresses");
@@ -579,9 +620,57 @@ public class FsmarExportServlet extends HttpServlet {
 					eg.set(e.getKey(), egNode);
 				}
 			}
+			if (groupsNode != null) {
+				diagramNode.set("groups", groupsNode);
+			}
+			if (plansNode != null) {
+				diagramNode.set("plans", plansNode);
+			}
 		}
 
 		return rootNode;
+	}
+
+	/// `diagram.groups` from the nesting the editor drew: each group's
+	/// enclosing group and the states and egresses directly inside it. The
+	/// `"null"` state is never a member; a cell inside a group the export does
+	/// not know (no Group element) counts as being on the top page. Members are
+	/// sorted so a save diffs cleanly. Null when the diagram has no groups.
+	private ObjectNode buildGroups(Map<String, Element> wrappersById, Map<String, String> groupNameById,
+			Map<String, String> parentById, Map<String, String> stateNamesById,
+			Map<String, String> egressNameByCellId) {
+		if (groupNameById.isEmpty()) {
+			return null;
+		}
+		Map<String, java.util.TreeSet<String>> members = new HashMap<>();
+		for (Map.Entry<String, String> e : parentById.entrySet()) {
+			String groupName = groupNameById.get(e.getValue());
+			if (groupName == null) {
+				continue;
+			}
+			String name = stateNamesById.get(e.getKey());
+			if (name == null) {
+				name = egressNameByCellId.get(e.getKey());
+			}
+			if (name != null && !"null".equals(name)) {
+				members.computeIfAbsent(groupName, k -> new java.util.TreeSet<>()).add(name);
+			}
+		}
+		ObjectNode groupsNode = mapper.createObjectNode();
+		for (Map.Entry<String, String> e : groupNameById.entrySet()) {
+			ObjectNode g = mapper.createObjectNode();
+			mergeExtra(g, wrappersById.get(e.getKey()).getAttribute("extra"));
+			String parent = groupNameById.get(parentById.get(e.getKey()));
+			if (parent != null) {
+				g.put("parent", parent);
+			}
+			ArrayNode list = g.putArray("members");
+			for (String m : members.getOrDefault(e.getValue(), new java.util.TreeSet<>())) {
+				list.add(m);
+			}
+			groupsNode.set(e.getValue(), g);
+		}
+		return groupsNode;
 	}
 
 	/// Builds a `routes` array from `<route uri="…">` direct children of an

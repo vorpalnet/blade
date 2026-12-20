@@ -69,9 +69,9 @@ class CallScopeTest {
 
 	@Test
 	void aTrustedHopsScopeIsAdopted() throws Exception {
-		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;ts=18F3A2B4C10;tn=uhg;dp=radiology");
+		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;ts=18F3A2B4C10;tn=tenant1;dp=radiology");
 		Callflow.getVorpalSessionId(request);
-		assertEquals("uhg", Callflow.getTenant(request.getApplicationSession()));
+		assertEquals("tenant1", Callflow.getTenant(request.getApplicationSession()));
 		assertEquals("radiology", Callflow.getDepartment(request.getApplicationSession()));
 	}
 
@@ -83,7 +83,7 @@ class CallScopeTest {
 		Callflow.getVorpalSessionId(stamped);
 		assertEquals("18F3A2B4C10", Callflow.getVorpalTimestamp(stamped.getApplicationSession()));
 
-		DetachedRequest unstamped = inviteFrom("127.0.0.1", "5A500001;dialog=0001;tn=uhg");
+		DetachedRequest unstamped = inviteFrom("127.0.0.1", "5A500001;dialog=0001;tn=tenant1");
 		long before = System.currentTimeMillis();
 		Callflow.getVorpalSessionId(unstamped);
 		String birth = Callflow.getVorpalTimestamp(unstamped.getApplicationSession());
@@ -100,7 +100,7 @@ class CallScopeTest {
 
 	@Test
 	void aCallerCannotClaimAScope() throws Exception {
-		DetachedRequest request = inviteFrom("203.0.113.9", "0000C0DE;ts=18F3A2B4C10;tn=uhg;dp=radiology");
+		DetachedRequest request = inviteFrom("203.0.113.9", "0000C0DE;ts=18F3A2B4C10;tn=tenant1;dp=radiology");
 		Callflow.getVorpalSessionId(request);
 		assertNull(Callflow.getTenant(request.getApplicationSession()));
 		assertNull(Callflow.getDepartment(request.getApplicationSession()));
@@ -108,7 +108,7 @@ class CallScopeTest {
 
 	@Test
 	void aValueThatIsNotANameIsDropped() throws Exception {
-		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;tn=\"uhg' OR 1=1\";dp=sales");
+		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;tn=\"tenant1' OR 1=1\";dp=sales");
 		Callflow.getVorpalSessionId(request);
 		assertNull(Callflow.getTenant(request.getApplicationSession()));
 		assertEquals("sales", Callflow.getDepartment(request.getApplicationSession()));
@@ -121,20 +121,20 @@ class CallScopeTest {
 	void theScopeGoesOnToTheNextHop() throws Exception {
 		DetachedRequest inbound = inviteFrom("127.0.0.1", "0000C0DE;ts=18F3A2B4C10");
 		Callflow.getVorpalSessionId(inbound);
-		Callflow.setTenant(inbound.getApplicationSession(), "uhg");
+		Callflow.setTenant(inbound.getApplicationSession(), "tenant1");
 		Callflow.setDepartment(inbound.getApplicationSession(), "sales");
 
 		DetachedRequest outbound = new DetachedRequest(inbound.getApplicationSession(), "INVITE");
 		outbound.setSession(new DetachedSipSession(inbound.getApplicationSession()));
 		Callflow.stampVorpalIdHeaders(outbound, outbound.getApplicationSession(), outbound.getSession());
 		Parameterable stamped = outbound.getParameterableHeader(Callflow.X_VORPAL_ID);
-		assertEquals("uhg", stamped.getParameter(Callflow.TENANT_PARAM));
+		assertEquals("tenant1", stamped.getParameter(Callflow.TENANT_PARAM));
 		assertEquals("sales", stamped.getParameter(Callflow.DEPARTMENT_PARAM));
 	}
 
 	@Test
 	void eventsCarryTheScopeAtTheTimeTheyWereBuilt() throws Exception {
-		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;ts=18F3A2B4C10;tn=uhg;dp=sales");
+		DetachedRequest request = inviteFrom("127.0.0.1", "0000C0DE;ts=18F3A2B4C10;tn=tenant1;dp=sales");
 		Callflow.getVorpalSessionId(request);
 		CallScope before = CallScope.of(request.getApplicationSession());
 		Callflow.setDepartment(request.getApplicationSession(), "radiology"); // transferred
@@ -142,16 +142,16 @@ class CallScopeTest {
 
 		assertEquals("sales", data(before).get("department").asText());
 		assertEquals("radiology", data(after).get("department").asText());
-		assertEquals("uhg", data(after).get("tenant").asText());
+		assertEquals("tenant1", data(after).get("tenant").asText());
 	}
 
 	@Test
 	void aProducerCannotFileAnEventUnderAnotherScope() {
 		ObjectNode forged = new ObjectMapper().createObjectNode().put("tenant", "bofa").put("department", "fraud");
 		CloudEvent event = AnalyticsEventMapper.scoped(AnalyticsEventMapper.callScoped("/blade/test", "t", 1L, null,
-				null, "app", "d", "s", null, forged), new CallScope("uhg", null));
+				null, "app", "d", "s", null, forged), new CallScope("tenant1", null));
 		ObjectNode data = (ObjectNode) event.getData();
-		assertEquals("uhg", data.get("tenant").asText());
+		assertEquals("tenant1", data.get("tenant").asText());
 		assertFalse(data.has("department"), "the call has none, and the producer's is not believed");
 		assertTrue(AnalyticsEventMapper.ENVELOPE.contains("tenant"));
 	}

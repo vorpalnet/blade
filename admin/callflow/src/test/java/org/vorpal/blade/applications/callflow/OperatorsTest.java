@@ -52,7 +52,7 @@ class OperatorsTest {
 
 	@Test
 	void aViewerWithNoAdminRoleChangesNothing() throws Exception {
-		TracesAPI api = with(new TracesAPI(), in("uhg-radiology"));
+		TracesAPI api = with(new TracesAPI(), in("tenant1-radiology"));
 		assertEquals(403, api.arm("x", "From", ".*", 1).getStatus());
 		assertEquals(403, api.disarm().getStatus());
 		assertEquals(403, api.clear().getStatus());
@@ -63,7 +63,7 @@ class OperatorsTest {
 
 	@Test
 	void aViewerWithNoAdminRoleReadsNoSource() throws Exception {
-		CallflowsAPI api = with(new CallflowsAPI(), in("uhg-radiology"));
+		CallflowsAPI api = with(new CallflowsAPI(), in("tenant1-radiology"));
 		assertEquals(403, api.apps().getStatus());
 		assertEquals(403, api.source("irouter", "x.Y").getStatus());
 	}

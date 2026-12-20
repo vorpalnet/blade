@@ -16,14 +16,14 @@ CREATE TABLE v_calls (
 CREATE TABLE v_call_keys (
    call_id VARCHAR(20), key_name VARCHAR(64), key_value VARCHAR(128), tenant VARCHAR(64),
    PRIMARY KEY (call_id, key_name, key_value));
-INSERT INTO v_call_keys VALUES ('c3', 'account', 'jeff', 'uhg');
-INSERT INTO v_call_keys VALUES ('c6', 'account', 'jeff', 'uhg');
-INSERT INTO v_call_keys VALUES ('c3', 'account', 'pat', 'uhg');
-INSERT INTO v_call_keys VALUES ('c3', 'caller', 'sip:+16465550100@carrier.example', 'uhg');
-INSERT INTO v_call_keys VALUES ('c3', 'area', '312', 'uhg');
+INSERT INTO v_call_keys VALUES ('c3', 'account', 'jeff', 'tenant1');
+INSERT INTO v_call_keys VALUES ('c6', 'account', 'jeff', 'tenant1');
+INSERT INTO v_call_keys VALUES ('c3', 'account', 'pat', 'tenant1');
+INSERT INTO v_call_keys VALUES ('c3', 'caller', 'sip:+16465550100@carrier.example', 'tenant1');
+INSERT INTO v_call_keys VALUES ('c3', 'area', '312', 'tenant1');
 INSERT INTO v_call_keys VALUES ('c1', 'origin', '192.0.2.10', NULL);
 INSERT INTO v_call_keys VALUES ('c2', 'origin', '192.0.2.11', NULL);
-INSERT INTO v_call_keys VALUES ('c3', 'origin', '198.51.100.7', 'uhg');
+INSERT INTO v_call_keys VALUES ('c3', 'origin', '198.51.100.7', 'tenant1');
 
 -- Where calls were sent, and the legs servers refused: two 503s and a 408 in
 -- the window, a callee's 486, a 407 challenge, and a 503 from before it.
@@ -127,8 +127,8 @@ CREATE TABLE v_call_disposition (
 -- scam, c3 (peak CLEAR) legitimate, and c6 (never scored) legitimate.
 INSERT INTO v_call_disposition VALUES ('d1', 'c1', TIMESTAMP '2026-10-03 08:02:00', NULL, 'agent', 'east-1', '000000C1', 'scam', 'ended', 'true', 'reviewer1', NULL, 'block', 'pressure', 7, NULL);
 INSERT INTO v_call_disposition VALUES ('d2', 'c2', TIMESTAMP '2026-10-03 08:03:00', NULL, 'agent', 'east-1', '000000C2', 'scam', 'ended', 'false', 'reviewer1', NULL, NULL, NULL, 6, NULL);
-INSERT INTO v_call_disposition VALUES ('d3', 'c3', TIMESTAMP '2026-10-02 09:01:00', 'uhg', 'agent', 'east-1', '000000C3', 'legitimate', 'served', 'false', 'reviewer2', NULL, NULL, NULL, 1, 'radiology');
-INSERT INTO v_call_disposition VALUES ('d4', 'c6', TIMESTAMP '2026-10-03 11:31:00', 'uhg', 'agent', 'east-1', '000000C6', 'legitimate', 'served', 'false', 'reviewer2', NULL, NULL, NULL, 2, 'radiology');
+INSERT INTO v_call_disposition VALUES ('d3', 'c3', TIMESTAMP '2026-10-02 09:01:00', 'tenant1', 'agent', 'east-1', '000000C3', 'legitimate', 'served', 'false', 'reviewer2', NULL, NULL, NULL, 1, 'radiology');
+INSERT INTO v_call_disposition VALUES ('d4', 'c6', TIMESTAMP '2026-10-03 11:31:00', 'tenant1', 'agent', 'east-1', '000000C6', 'legitimate', 'served', 'false', 'reviewer2', NULL, NULL, NULL, 2, 'radiology');
 
 -- c1, c2: overlapping conference calls at 08:00 (peak concurrency 2).
 -- c3: an agent call yesterday that published answered AND connected (counts once).
@@ -143,20 +143,20 @@ INSERT INTO v_call_disposition VALUES ('d4', 'c6', TIMESTAMP '2026-10-03 11:31:0
 --     (events only: no call row).
 INSERT INTO v_calls VALUES ('c1', 'east-1', '000000C1', TIMESTAMP '2026-10-03 08:00:00', TIMESTAMP '2026-10-03 08:01:00', 60,  'a1', 'conference', NULL, 'h0', 'd', 'engine0', NULL);
 INSERT INTO v_calls VALUES ('c2', 'east-1', '000000C2', TIMESTAMP '2026-10-03 08:00:30', TIMESTAMP '2026-10-03 08:02:30', 120, 'a1', 'conference', NULL, 'h0', 'd', 'engine0', NULL);
-INSERT INTO v_calls VALUES ('c3', 'east-1', '000000C3', TIMESTAMP '2026-10-02 09:00:00', TIMESTAMP '2026-10-02 09:00:30', 30,  'a2', 'agent',      NULL, 'h1', 'd', 'engine1', 'uhg');
+INSERT INTO v_calls VALUES ('c3', 'east-1', '000000C3', TIMESTAMP '2026-10-02 09:00:00', TIMESTAMP '2026-10-02 09:00:30', 30,  'a2', 'agent',      NULL, 'h1', 'd', 'engine1', 'tenant1');
 INSERT INTO v_calls VALUES ('c4', 'east-1', '000000C4', TIMESTAMP '2026-09-29 18:00:00', NULL,                             NULL, 'a3', 'meetings',   NULL, 'h0', 'd', 'engine0', NULL);
 INSERT INTO v_calls VALUES ('c5', 'sample',    '000000C5', TIMESTAMP '2026-10-03 07:00:00', TIMESTAMP '2026-10-03 07:10:00', 600, 'a9', 'gateway',    '2.9.6', 'h9', 'd', 'engine1', NULL);
-INSERT INTO v_calls VALUES ('c6', 'east-1', '000000C6', TIMESTAMP '2026-10-03 11:30:00', NULL,                             NULL, 'a2', 'agent',      NULL, 'h1', 'd', 'engine1', 'uhg');
+INSERT INTO v_calls VALUES ('c6', 'east-1', '000000C6', TIMESTAMP '2026-10-03 11:30:00', NULL,                             NULL, 'a2', 'agent',      NULL, 'h1', 'd', 'engine1', 'tenant1');
 INSERT INTO v_calls VALUES ('c7', 'east-1', '000000C7', TIMESTAMP '2026-09-20 10:00:00', TIMESTAMP '2026-09-20 10:01:00', 60,  'a1', 'conference', NULL, 'h0', 'd', 'engine0', NULL);
 INSERT INTO v_calls VALUES ('c8', 'east-1', '000000C7', TIMESTAMP '2026-09-20 10:00:03', TIMESTAMP '2026-09-20 10:01:00', 57,  'a4', 'listener',   NULL, 'h0', 'd', 'engine0', NULL);
 
 INSERT INTO v_events VALUES ('e1',  'callStarted',   TIMESTAMP '2026-10-03 08:00:00', 'u1',  'c1', 'a1', 'conference', NULL, 'east-1', '000000C1', NULL);
-INSERT INTO v_events VALUES ('e2',  'callStarted',   TIMESTAMP '2026-10-02 09:00:00', 'u2',  'c3', 'a2', 'agent',      'uhg', 'east-1', '000000C3', 'radiology');
-INSERT INTO v_events VALUES ('e3',  'callAnswered',  TIMESTAMP '2026-10-02 09:00:01', 'u3',  'c3', 'a2', 'agent',      'uhg', 'east-1', '000000C3', 'radiology');
-INSERT INTO v_events VALUES ('e4',  'callConnected', TIMESTAMP '2026-10-02 09:00:02', 'u4',  'c3', 'a2', 'agent',      'uhg', 'east-1', '000000C3', 'radiology');
-INSERT INTO v_events VALUES ('e5',  'callCompleted', TIMESTAMP '2026-10-02 09:00:30', 'u5',  'c3', 'a2', 'agent',      'uhg', 'east-1', '000000C3', 'radiology');
-INSERT INTO v_events VALUES ('e6',  'callStarted',   TIMESTAMP '2026-10-03 11:30:00', 'u6',  'c6', 'a2', 'agent',      'uhg', 'east-1', '000000C6', 'sales');
-INSERT INTO v_events VALUES ('e7',  'callAnswered',  TIMESTAMP '2026-10-03 11:30:01', 'u7',  'c6', 'a2', 'agent',      'uhg', 'east-1', '000000C6', 'radiology');
+INSERT INTO v_events VALUES ('e2',  'callStarted',   TIMESTAMP '2026-10-02 09:00:00', 'u2',  'c3', 'a2', 'agent',      'tenant1', 'east-1', '000000C3', 'radiology');
+INSERT INTO v_events VALUES ('e3',  'callAnswered',  TIMESTAMP '2026-10-02 09:00:01', 'u3',  'c3', 'a2', 'agent',      'tenant1', 'east-1', '000000C3', 'radiology');
+INSERT INTO v_events VALUES ('e4',  'callConnected', TIMESTAMP '2026-10-02 09:00:02', 'u4',  'c3', 'a2', 'agent',      'tenant1', 'east-1', '000000C3', 'radiology');
+INSERT INTO v_events VALUES ('e5',  'callCompleted', TIMESTAMP '2026-10-02 09:00:30', 'u5',  'c3', 'a2', 'agent',      'tenant1', 'east-1', '000000C3', 'radiology');
+INSERT INTO v_events VALUES ('e6',  'callStarted',   TIMESTAMP '2026-10-03 11:30:00', 'u6',  'c6', 'a2', 'agent',      'tenant1', 'east-1', '000000C6', 'sales');
+INSERT INTO v_events VALUES ('e7',  'callAnswered',  TIMESTAMP '2026-10-03 11:30:01', 'u7',  'c6', 'a2', 'agent',      'tenant1', 'east-1', '000000C6', 'radiology');
 INSERT INTO v_events VALUES ('e8',  'callStarted',   TIMESTAMP '2026-10-03 07:00:00', 'u8',  'c5', 'a9', 'gateway',    NULL, 'sample',    '000000C5', NULL);
 INSERT INTO v_events VALUES ('e9',  'callAnswered',  TIMESTAMP '2026-10-03 07:00:01', 'u9',  'c5', 'a9', 'gateway',    NULL, 'sample',    '000000C5', NULL);
 INSERT INTO v_events VALUES ('e10', 'start',         TIMESTAMP '2026-10-03 06:00:00', 'u10', NULL, 'a1', 'conference', NULL, NULL,        NULL, NULL);
@@ -195,17 +195,17 @@ INSERT INTO v_events VALUES ('e19', 'serverSampled',  TIMESTAMP '2026-10-03 10:0
 
 INSERT INTO v_call_risk VALUES ('r1', 'c1', TIMESTAMP '2026-10-03 08:00:10', 'callRiskAssessed', NULL, 'conference', 'east-1', '000000C1', 0.60, 'WATCH',   'ACOUSTIC', 1, 0.9, 0.5, 0.5, 0.5, 2.0, 0.1, 0.2, 0.0, NULL);
 INSERT INTO v_call_risk VALUES ('r2', 'c1', TIMESTAMP '2026-10-03 08:00:40', 'callRiskFlagged',  NULL, 'conference', 'east-1', '000000C1', 0.95, 'SUSPECT', 'CONTENT',  2, 0.9, 0.8, 0.9, 0.6, 2.5, 1.4, 3.0, 0.6, NULL);
-INSERT INTO v_call_risk VALUES ('r3', 'c3', TIMESTAMP '2026-10-02 09:00:10', 'callRiskAssessed', 'uhg', 'agent',      'east-1', '000000C3', 0.10, 'CLEAR',   'ACOUSTIC', 0, 0.5, 0.6, 0.5, 0.5, -1.0, 0.5, 0.2, 0.0, 'radiology');
+INSERT INTO v_call_risk VALUES ('r3', 'c3', TIMESTAMP '2026-10-02 09:00:10', 'callRiskAssessed', 'tenant1', 'agent',      'east-1', '000000C3', 0.10, 'CLEAR',   'ACOUSTIC', 0, 0.5, 0.6, 0.5, 0.5, -1.0, 0.5, 0.2, 0.0, 'radiology');
 INSERT INTO v_call_risk VALUES ('r4', 'c5', TIMESTAMP '2026-10-03 07:00:10', 'callRiskFlagged',  NULL, 'gateway',    'sample',    '000000C5', 0.99, 'SUSPECT', 'CONTENT',  3, 0.9, 0.9, 0.9, 0.9, 3.0, 3.0, 3.0, 3.0, NULL);
 
 INSERT INTO v_call_risk_summary VALUES ('c1', NULL, 'east-1', TIMESTAMP '2026-10-03 08:00:10', TIMESTAMP '2026-10-03 08:00:40', 2, 0.95, 3, 'SUSPECT');
 INSERT INTO v_call_risk_summary VALUES ('c2', NULL, 'east-1', TIMESTAMP '2026-10-03 08:00:35', TIMESTAMP '2026-10-03 08:00:35', 1, 0.70, 2, 'WATCH');
-INSERT INTO v_call_risk_summary VALUES ('c3', 'uhg', 'east-1', TIMESTAMP '2026-10-02 09:00:10', TIMESTAMP '2026-10-02 09:00:10', 1, 0.10, 1, 'CLEAR');
+INSERT INTO v_call_risk_summary VALUES ('c3', 'tenant1', 'east-1', TIMESTAMP '2026-10-02 09:00:10', TIMESTAMP '2026-10-02 09:00:10', 1, 0.10, 1, 'CLEAR');
 INSERT INTO v_call_risk_summary VALUES ('c5', NULL, 'sample',    TIMESTAMP '2026-10-03 07:00:10', TIMESTAMP '2026-10-03 07:00:10', 1, 0.99, 3, 'SUSPECT');
 
 INSERT INTO v_conversation VALUES ('s1', 'c1', TIMESTAMP '2026-10-03 08:00:05', 'callerSaid',  NULL, 'conference', 'east-1', '000000C1', 'what is the weather', 'weather', 'Chicago', 'yes', NULL, NULL, NULL);
 INSERT INTO v_conversation VALUES ('s2', 'c1', TIMESTAMP '2026-10-03 08:00:20', 'callerSaid',  NULL, 'conference', 'east-1', '000000C1', 'and tomorrow',        'weather', 'tomorrow', 'yes', NULL, NULL, NULL);
-INSERT INTO v_conversation VALUES ('s3', 'c3', TIMESTAMP '2026-10-02 09:00:05', 'callerSaid',  'uhg', 'agent',      'east-1', '000000C3', 'book tuesday',        'booking', 'tuesday', 'no',  NULL, NULL, 'radiology');
+INSERT INTO v_conversation VALUES ('s3', 'c3', TIMESTAMP '2026-10-02 09:00:05', 'callerSaid',  'tenant1', 'agent',      'east-1', '000000C3', 'book tuesday',        'booking', 'tuesday', 'no',  NULL, NULL, 'radiology');
 INSERT INTO v_conversation VALUES ('s4', 'c1', TIMESTAMP '2026-10-03 08:00:00', 'callStarted', NULL, 'conference', 'east-1', '000000C1', NULL, NULL, NULL, NULL, '+15550100', '+15550199', NULL);
 
 CREATE TABLE v_config_changes (
@@ -257,7 +257,7 @@ CREATE TABLE v_call_traced (
 INSERT INTO v_call_traced VALUES ('t1', 'c1', TIMESTAMP '2026-10-03 08:01:00', 'transfer', 'engine0', 'd', NULL, NULL, 'east-1', '000000C1', 'downstream', 'error', 'INVITE', 503, '198.51.100.20:5060', 'false');
 INSERT INTO v_call_traced VALUES ('t2', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'transfer', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'downstream', 'error', 'INVITE', 503, '198.51.100.20:5060', 'false');
 INSERT INTO v_call_traced VALUES ('t3', 'c2', TIMESTAMP '2026-10-03 08:02:30', 'listener', 'engine0', 'd', NULL, NULL, 'east-1', '000000C2', 'application', 'unrelayed', 'BYE', NULL, '203.0.113.5:5060', 'true');
-INSERT INTO v_call_traced VALUES ('t4', 'c3', TIMESTAMP '2026-10-02 09:00:30', 'agent', 'engine1', 'd', 'uhg', NULL, 'east-1', '000000C3', 'downstream', 'silent', 'INVITE', 408, '10.0.0.9:5060', 'false');
+INSERT INTO v_call_traced VALUES ('t4', 'c3', TIMESTAMP '2026-10-02 09:00:30', 'agent', 'engine1', 'd', 'tenant1', NULL, 'east-1', '000000C3', 'downstream', 'silent', 'INVITE', 408, '10.0.0.9:5060', 'false');
 
 -- v_call_ends and v_call_outcome, the rules of services/analytics/sql's, over
 -- the tables above: real views here, so the tests prove the rules. (There they

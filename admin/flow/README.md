@@ -45,6 +45,13 @@ reaches the canvas is only something for a save to rewrite. Older files still op
 positions ignored. What `diagram` does carry is topology the editor cannot infer, the
 ingress and egress clouds, and that is written as before.
 
+Arrows leaving or entering one side of a box spread down that side in the order they
+travel, so fifteen arrows out of the default entry start from fifteen points, not one.
+A state with more than three neighbours on one side grows taller to keep the ends apart.
+Each arrow's label then slides along its arrow, or steps beside it, to the spot where it
+covers no box and no other label. A box with no arrows at all goes in a column at the right
+rather than under the diagram, so it never makes the page taller and the fit smaller.
+
 The consequence worth knowing: boxes you move by hand last until the next open.
 
 The toolbar's redraw button is the position-preserving alternative. It drops stale bend
@@ -56,6 +63,68 @@ Neither pass chooses which face of a box an edge attaches to. Pinning that per e
 well on a sketch and badly on a real config: every arrow into a state converges on one
 point, and a later auto-layout inherits the pins and draws a starburst. Auto-position
 clears that routing before it runs, for the same reason.
+
+## Groups
+
+A group is a UML composite state: one box, marked with the two-linked-boxes
+decomposition icon, that opens on a double-click into a page of its own. Groups nest, and
+a breadcrumb trail above the canvas leads back up. Select some boxes and press Group to
+make one, or press Group with nothing selected for an empty one to draw inside; name it
+in the inspector. Drop a box onto a group's box to move it in, and right-click a box on
+a group's page for "Move to the page above" to move it out. Ungroup puts the boxes back on
+the page. Hovering a group's box lists what is inside.
+
+A group's page shows everything that enters and leaves it. A state on another page that
+shares an arrow with this one appears as a dashed stand-in box, arrows in on the left and
+arrows out on the right; double-click it to go to the real box. Selecting a stand-in edits
+the real state or transition in the inspector, and drawing an arrow to a stand-in draws it
+to the real state. Stand-ins exist only while the page is open: they are never saved and
+never count as an edit. The Route Simulator lights up a route through a closed group on
+the group's box, and through another page on that page's stand-ins.
+
+A state with transitions out and none in is entered only by requests its own application
+sends: FSMAR starts that walk at the sender's state. Such a state gets the UML initial dot,
+an arrow labelled `sent by tpcc`, on whichever page shows it or the group box holding it.
+Like stand-ins, the dots are drawn only.
+
+Arrows that run between the same two boxes in the same direction draw as one, labelled
+with their methods (`INVITE ×3 · MESSAGE`); hovering lists each transition and its
+condition. Click the arrow and it fans out into the separate transitions, each selectable
+and editable; click elsewhere and it merges again. An arrow into a member of a group
+counts as an arrow into the group's box, which is where a busy top page merges most. The
+View panel's first checkbox turns merging off. Like groups, it changes only the drawing.
+
+Groups are drawing only. The config stays one flat map of states, and `diagram.groups`
+records which states and exits sit in which group, so the App Router routes a config the
+same with or without its groups. An arrow into a group's box is a transition into one of
+the states inside it. The default entry stays on the top page.
+
+## Plans
+
+A plan is a name for a kind of caller, written on the arrow where those callers split
+off. Select the arrow from screening to premium, type `Gold` in its Plan box, and that
+arrow and everything after it is the Gold plan. An arrow with no name of its own takes
+the plans of the arrows leading into the box it leaves, so naming one arrow is usually
+enough. The same name may go on several arrows. A named arrow inside another plan reads
+as a plan inside it: `Spanish` after `Gold` is listed as `Gold › Spanish`.
+
+The Plans panel is a list of choices: Everything, then each plan, with plans inside
+plans indented under their parent. Pick a plan and Flow hides every box and arrow
+outside it, keeping the shared arrows that lead into it, and zooms to fit; pick
+Everything to put the diagram and the zoom back. Showing changes nothing in the config
+and adds no undo step. A plan's ✎ (or a double-click on its name) renames it on every
+arrow in one undo step; its ▶ runs a caller through the Route Simulator with the
+variables pinned to values that pass each named arrow's condition.
+
+Plans never change routing. Each arrow's `when` is still the condition, and
+`diagram.plans` records only which transitions carry which name, by state, method,
+target and condition. A config routes the same with or without them, and an arrow
+edited by hand so it no longer matches simply loses its name.
+
+Two helpers write conditions: **build the condition from tests…** under an arrow's
+When box writes "any of these sets, each all of these tests" (equals, is set, matches,
+in subnet, …) without hand-typed `${}` or `||`; **Branch on a value…** on a state adds
+one arrow per value of a variable, each named as a plan, plus an optional default.
 
 ## Publishing
 

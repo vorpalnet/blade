@@ -52,6 +52,23 @@
 			background-size: 18px 18px;
 			background-position: -1px -1px;
 		}
+		/* Breadcrumb trail over the canvas while a group is open
+		   (flowGroups.js). Centered, clear of the toolbar and inspector. */
+		.flow-crumbs {
+			position: absolute;
+			transform: translateX(-50%);
+			z-index: 3;
+			display: none;
+			padding: 4px 12px;
+			border: 1px solid var(--vorpal-slate-300);
+			border-radius: var(--vorpal-radius-lg);
+			background: var(--vorpal-surface);
+			box-shadow: var(--vorpal-shadow-sm, none);
+			font-size: 13px;
+			white-space: nowrap;
+		}
+		.flow-crumbs a { color: var(--brand, #602671); text-decoration: underline; }
+		.flow-crumb-sep { margin: 0 8px; color: var(--vorpal-slate-500, #666); }
 		/* The brand header, pinned to the top. */
 		.vorpal-topbar {
 			position: fixed;
@@ -89,6 +106,42 @@
 			font-style: italic;
 			font-size: 11px;
 		}
+		/* Plans panel and plan editor (flowPlans.js). Warnings say what is
+		   wrong in words; nothing depends on color. */
+		.plans-panel .plan-row { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+		.plans-panel .plan-row:hover { background: var(--vorpal-slate-100, rgba(0,0,0,.04)); }
+		.plans-panel .plan-row input[type=radio] { margin: 0; flex: none; }
+		.plans-panel .plan-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.plans-panel .plan-showing .plan-name { font-weight: bold; }
+		.plans-panel .plan-inside { color: var(--vorpal-slate-600); }
+		.plans-panel .plan-uses { font-size: 11px; color: var(--vorpal-slate-600); white-space: nowrap; }
+		.plans-panel .plan-tools { display: flex; gap: 2px; visibility: hidden; }
+		.plans-panel .plan-row:hover .plan-tools, .plans-panel .plan-showing .plan-tools { visibility: visible; }
+		.plans-panel .plan-tools button { border: none; background: none; padding: 0 3px; cursor: pointer; font-size: 12px; color: inherit; }
+		.plans-panel .plan-tools button:hover { color: var(--brand, #602671); }
+		.plans-panel .plan-rename-box { flex: 1; min-width: 0; }
+		.plan-warn { margin: 3px 0 0 20px; font-size: 11px; font-weight: bold; }
+		.plan-warn::before { content: "Check: "; }
+		.plan-editor { padding: 10px; font-size: 12px; }
+		.plan-editor > input[type=text], .plan-editor > select, .plan-editor textarea {
+			width: 100%; box-sizing: border-box; }
+		.plan-editor .vorpal-label { display: block; margin: 10px 0 4px; }
+		.plan-editor .pe-group { border: 1px solid var(--vorpal-slate-300); border-radius: 4px; margin: 0; padding: 4px 8px 6px; }
+		.plan-editor .pe-group legend { font-size: 11px; padding: 0 4px; }
+		.plan-editor .pe-test { display: flex; gap: 4px; margin: 3px 0; align-items: center; }
+		.plan-editor .pe-var { flex: 3; min-width: 0; }
+		.plan-editor .pe-op { flex: 3; min-width: 0; }
+		.plan-editor .pe-val { flex: 3; min-width: 0; }
+		.plan-editor .pe-del-test { flex: none; padding: 0 4px; text-decoration: none; }
+		.plan-editor .pe-test a, .plan-editor .pe-group > a, .plan-editor .pe-mode a, #pe-add-group,
+		.plan-editor .plan-route-row a, #prr-add { font-size: 11px; margin-right: 10px; }
+		.plan-editor .pe-or { text-align: center; font-weight: bold; margin: 4px 0; }
+		.plan-editor #pe-text { height: 80px; }
+		.plan-editor .pe-mode { margin-top: 6px; }
+		.plan-editor #pe-preview { padding: 4px 6px; border: 1px dashed var(--vorpal-slate-300); word-break: break-word; }
+		.plan-editor .plan-warn { margin-left: 0; }
+		.plan-editor .plan-route-row { display: flex; gap: 4px; margin: 3px 0; align-items: center; }
+		.plan-editor .plan-route-row select, .plan-editor .plan-route-row input { flex: 1; min-width: 0; }
 		hr.view-sep {
 			border: none;
 			border-top: 1px solid var(--vorpal-divider);
@@ -135,6 +188,8 @@
 	<script type="text/javascript" src="js/flowMeta.js"></script>
 	<script type="text/javascript" src="js/flowUtils.js"></script>
 	<script type="text/javascript" src="js/flowPlans.js"></script>
+	<script type="text/javascript" src="js/flowGroups.js"></script>
+	<script type="text/javascript" src="js/flowBundles.js"></script>
 	<script type="text/javascript" src="js/flowFsmar.js"></script>
 	<script type="text/javascript" src="js/flowSimulate.js"></script>
 	

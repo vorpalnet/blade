@@ -89,16 +89,16 @@
 		<div class="state-selectors"></div>
 	</div>
 
-	<!-- Service plans: generate a family of mutually exclusive dispatch
-	     transitions (gold/silver/bronze) from this state. Hidden for Egress. -->
+	<!-- Branch on a value: one transition per value of one variable, each
+	     named as a plan (flowPlans.js). Hidden for Egress. -->
 	<div class="state-dispatch-section">
-		<label class="vorpal-label" style="margin-top: 14px;">Service Plans
-			<span class="info-tip" tabindex="0" role="button" aria-label="About Service Plans"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7v4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="4.7" r="1" fill="currentColor" stroke="none"/></svg><span class="info-tip-text">
-				Route by plan (e.g. gold / silver / bronze): one transition per plan
-				with mutually exclusive conditions, so evaluation order cannot matter.
+		<label class="vorpal-label" style="margin-top: 14px;">Plans
+			<span class="info-tip" tabindex="0" role="button" aria-label="About plans"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7v4.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="4.7" r="1" fill="currentColor" stroke="none"/></svg><span class="info-tip-text">
+				Branch on a value: one arrow per value of one variable (gold, silver,
+				bronze), each named as a plan so the Plans panel can show it alone.
 			</span></span>
 		</label>
-		<button class="add-plan-dispatch vorpal-btn vorpal-btn-secondary vorpal-btn-sm" type="button" style="margin-top: 6px;">Add plan dispatch&hellip;</button>
+		<button class="add-plan-dispatch vorpal-btn vorpal-btn-secondary vorpal-btn-sm" type="button" style="margin-top: 6px;">Branch on a value&hellip;</button>
 	</div>
 
 	<!-- Shown when a transition points INTO this cloud, which is what makes it the

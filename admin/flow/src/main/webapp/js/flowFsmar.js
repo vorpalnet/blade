@@ -340,7 +340,12 @@ window.flowFsmar = (function() {
 				try {
 					var doc = mxUtils.parseXml(resp.getText());
 					var dec = new mxCodec(doc);
+					// A new config opens on its top page.
+					editor.graph.home();
 					dec.decode(doc.documentElement, editor.graph.getModel());
+					// The initial dots for requests applications send
+					// themselves are part of the top page's layout.
+					flowGroups.decorateTop(editor);
 					// Always lay the diagram out on open, whether or not the
 					// file carried positions. The coordinates in a config came
 					// from an earlier auto-layout rather than from anyone
@@ -349,8 +354,11 @@ window.flowFsmar = (function() {
 					// redraw button is the position-preserving alternative:
 					// same arrows, every box left alone.
 					autoLayout(editor);
-					// Freshly loaded from a file — a clean baseline, not edits.
+					flowGroups.updateCrumbs(editor);
+					// Freshly loaded from a file: a clean baseline, not edits,
+					// and nothing to undo (undo would unpick the load itself).
 					if (window.flowDirty) window.flowDirty.clear();
+					if (editor.undoManager) editor.undoManager.clear();
 					if (onDone) onDone(true);
 				} catch (err) {
 					mxUtils.alert('Import failed: ' + err.message);
@@ -729,6 +737,193 @@ window.flowFsmar = (function() {
 		graph.refresh();
 	}
 
+	// ----- arrows that start and end on one point -------------------------------
+	//
+	// Without help every arrow leaving a box leaves from the middle of its
+	// face, and every arrow arriving lands on the middle of the other: fifteen
+	// arrows out of `default` fan from one point and the arrowheads into
+	// `meetings` pile up into one blot. Here each box hands out the ends on
+	// each face it uses, spread over the face and ordered by where the arrow
+	// goes next (its nearest bend point, else the box at its other end), so
+	// the spread itself adds no crossings. Ranks run left to right, so an
+	// arrow to a box further right uses the right face and one to a box
+	// further left (a loop back) the left face.
+	//
+	// These are the exit/entry style keys clearRouting removes: every layout
+	// starts clean and spreads again. Arrows hidden by merging get none.
+
+	function spreadPorts(graph) {
+		var model = graph.getModel();
+		var page = graph.getDefaultParent();
+
+		function onPage(cell) {
+			var x = cell;
+			while (x != null && model.getParent(x) !== page) {
+				x = model.getParent(x);
+			}
+			return x;
+		}
+
+		function center(cell) {
+			var g = model.getGeometry(cell);
+			return { x: g.x + g.width / 2, y: g.y + g.height / 2 };
+		}
+
+		// face key "id:R" / "id:L" -> [{edge, end, y}]
+		var faces = {};
+		var cells = model.getDescendants(page);
+		for (var i = 0; i < cells.length; i++) {
+			var edge = cells[i];
+			if (!model.isEdge(edge) || model.getParent(edge) !== page || !graph.isCellVisible(edge)) {
+				continue;
+			}
+			var s = onPage(model.getTerminal(edge, true));
+			var t = onPage(model.getTerminal(edge, false));
+			if (s == null || t == null || s === t
+					|| model.getGeometry(s) == null || model.getGeometry(t) == null) {
+				continue;
+			}
+			var sc = center(s);
+			var tc = center(t);
+			if (Math.abs(sc.x - tc.x) < 1) {
+				continue;   // stacked in one column: leave it to the router
+			}
+			var pts = (model.getGeometry(edge) || {}).points || [];
+			var nearS = pts.length ? pts[0] : tc;
+			var nearT = pts.length ? pts[pts.length - 1] : sc;
+			var forward = tc.x > sc.x;
+			add(s, forward ? 'R' : 'L', edge, true, nearS);
+			add(t, forward ? 'L' : 'R', edge, false, nearT);
+		}
+
+		function add(box, side, edge, isSource, near) {
+			var key = box.getId() + ':' + side;
+			(faces[key] = faces[key] || { box: box, side: side, ends: [] })
+					.ends.push({ edge: edge, source: isSource, near: near });
+		}
+
+		model.beginUpdate();
+		try {
+			for (var key in faces) {
+				var list = faces[key].ends;
+				list.sort(function(a, b) { return a.near.y - b.near.y; });
+				var right = faces[key].side === 'R';
+				for (var k = 0; k < list.length; k++) {
+					var f = 0.15 + 0.7 * (k + 0.5) / list.length;
+					var e = list[k].edge;
+					var style = e.getStyle() || '';
+					var px = list[k].source ? 'exitX' : 'entryX';
+					var py = list[k].source ? 'exitY' : 'entryY';
+					// A lone end keeps the router's choice; clear what an
+					// earlier spread left there.
+					var alone = list.length < 2;
+					style = mxUtils.setStyle(style, px, alone ? null : (right ? 1 : 0));
+					style = mxUtils.setStyle(style, py, alone ? null : Math.round(f * 1000) / 1000);
+					if (style !== e.getStyle()) {
+						model.setStyle(e, style);
+					}
+				}
+			}
+		} finally {
+			model.endUpdate();
+		}
+	}
+
+	// ----- labels that sit on each other ---------------------------------------
+	//
+	// Two arrows that cross or run close put their labels in the same place,
+	// and a white label box hides the other's text ("PUBLIMESSAGECRIBE").
+	// Each label slides along its own arrow to the spot that overlaps the
+	// least: covering a box costs most (it hides the box's name), covering
+	// another label less, and an arrow running under it a little. Ties go to
+	// the middle, where mxGraph puts a label by default. Screen coordinates throughout, read
+	// from the drawn view, so it runs on the page being shown.
+
+	// Along the arrow (-1 source .. 1 target), then, if every spot on the
+	// line is crowded, beside it: a short arrow has little line to slide on.
+	var LABEL_SPOTS = [0, -0.3, 0.3, -0.55, 0.55, -0.8, 0.8];
+	var LABEL_SIDES = [0, -14, 14];
+
+	function overlapArea(a, b) {
+		var w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+		var h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+		return (w > 0 && h > 0) ? w * h : 0;
+	}
+
+	function spreadLabels(graph) {
+		var model = graph.getModel();
+		var view = graph.view;
+		var cells = model.getDescendants(graph.getDefaultParent());
+		var taken = [];
+		var arrows = [];
+		for (var i = 0; i < cells.length; i++) {
+			var st = view.getState(cells[i]);
+			if (st == null) {
+				continue;
+			}
+			if (model.isVertex(cells[i])) {
+				taken.push({ x: st.x, y: st.y, w: st.width, h: st.height, box: true });
+			} else if (model.isEdge(cells[i]) && st.absolutePoints && st.absolutePoints.length > 1) {
+				arrows.push(st);
+			}
+		}
+
+		var pad = 2;
+		model.beginUpdate();
+		try {
+			for (var e = 0; e < arrows.length; e++) {
+				var state = arrows[e];
+				var text = state.text;
+				if (text == null || text.boundingBox == null || !graph.convertValueToString(state.cell)) {
+					continue;
+				}
+				var w = text.boundingBox.width + pad * 2;
+				var h = text.boundingBox.height + pad * 2;
+				var best = null;
+				for (var k = 0; k < LABEL_SPOTS.length * LABEL_SIDES.length; k++) {
+					var along = LABEL_SPOTS[k % LABEL_SPOTS.length];
+					var side = LABEL_SIDES[Math.floor(k / LABEL_SPOTS.length)];
+					var probe = new mxGeometry(along, side, 0, 0);
+					probe.relative = true;
+					var c = view.getPoint(state, probe);
+					var r = { x: c.x - w / 2, y: c.y - h / 2, w: w, h: h };
+					var cost = Math.abs(along) * 20 + Math.abs(side) * 3;
+					// A label on a box hides the box's name: worst. On another
+					// label: bad. Over an arrow: only a little.
+					for (var t = 0; t < taken.length; t++) {
+						cost += overlapArea(r, taken[t]) * (taken[t].box ? 40 : 10);
+					}
+					for (var o = 0; o < arrows.length; o++) {
+						if (o === e) {
+							continue;
+						}
+						var pts = arrows[o].absolutePoints;
+						for (var q = 0; q + 1 < pts.length; q++) {
+							if (pts[q] && pts[q + 1] && segmentHitsRect(pts[q], pts[q + 1], r)) {
+								cost += 120;
+							}
+						}
+					}
+					if (best == null || cost < best.cost) {
+						best = { cost: cost, spot: along, side: side, rect: r };
+					}
+				}
+				taken.push(best.rect);
+				var geo = model.getGeometry(state.cell);
+				if (geo != null && (geo.x !== best.spot || geo.y !== best.side
+						|| (geo.offset && (geo.offset.x || geo.offset.y)))) {
+					geo = geo.clone();
+					geo.x = best.spot;
+					geo.y = best.side;
+					geo.offset = null;
+					model.setGeometry(state.cell, geo);
+				}
+			}
+		} finally {
+			model.endUpdate();
+		}
+	}
+
 	function redrawEdges(editor) {
 		var graph = editor.graph;
 		clearRouting(graph);
@@ -738,6 +933,24 @@ window.flowFsmar = (function() {
 		graph.refresh();
 		// Reading the drawn path is why this runs last.
 		clearCrossings(graph);
+		spreadLabels(graph);
+	}
+
+	// A page just came into view (a group opened or closed, or boxes were
+	// grouped): its boxes stay where the layout put them, and its arrows are
+	// fanned apart, steered off the boxes and fitted, as autoLayout's last
+	// steps do. clearCrossings reads the drawn paths, so it can only run on
+	// the page being shown.
+	function redrawPage(editor) {
+		var graph = editor.graph;
+		if (window.flowParallelEdges) {
+			window.flowParallelEdges(graph);
+		}
+		spreadPorts(graph);
+		graph.refresh();
+		clearCrossings(graph);
+		spreadLabels(graph);
+		fitView(editor);
 	}
 
 	function autoLayout(editor) {
@@ -745,13 +958,12 @@ window.flowFsmar = (function() {
 		// Start from unrouted edges: a pinned anchor left by an earlier redraw
 		// (or by hand) survives the layout and drags its arrow to one face.
 		clearRouting(graph);
-		var layout = new mxHierarchicalLayout(graph, mxConstants.DIRECTION_WEST);
-		layout.intraCellSpacing = 60;      // vertical gap between boxes in a column
-		layout.interRankCellSpacing = 140; // horizontal gap between columns (label room)
-		layout.parallelEdgeSpacing = 20;   // fan apart multiple edges between the same pair
+		// The hierarchical layout, one page at a time: each group's own page
+		// (deepest first), then this one, where a group is a single box.
+		// flowGroups.layoutPage holds the spacing.
 		graph.getModel().beginUpdate();
 		try {
-			layout.execute(graph.getDefaultParent());
+			flowGroups.layoutAll(graph);
 		} finally {
 			graph.getModel().endUpdate();
 		}
@@ -761,7 +973,10 @@ window.flowFsmar = (function() {
 		if (window.flowParallelEdges) {
 			window.flowParallelEdges(graph);
 		}
+		spreadPorts(graph);
+		graph.refresh();
 		clearCrossings(graph);
+		spreadLabels(graph);
 		fitView(editor);
 	}
 
@@ -1685,6 +1900,9 @@ window.flowFsmar = (function() {
 		getConfigJson: getConfigJson,
 		autoLayout: autoLayout,
 		redrawEdges: redrawEdges,
+		redrawPage: redrawPage,
+		spreadLabels: spreadLabels,
+		spreadPorts: spreadPorts,
 		fitView: fitView,
 		toggleJsonView: toggleJsonView
 	};

@@ -28,14 +28,20 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 ///   transitions that target it (whose `next` becomes `null`); the exit kind
 ///   is derived from topology, and an egress with no routes is the downstream
 ///   exit (nothing pushed). The editor renders these as egress clouds.
+/// - [#getGroups]: the composite states the editor draws as one box each and
+///   opens into a page of their own. Membership only; see [Group].
+/// - [#getPlans]: names written on transitions, so the editor can show one
+///   kind of caller's boxes and arrows at a time; see [Plan].
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@JsonPropertyOrder({ "states", "ingresses", "egresses" })
+@JsonPropertyOrder({ "states", "ingresses", "egresses", "groups", "plans" })
 public class Diagram implements Serializable {
 	private static final long serialVersionUID = 1L;
 
 	private HashMap<String, Placement> states;
 	private HashMap<String, Ingress> ingresses;
 	private HashMap<String, Egress> egresses;
+	private HashMap<String, Group> groups;
+	private HashMap<String, Plan> plans;
 
 	@JsonPropertyDescription("Legacy vertex positions, keyed by state name. The editor lays out on open and no longer writes these; a save drops them.")
 	public HashMap<String, Placement> getStates() {
@@ -62,6 +68,24 @@ public class Diagram implements Serializable {
 
 	public void setEgresses(HashMap<String, Egress> egresses) {
 		this.egresses = egresses;
+	}
+
+	@JsonPropertyDescription("Groups (name -> parent group + members): composite states the Flow editor draws as one box and opens into a page")
+	public HashMap<String, Group> getGroups() {
+		return groups;
+	}
+
+	public void setGroups(HashMap<String, Group> groups) {
+		this.groups = groups;
+	}
+
+	@JsonPropertyDescription("Plans (name -> the transitions it is written on): the Flow editor shows one kind of caller's boxes and arrows at a time")
+	public HashMap<String, Plan> getPlans() {
+		return plans;
+	}
+
+	public void setPlans(HashMap<String, Plan> plans) {
+		this.plans = plans;
 	}
 
 }

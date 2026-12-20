@@ -21,7 +21,7 @@
 			<add as="ungroup" action="ungroup" icon="images/ungroup.gif"
 				if="cell" />
 			<separator />
-			<add as="removeFromParent" action="removeFromParent" if="cell" />
+			<add as="Move to the page above" action="moveOut" if="notRoot" />
 			<separator />
 			<add as="collapse" action="collapse" icon="images/collapse.gif"
 				if="expandable" />

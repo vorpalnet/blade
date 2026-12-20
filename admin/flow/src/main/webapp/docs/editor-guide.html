@@ -145,49 +145,58 @@
 						(state / transition / condition) and by name regex.
 					</p>
 
-					<h2>Service plans (tier dispatch)</h2>
+					<h2>Plans</h2>
 					<p>
-						The gold/silver/bronze pattern has two halves, and they
-						deliberately live in different places:
+						A plan is a name for a kind of caller, such as <em>Gold</em>,
+						written on the arrow where those callers split off. That arrow
+						and everything after it is the plan. Classification still comes
+						from selectors and the arrow's condition; the name only says
+						who the arrow is for.
 					</p>
 					<ul>
-						<li><strong>Classification is data.</strong> A
-							<em>table selector</em> on the Ingress (or any state) maps
-							a caller attribute to a plan value — e.g. key
-							<code>${From.user}</code>, rows
-							<code>alice &rarr; tier=gold</code>. Operators edit rows in
-							the Configurator; no diagram change, no redeploy.</li>
-						<li><strong>Dispatch is edges.</strong> One transition per
-							plan with a mutually exclusive condition
-							(<code>${tier} == 'gold'</code>, <code>'silver'</code>, …)
-							plus one unconditional default. Because no two conditions
-							can both match, first-match-wins evaluation order cannot
-							change the outcome.</li>
-					</ul>
-					<p>
-						The editor makes this pattern first-class, with no change to
-						the FSMAR JSON:
-					</p>
-					<ul>
-						<li><strong>Badged edges</strong> — a dispatch condition
-							renders as <code>INVITE&nbsp;&middot;&nbsp;tier=gold</code>;
-							the unconditional member of a family as
-							<code>INVITE&nbsp;&middot;&nbsp;default</code>. Display
-							only; hand-written configs that follow the pattern render
-							identically.</li>
-						<li><strong>Add plan dispatch&hellip;</strong> — a button on
-							the State/Ingress properties panel generates the whole
-							family (conditions, evaluation order, target states
-							created if missing) in one undo step.</li>
-						<li><strong>Plans view filter</strong> — when dispatch
-							conditions exist, the View panel grows a Plans section;
-							uncheck everything but <code>tier=gold</code> to show a
-							customer exactly what the gold path does.</li>
-						<li><strong>Shadowing validation</strong> — export-time
+						<li><strong>Naming one</strong>: select an arrow and type the
+							name in its <em>Plan</em> box. Names already used are
+							offered as you type. An arrow with no name of its own
+							belongs to the plans of the arrows leading into its box;
+							the box's placeholder says which.</li>
+						<li><strong>Plans inside plans</strong>: a named arrow after
+							another plan's reads as a plan inside it, listed as
+							<em>Gold &rsaquo; Spanish</em>. Nothing to declare; the
+							drawing decides.</li>
+						<li><strong>Showing one</strong>: pick a plan in the Plans
+							panel to hide everything outside it and zoom to fit. The
+							way in (the shared arrows and enclosing plans' arrows
+							before it) stays drawn. Pick <em>Everything</em> to put
+							the diagram and the zoom back. Showing changes nothing and
+							adds no undo step.</li>
+						<li><strong>Renaming</strong>: a plan's &#9998;, or a
+							double-click on its name, changes the name on every arrow
+							in one undo step.</li>
+						<li><strong>Trying one</strong>: a plan's &#9654; runs a
+							caller through the Route Simulator with variables pinned
+							to values that pass each named arrow's condition.</li>
+						<li><strong>Writing conditions</strong>: <em>build the
+							condition from tests&hellip;</em> under the When box writes
+							sets of tests (equals, is set, matches, contains, in
+							subnet, less or more than); a caller passes when any set
+							does, and a set when all its tests do. <em>Branch on a
+							value&hellip;</em> on a state adds one arrow per value of a
+							variable, each named as a plan, plus an optional default,
+							in one undo step.</li>
+						<li><strong>Checks</strong>: the note under the Plan box names
+							any variable in the arrow's condition that no selector
+							before it sets.</li>
+						<li><strong>Shadowing validation</strong>: export-time
 							findings flag unreachable transitions (an unconditional
 							one anywhere but last) and duplicate conditions, the two
 							ordering mistakes a canvas cannot show.</li>
 					</ul>
+					<p>
+						Plans are drawing only. <code>diagram.plans</code> records
+						which transitions carry which name, by state, method, target
+						and condition, so the App Router routes the same without them,
+						and reordering a trigger keeps each name on its arrow.
+					</p>
 
 					<h2>Property panel templates</h2>
 					<p>
@@ -197,9 +206,9 @@
 					</p>
 					<dl class="vorpal-kv">
 						<dt><code>state.html</code></dt>
-						<dd>State / Ingress / Egress panel — name, selector editing, and the "Add plan dispatch&hellip;" button.</dd>
+						<dd>State / Ingress / Egress panel — name, selector editing, and the "Branch on a value&hellip;" button.</dd>
 						<dt><code>transition.html</code></dt>
-						<dd>Transition panel — SIP method, <code>when</code> condition, evaluation order, subscriber, region, routes, route modifier.</dd>
+						<dd>Transition panel — SIP method, plan, <code>when</code> condition, evaluation order, subscriber, region, routes, route modifier.</dd>
 						<dt><code>config.html</code></dt>
 						<dd>FlowModel panel (shown when nothing is selected) — <code>defaultApplication</code>.</dd>
 					</dl>

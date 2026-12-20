@@ -75,11 +75,7 @@
 					'<a href="#" id="view-show-all">all</a> | ' +
 					'<a href="#" id="view-hide-all">none</a>' +
 				'</div>' +
-				'<div id="view-methods"></div>' +
-				'<div class="view-header" id="view-plans-header" style="display:none; margin-top:6px;">' +
-					'<b>Plans</b>' +
-				'</div>' +
-				'<div id="view-plans"></div>';
+				'<div id="view-methods"></div>';
 			div.appendChild(view);
 
 			if (window.flowTasks && window.flowTasks.initView) {
@@ -90,6 +86,14 @@
 			sep.className = 'view-sep';
 			div.appendChild(sep);
 
+			// Plans: named kinds of caller, in priority order (flowPlans.js).
+			if (window.flowPlans) {
+				div.appendChild(window.flowPlans.createPanel());
+				var planSep = document.createElement('hr');
+				planSep.className = 'view-sep';
+				div.appendChild(planSep);
+			}
+
 			// State properties panel
 			var state = document.createElement('div');
 			state.id = 'State';
@@ -99,6 +103,11 @@
 			$('#State').load('./state.html #state-view', function() {
 				if (window.flowUtils) window.flowUtils.foldHintsIntoTips(this);
 			});
+
+			// Group properties panel: its name and an Open button (flowGroups.js).
+			if (window.flowGroups) {
+				div.appendChild(window.flowGroups.createPanel());
+			}
 
 			// Gateway properties panel (same template as State). #Ingress and
 			// #Egress remain for legacy saved-XML diagrams.
@@ -138,6 +147,15 @@
 			$('#Transition').load('./transition.html #transition-view', function() {
 				if (window.flowUtils) window.flowUtils.foldHintsIntoTips(this);
 			});
+
+			// The dot and line for requests an application sends itself: drawn
+			// only, nothing to edit, so the panel says what it is.
+			var start = document.createElement('div');
+			start.id = 'StartEdge';
+			start.className = 'task';
+			start.style.display = 'none';
+			start.innerHTML = '<p class="state-hint" id="start-note"></p>';
+			div.appendChild(start);
 
 			// Global config panel (FlowModel root)
 			var config = document.createElement('div');
@@ -194,10 +212,25 @@
 
 				var selectedCell = this.graph.getSelectionCell();
 				window.flowGraph = this.graph;
+				// A stand-in on a group page edits what it stands for.
+				if (window.flowGroups) {
+					selectedCell = window.flowGroups.realOf(selectedCell);
+				}
 
 				if (selectedCell != null && selectedCell.value != null) {
 					title = selectedCell.value.tagName;
 					window.flowSelectedCell = selectedCell;
+					// The dot and its line share one note, keyed by the line.
+					if (title === 'Start' || title === 'StartEdge') {
+						var line = (title === 'StartEdge') ? selectedCell
+								: (selectedCell.edges || []).filter(function(e) { return e.source === selectedCell; })[0];
+						var app = (line && line.target) ? (line.target.getAttribute('label') || '') : '';
+						var sender = line ? String(line.getAttribute('label') || '').replace(/^sent by /, '') : '';
+						$('#start-note').text('Requests ' + (sender || 'an application') + ' sends itself start here, at ' +
+								(app || 'its box') + '. This line is a marker, not a routing arrow, so it has nothing to ' +
+								'edit and no plan. To name a plan, select an arrow labelled with a SIP method, such as INVITE.');
+						title = 'StartEdge';
+					}
 				} else {
 					// Nothing selected — show the global FlowModel config
 					var rootCell = this.graph.getModel().getCell('0');
@@ -205,7 +238,7 @@
 					title = 'FlowModel';
 				}
 
-				this.tasks.setTitle(title);
+				this.tasks.setTitle(title === 'StartEdge' ? 'Start point' : title);
 				$('#'+title).css('display','block');
 
 				// Selector fieldsets are rebuilt per selection, so their hints
