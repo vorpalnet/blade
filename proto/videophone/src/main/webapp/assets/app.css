@@ -414,6 +414,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .account summary { cursor: pointer; font-weight: 600; }
 .account p { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 .account-unverified { border-left: 4px solid #ffd479; padding-left: 10px; }
+.account-photo { display: flex; gap: 12px; align-items: center; }
+.account-photo img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 2px solid var(--line); }
+.photo-frame {
+	justify-self: center;
+	width: 240px;
+	height: 240px;
+	border-radius: 50%;
+	overflow: hidden;
+	border: 4px solid var(--text);
+	background: var(--panel);
+}
+.photo-frame video, .photo-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* The preview is a mirror, as people expect of their own face; the photo kept is as others see it. */
+.photo-frame video { transform: scaleX(-1); }
 .account-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
 .account-actions button:not(.linklike) {
 	padding: 8px 16px;

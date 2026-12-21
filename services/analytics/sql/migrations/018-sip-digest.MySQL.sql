@@ -1,0 +1,12 @@
+-- SIP digest for Vorpal Phone accounts: a SIP device (a softphone, a desk phone)
+-- signs in as HANDLE with the account's own password. The container checks the
+-- digest against the security realm's DBMS Digest Identity Asserter, which reads
+-- SIP_HA1_MD5 (PasswordEncryptionType PRECALCULATEDHASH). Each column is an HA1,
+-- H(handle:realm:password) in lower-case hex: MD5 for RFC 3261 digest, SHA-256 for
+-- RFC 8760. blade-phone writes them whenever it hashes a password (sign-up, reset,
+-- change, and the first sign-in of an account made before them). Null means the
+-- account cannot register a SIP device. A changed handle or realm makes them stale
+-- until the password is set again.
+-- applied-if: column BLADE_PHONE_ACCOUNT.SIP_HA1_MD5
+-- applied-if: column BLADE_PHONE_ACCOUNT.SIP_HA1_SHA256
+ALTER TABLE BLADE_PHONE_ACCOUNT ADD COLUMN SIP_HA1_MD5 VARCHAR(32) NULL, ADD COLUMN SIP_HA1_SHA256 VARCHAR(64) NULL;

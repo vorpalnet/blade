@@ -24,6 +24,10 @@ final class Accounts {
 		String handle;
 		String displayName;
 		String passwordHash;
+		/// The account's MD5 digest HA1, null when none was made yet (an account older than SIP digest).
+		String sipHa1Md5;
+		/// Whether the person has taken a photo ([#photo]); the bytes are read only when drawn.
+		boolean hasPhoto;
 		Timestamp verified;
 		int failedLogins;
 		Timestamp lockedUntil;
@@ -49,7 +53,8 @@ final class Accounts {
 		}
 	}
 
-	private static final String COLUMNS = "ID, EMAIL, HANDLE, DISPLAY_NAME, PASSWORD_HASH, VERIFIED, FAILED_LOGINS, LOCKED_UNTIL, STATE";
+	private static final String COLUMNS = "ID, EMAIL, HANDLE, DISPLAY_NAME, PASSWORD_HASH, VERIFIED, FAILED_LOGINS, LOCKED_UNTIL, STATE, SIP_HA1_MD5,"
+			+ " CASE WHEN PHOTO IS NULL THEN 0 ELSE 1 END";
 
 	private final DataSource ds;
 
@@ -72,7 +77,7 @@ final class Accounts {
 	}
 
 	/// A new account; `Taken` names the column ("email" or "name") someone already has.
-	Account create(String email, String handle, String displayName, String passwordHash) throws SQLException, Taken {
+	Account create(String email, String handle, String displayName, Passwords.Hashes hashes) throws SQLException, Taken {
 		if (byEmail(email) != null) {
 			throw new Taken("email");
 		}
@@ -84,17 +89,20 @@ final class Accounts {
 		a.email = email;
 		a.handle = handle;
 		a.displayName = displayName;
-		a.passwordHash = passwordHash;
+		a.passwordHash = hashes.pbkdf2();
+		a.sipHa1Md5 = hashes.sipHa1Md5();
 		a.state = "ACTIVE";
 		try (Connection c = ds.getConnection();
 				PreparedStatement ps = c.prepareStatement("INSERT INTO BLADE_PHONE_ACCOUNT (ID, EMAIL, HANDLE, DISPLAY_NAME,"
-						+ " PASSWORD_HASH, CREATED, FAILED_LOGINS, STATE) VALUES (?, ?, ?, ?, ?, ?, 0, 'ACTIVE')")) {
+						+ " PASSWORD_HASH, SIP_HA1_MD5, SIP_HA1_SHA256, CREATED, FAILED_LOGINS, STATE) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'ACTIVE')")) {
 			ps.setString(1, a.id);
 			ps.setString(2, email);
 			ps.setString(3, handle);
 			ps.setString(4, displayName);
-			ps.setString(5, passwordHash);
-			ps.setTimestamp(6, now());
+			ps.setString(5, hashes.pbkdf2());
+			ps.setString(6, hashes.sipHa1Md5());
+			ps.setString(7, hashes.sipHa1Sha256());
+			ps.setTimestamp(8, now());
 			ps.executeUpdate();
 		} catch (java.sql.SQLIntegrityConstraintViolationException e) {
 			// Two people registering the same email or name at once: the unique index decides.
@@ -121,13 +129,36 @@ final class Accounts {
 		}
 	}
 
-	void setPassword(String accountId, String passwordHash) throws SQLException {
-		update("UPDATE BLADE_PHONE_ACCOUNT SET PASSWORD_HASH = ?, FAILED_LOGINS = 0, LOCKED_UNTIL = NULL WHERE ID = ?",
-				passwordHash, accountId);
+	/// A new password, every hash of it at once, so the SIP digest columns never disagree with the
+	/// password the person signs in with.
+	void setPassword(String accountId, Passwords.Hashes hashes) throws SQLException {
+		update("UPDATE BLADE_PHONE_ACCOUNT SET PASSWORD_HASH = ?, SIP_HA1_MD5 = ?, SIP_HA1_SHA256 = ?,"
+				+ " FAILED_LOGINS = 0, LOCKED_UNTIL = NULL WHERE ID = ?",
+				hashes.pbkdf2(), hashes.sipHa1Md5(), hashes.sipHa1Sha256(), accountId);
 	}
 
 	void setVerified(String accountId) throws SQLException {
 		update("UPDATE BLADE_PHONE_ACCOUNT SET VERIFIED = ? WHERE ID = ? AND VERIFIED IS NULL", now(), accountId);
+	}
+
+	/// The account's photo, a JPEG, or null when it has none (migration 019).
+	byte[] photo(String accountId) throws SQLException {
+		try (Connection c = ds.getConnection();
+				PreparedStatement ps = c.prepareStatement("SELECT PHOTO FROM BLADE_PHONE_ACCOUNT WHERE ID = ?")) {
+			ps.setString(1, accountId);
+			try (ResultSet rs = ps.executeQuery()) {
+				return rs.next() ? rs.getBytes(1) : null;
+			}
+		}
+	}
+
+	void setPhoto(String accountId, byte[] jpeg) throws SQLException {
+		try (Connection c = ds.getConnection();
+				PreparedStatement ps = c.prepareStatement("UPDATE BLADE_PHONE_ACCOUNT SET PHOTO = ? WHERE ID = ?")) {
+			ps.setBytes(1, jpeg);
+			ps.setString(2, accountId);
+			ps.executeUpdate();
+		}
 	}
 
 	// ---- sessions (the browser's cookie) -------------------------------------------------------
@@ -284,6 +315,8 @@ final class Accounts {
 				a.failedLogins = rs.getInt(7);
 				a.lockedUntil = rs.getTimestamp(8);
 				a.state = rs.getString(9);
+				a.sipHa1Md5 = rs.getString(10);
+				a.hasPhoto = rs.getInt(11) == 1;
 				return a;
 			}
 		}

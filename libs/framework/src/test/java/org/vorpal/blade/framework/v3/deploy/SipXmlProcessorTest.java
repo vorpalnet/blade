@@ -91,6 +91,41 @@ class SipXmlProcessorTest {
 		assertTrue(diagnostics.toString().contains("concurrencyMode"), diagnostics.toString());
 	}
 
+	/// With the container's annotation scan off, security the file leaves out is not enforced.
+	@Test
+	void digestLoginAndMethodConstraintsAreWritten() throws Exception {
+		String xml = compile("p.App", "package p;\n" //
+				+ "import javax.servlet.sip.annotation.security.*;\n"
+				+ "@javax.servlet.sip.annotation.SipApplication(loginConfig = @SipLogin(authMethod = \"DIGEST\", realmName = \"myrealm\"))\n"
+				+ "@javax.servlet.sip.annotation.SipServlet\n" //
+				+ "@SipSecurity(sipMethodConstraints = {\n"
+				+ "  @SipMethodConstraint(value = \"REGISTER\", rolesAllowed = \"caller\"),\n"
+				+ "  @SipMethodConstraint(value = \"INVITE\", proxyAuthentication = true, rolesAllowed = \"caller\"),\n"
+				+ "  @SipMethodConstraint(value = \"MESSAGE\", emptyRoleSemantic = SipSecurity.EmptyRoleSemantic.DENY) })\n"
+				+ "public class App {}\n", new StringWriter());
+		String compact = xml.replaceAll("\\s+", "");
+		assertTrue(compact.contains("<login-config><auth-method>DIGEST</auth-method><realm-name>myrealm</realm-name></login-config>"), xml);
+		assertTrue(compact.contains("<resource-collection><resource-name>AppREGISTER</resource-name><servlet-name>App</servlet-name>"
+				+ "<sip-method>REGISTER</sip-method></resource-collection><auth-constraint><javaee:role-name>caller</javaee:role-name>"
+				+ "</auth-constraint></security-constraint>"), xml);
+		assertTrue(compact.contains("<sip-method>INVITE</sip-method></resource-collection><proxy-authentication/><auth-constraint>"), xml);
+		assertTrue(compact.contains("<sip-method>MESSAGE</sip-method></resource-collection><auth-constraint/></security-constraint>"), xml);
+		assertTrue(compact.contains("<security-role><javaee:role-name>caller</javaee:role-name></security-role>"), xml);
+		assertFalse(compact.contains("<security-constraint><resource-collection><resource-name>App</resource-name>"), xml);
+	}
+
+	@Test
+	void anIdentityAssertionLoginFailsTheCompile() throws Exception {
+		StringWriter diagnostics = new StringWriter();
+		String xml = compile("p.App", "package p;\n" //
+				+ "import javax.servlet.sip.annotation.security.*;\n"
+				+ "@javax.servlet.sip.annotation.SipApplication(loginConfig = @SipLogin(identityAssertion = SipLogin.IdentityAssertion.P_ASSERTED_IDENTITY))\n"
+				+ "@javax.servlet.sip.annotation.SipServlet\n" //
+				+ "public class App {}\n", diagnostics);
+		assertTrue(xml == null, xml);
+		assertTrue(diagnostics.toString().contains("identityAssertion"), diagnostics.toString());
+	}
+
 	@Test
 	void noSipServletNoFile() throws Exception {
 		String xml = compile("p.Plain", "package p;\npublic class Plain {}\n", new StringWriter());

@@ -10,7 +10,7 @@ import java.util.Map;
 /// `stateInfo` (the `Serializable` round-tripped on every hop of an initial
 /// request's routing chain, and replicated across the cluster).
 ///
-/// Holds the small state that rides the JSR-289 `stateInfo`:
+/// Holds what rides the JSR-289 `stateInfo`:
 /// - [#context] — the accumulating bag of values the states' selectors have
 ///   extracted so far. Because it rides the `stateInfo`, values captured in an
 ///   early state remain available to conditions and `${}` route templates in
@@ -19,19 +19,18 @@ import java.util.Map;
 ///   (not re-derived from the SIP session's application name) so the engine can
 ///   resume at the exact state — which lets two states share one application
 ///   (same `app`, different ids) and still be told apart on the next hop.
+/// - [#config] — the configuration this call routes on. Bound on the call's
+///   first hop and carried with the `stateInfo`, so every later hop, on this
+///   engine or another, routes on the same rules even if the config is
+///   edited meanwhile. A saved edit reaches new calls only.
 ///
-/// [#config] is **transient on purpose**: `stateInfo` is serialized into a SIP
-/// Route URI on a ROUTE_BACK round-trip (the container BASE64-encodes it into
-/// the route it pushes back to itself), so carrying the whole configuration
-/// would bloat that header on every route-back call. The App Router re-binds the
-/// current configuration on each invocation via [#bindConfig] (see
-/// `AppRouter.getNextApplication`). Trade-off: a config reload mid-call now
-/// applies to that call's later hops rather than being pinned — acceptable, and
-/// what keeps the wire form tiny.
+/// Cost: a ROUTE_BACK transition BASE64s the `stateInfo`, config included,
+/// into the Route header it pushes, so a route-back call carries the whole
+/// config on the wire.
 public class RoutingState implements Serializable {
 	private static final long serialVersionUID = 2L;
 
-	private transient AppRouterConfiguration config;
+	private AppRouterConfiguration config;
 	private final HashMap<String, String> context;
 	private String currentStateId;
 
@@ -40,14 +39,14 @@ public class RoutingState implements Serializable {
 		this.context = new HashMap<>();
 	}
 
-	/// The active configuration for this invocation. Null after deserialization
-	/// (the field is transient) until the App Router calls [#bindConfig].
+	/// The configuration this call routes on. Null only before the first hop
+	/// binds it (or in a `stateInfo` from an FSMAR that did not carry it).
 	public AppRouterConfiguration getConfig() {
 		return config;
 	}
 
-	/// (Re)binds the live configuration after construction or deserialization.
-	/// The config is never carried in `stateInfo` — see the class note.
+	/// Binds the configuration this call routes on; called once, on the first
+	/// hop.
 	public void bindConfig(AppRouterConfiguration config) {
 		this.config = config;
 	}

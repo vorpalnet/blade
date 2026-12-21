@@ -1525,7 +1525,13 @@ async function makeLink() {
  * (`&cam=off&rec=1&cc=es&alice=1`): the page that opens it starts the call that way. This phone keeps
  * them with the link too, to turn on its own captions when the call comes.
  */
-$('btn-link').addEventListener('click', () => {
+$('btn-link').addEventListener('click', async () => {
+  // The link's card shows the sender's face, so an account without one takes it first.
+  if (accountMode && !session.account?.photo) {
+    const saved = await takePhoto();
+    show('home');
+    if (!saved) return;
+  }
   if (!readyLink) makeLink();
   $('link-choices').replaceChildren(...(features?.linkChoices?.('sender') || []).map((c) => choiceField(c)));
   $('link-cam').value = '';
@@ -1862,7 +1868,7 @@ $('btn-install-later').addEventListener('click', () => {
 /** Show one of the account forms, with `problem` in its error line. */
 function showAuth(id, problem) {
   show('start');
-  for (const f of ['setup-form', 'signin-form', 'register-form', 'forgot-form', 'reset-form', 'link-form']) $(f).hidden = f !== id;
+  for (const f of ['setup-form', 'signin-form', 'register-form', 'photo-form', 'forgot-form', 'reset-form', 'link-form']) $(f).hidden = f !== id;
   const err = $(id).querySelector('[data-error]');
   if (err) { err.textContent = problem || ''; err.hidden = !problem; }
   const first = $(id).querySelector('input');
@@ -1871,16 +1877,6 @@ function showAuth(id, problem) {
 
 for (const b of document.querySelectorAll('[data-show]')) {
   b.addEventListener('click', () => showAuth(b.dataset.show, ''));
-}
-
-/** Ask for the camera and microphone at a tap, rather than in the middle of the first call. */
-async function askForCamera() {
-  try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-    for (const t of s.getTracks()) t.stop();
-  } catch (e) {
-    log('permission', e.message);
-  }
 }
 
 /**
@@ -1929,8 +1925,7 @@ function signIn(problem) {
         password: $('register-password').value,
       });
       $('register-password').value = '';
-      await askForCamera();
-      done(data);
+      done((await takePhoto()) || data);
       if (!data.account.verified && session.mail) notice(`We mailed a link to ${data.account.email}. Open it to confirm the address.`);
     });
     handle('forgot-form', async () => {
@@ -1948,6 +1943,109 @@ $('register-handle').addEventListener('input', () => {
   $('register-address').textContent = /^[a-z0-9][a-z0-9._-]{1,31}$/.test(n) ? `People call you at ${n}@${session?.domain || ''}` : '';
 });
 
+/**
+ * The account's photo, for the card a messaging app shows of each call link: a snapshot from the
+ * front camera, or one chosen from the phone's photos, cropped square here and redrawn by the server.
+ * Opening the camera also asks for the microphone, so a new account answers its first call without
+ * a prompt. Resolves with the server's answer (`{ account }`) once saved, or null on Not now.
+ */
+function takePhoto() {
+  showAuth('photo-form', '');
+  const live = $('photo-live');
+  const still = $('photo-still');
+  const take = $('btn-photo-take');
+  let stream = null;
+  let shot = null;    // the picture waiting for Use it, as a data: URL
+  const problem = (text) => {
+    const line = $('photo-form').querySelector('[data-error]');
+    line.textContent = text || '';
+    line.hidden = !text;
+  };
+  const showLive = async () => {
+    shot = null;
+    still.hidden = true;
+    live.hidden = false;
+    $('btn-photo-retake').hidden = true;
+    take.textContent = 'Take it';
+    problem('');
+    if (!stream) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 720 } } });
+        for (const t of stream.getAudioTracks()) t.stop();
+        live.srcObject = stream;
+      } catch (e) {
+        log('photo camera', e.message);
+        problem('No camera here. Choose one from your photos.');
+      }
+    }
+  };
+  // The centred square of `source`, 512 px, as a JPEG.
+  const square = (source, w, h) => {
+    const side = Math.min(w, h);
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    c.getContext('2d').drawImage(source, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 512, 512);
+    return c.toDataURL('image/jpeg', 0.9);
+  };
+  const hold = (url) => {
+    shot = url;
+    still.src = url;
+    still.hidden = false;
+    live.hidden = true;
+    $('btn-photo-retake').hidden = false;
+    take.textContent = 'Use it';
+    problem('');
+  };
+  showLive();
+  return new Promise((resolve) => {
+    const finish = (result) => {
+      for (const t of stream?.getTracks() || []) t.stop();
+      live.srcObject = null;
+      $('photo-form').onsubmit = null;
+      $('photo-form').hidden = true;
+      resolve(result);
+    };
+    $('btn-photo-retake').onclick = showLive;
+    $('btn-photo-skip').onclick = () => finish(null);
+    $('btn-photo-choose').onclick = () => $('photo-file').click();
+    $('photo-file').onchange = async () => {
+      const file = $('photo-file').files[0];
+      $('photo-file').value = '';
+      if (!file) return;
+      try {
+        const bitmap = await createImageBitmap(file);
+        hold(square(bitmap, bitmap.width, bitmap.height));
+      } catch (e) {
+        problem('That picture did not open. Try another.');
+      }
+    };
+    $('photo-form').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!shot) {
+        if (!live.videoWidth) return;
+        hold(square(live, live.videoWidth, live.videoHeight));
+        return;
+      }
+      take.disabled = true;
+      try {
+        const data = await accountPost('photo', { photo: shot });
+        setAccount(data.account);
+        finish(data);
+      } catch (err) {
+        problem(err.message);
+      } finally {
+        take.disabled = false;
+      }
+    };
+  });
+}
+
+$('btn-photo').addEventListener('click', async () => {
+  if (call || ringing) return;
+  await takePhoto();
+  show('home');
+});
+
 /** The signed-in account: the name it is called at, and the Account panel. */
 function setAccount(acct) {
   session.account = acct;
@@ -1959,6 +2057,9 @@ function setAccount(acct) {
   $('btn-change').hidden = true;
   $('account-who').textContent = `Signed in as ${acct.email}.`;
   $('account-unverified').hidden = acct.verified || !session.mail;
+  $('account-photo').hidden = !acct.photo;
+  if (acct.photo) $('account-photo').src = `${PHONE_API}/account/photo?v=${Date.now()}`;
+  $('btn-photo').textContent = acct.photo ? 'Change the photo' : 'Take a photo';
 }
 
 async function signOut(everywhere) {

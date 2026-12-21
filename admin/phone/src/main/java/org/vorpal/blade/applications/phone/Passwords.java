@@ -52,6 +52,28 @@ final class Passwords {
 		return MessageDigest.isEqual(expected, derive(password, b64.decode(p[2]), iterations));
 	}
 
+	/// Everything stored for one password: the PBKDF2 hash this application checks, and the SIP
+	/// digest HA1s the container checks when a device registers or calls as the account.
+	record Hashes(String pbkdf2, String sipHa1Md5, String sipHa1Sha256) {
+	}
+
+	/// Every hash of `password` for the account `handle`, with `realm` the SIP digest realm (the realm's
+	/// DBMS Digest Identity Asserter's DigestRealmName; a change to either makes the HA1s stale).
+	static Hashes hashes(String handle, String realm, String password) {
+		return new Hashes(hash(password), ha1("MD5", handle, realm, password), ha1("SHA-256", handle, realm, password));
+	}
+
+	/// The digest HA1, `H(user:realm:password)` in lower-case hex (RFC 3261 for MD5, RFC 8760 for SHA-256).
+	static String ha1(String algorithm, String user, String realm, String password) {
+		try {
+			byte[] d = MessageDigest.getInstance(algorithm)
+					.digest((user + ":" + realm + ":" + password).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return java.util.HexFormat.of().formatHex(d);
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
 	/// Whether `stored` was made with less work than today's: store a new hash at the next sign-in.
 	static boolean stale(String stored) {
 		String[] p = (stored == null) ? new String[0] : stored.split("\\$");

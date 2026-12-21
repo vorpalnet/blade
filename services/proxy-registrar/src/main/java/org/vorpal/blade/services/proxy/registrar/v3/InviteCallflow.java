@@ -10,6 +10,7 @@ import javax.servlet.ServletException;
 import javax.servlet.sip.SipApplicationSession;
 import javax.servlet.sip.SipServletRequest;
 import javax.servlet.sip.SipServletResponse;
+import javax.servlet.sip.SipURI;
 import javax.servlet.sip.URI;
 import javax.servlet.sip.ar.SipApplicationRoutingDirective;
 
@@ -40,7 +41,8 @@ public class InviteCallflow extends Callflow implements Serializable {
 		Settings settings = PRServlet.settingsManager.getCurrent();
 		List<URI> contacts = liveContacts(accountName, aliceRequest);
 
-		if (contacts.isEmpty() && Boolean.TRUE.equals(settings.getProxyOnUnregistered())) {
+		if (contacts.isEmpty() && (Boolean.TRUE.equals(settings.getProxyOnUnregistered())
+				|| forwards(settings.getForwardUnregistered(), aliceRequest.getRequestURI()))) {
 			contacts = new LinkedList<>();
 			contacts.add(aliceRequest.getRequestURI());
 		}
@@ -63,6 +65,16 @@ public class InviteCallflow extends Callflow implements Serializable {
 		}
 
 		fork(aliceRequest, contacts, settings);
+	}
+
+	/// True when `pattern` (the `forwardUnregistered` setting) is set and matches the whole user part of
+	/// the called URI. A URI with no user part never matches.
+	static boolean forwards(String pattern, URI called) {
+		if (pattern == null || pattern.isBlank() || !(called instanceof SipURI)) {
+			return false;
+		}
+		String user = ((SipURI) called).getUser();
+		return user != null && user.matches(pattern);
 	}
 
 	/// The account's callable contacts: the live ones, not its push bindings.

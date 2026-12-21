@@ -22,7 +22,7 @@
 	</modules>
 
 	<properties>
-		<revision>3.1.0</revision>
+		<revision>3.1.1</revision>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<!-- No blade.java.version default: the bytecode target follows the installed
 		     OCCAS. build.sh reads it from build-profiles/platforms/occas-<ver>.conf

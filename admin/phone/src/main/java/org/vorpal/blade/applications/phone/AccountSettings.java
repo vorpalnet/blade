@@ -20,6 +20,7 @@ public class AccountSettings implements Serializable {
 	private boolean requireVerifiedEmail = false;
 	private int loginAttempts = 5;
 	private int lockMinutes = 15;
+	private int addressLimit = Throttle.LIMIT;
 	private List<String> reservedHandles = new ArrayList<>(Arrays.asList(
 			"admin.*", "root", "postmaster", "abuse", "security", "support", "help", "info", "no-?reply",
 			"operator", "emergency", "911", "voicemail", "mailbox", "room.*", "meet.*", "player", "agent.*",
@@ -33,6 +34,7 @@ public class AccountSettings implements Serializable {
 	private String smtpUser;
 	private String smtpPassword;
 	private String mailFrom;
+	private String digestRealm;
 
 	@JsonPropertyDescription("Sign in with an email address and a password. Off by default: the phones then take only guests (allowGuests) or the container's own sign-in.")
 	public boolean isEnabled() {
@@ -41,6 +43,15 @@ public class AccountSettings implements Serializable {
 
 	public void setEnabled(boolean enabled) {
 		this.enabled = enabled;
+	}
+
+	@JsonPropertyDescription("The SIP digest realm a device answers to when it registers or calls as an account (a softphone signs in with its handle and the account's password). It must equal the DigestRealmName of the security realm's DBMS Digest Identity Asserter: every password is hashed with it, so a change makes every account's SIP sign-in stale until its password is set again. Blank means aorDomain.")
+	public String getDigestRealm() {
+		return digestRealm;
+	}
+
+	public void setDigestRealm(String digestRealm) {
+		this.digestRealm = digestRealm;
 	}
 
 	@JsonPropertyDescription("The data source holding the accounts (tables BLADE_PHONE_*, made by upgrade.sh). The analytics database by default; it must be targeted at the AdminServer.")
@@ -104,6 +115,15 @@ public class AccountSettings implements Serializable {
 
 	public void setLockMinutes(int lockMinutes) {
 		this.lockMinutes = lockMinutes;
+	}
+
+	@JsonPropertyDescription("Tries at signing in, signing up, resetting a password or making a call link from one network address in ten minutes, across every account; 0 turns the limit off. Many people behind one office or VPN address share it, so a busy office reaches it; the per-account lock (loginAttempts) still stops guessing one person's password.")
+	public int getAddressLimit() {
+		return addressLimit;
+	}
+
+	public void setAddressLimit(int addressLimit) {
+		this.addressLimit = addressLimit;
 	}
 
 	@JsonPropertyDescription("Names no one may register (regular expressions, matching the whole name): the ones the App Router sends to an application (room..., meet..., player), mail role names, and numbers. Taking one would take that application's calls.")

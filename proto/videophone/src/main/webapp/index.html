@@ -99,6 +99,10 @@
 			This address is not confirmed yet.
 			<button type="button" id="btn-resend" class="linklike">Mail the link again</button>
 		</p>
+		<p class="account-photo">
+			<img id="account-photo" alt="Your photo" hidden>
+			<button type="button" id="btn-photo" class="linklike">Take a photo</button>
+		</p>
 		<p class="account-actions">
 			<button type="button" id="btn-signout">Sign out</button>
 			<button type="button" id="btn-signout-all" class="linklike">Sign out on every device</button>
@@ -169,6 +173,26 @@
 		<button type="submit" class="start-go">Create account</button>
 		<p class="setup-note">Your phone will ask to use the camera and microphone.</p>
 		<p class="auth-links"><button type="button" class="linklike" data-show="signin-form">I have an account</button></p>
+	</form>
+
+	<!-- The account's face, for the card a messaging app shows of each call link. After sign-up, and
+	     before the first link of an account that has none. -->
+	<form class="start-card" id="photo-form" hidden>
+		<h1>Your photo</h1>
+		<p>It goes on the links you text, so people see who is calling before they tap.</p>
+		<div class="photo-frame">
+			<video id="photo-live" playsinline muted autoplay></video>
+			<img id="photo-still" alt="Your photo" hidden>
+		</div>
+		<p class="setup-error" data-error hidden role="alert"></p>
+		<button type="submit" id="btn-photo-take" class="start-go">Take it</button>
+		<p class="auth-links">
+			<button type="button" id="btn-photo-retake" class="linklike" hidden>Retake</button>
+			<button type="button" id="btn-photo-choose" class="linklike">Choose from photos</button> ·
+			<button type="button" id="btn-photo-skip" class="linklike">Not now</button>
+		</p>
+		<input type="file" id="photo-file" accept="image/*" hidden>
+		<p class="setup-note">Anyone who sees a link you send sees this photo.</p>
 	</form>
 
 	<form class="start-card" id="forgot-form" hidden>

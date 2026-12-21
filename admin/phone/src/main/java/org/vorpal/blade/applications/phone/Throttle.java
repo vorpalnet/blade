@@ -19,8 +19,12 @@ final class Throttle {
 	private Throttle() {
 	}
 
-	/// Count a try from `address`; false when it is over the limit.
-	static boolean allow(String address) {
+	/// Count a try from `address`; false when it is over `limit` tries in [#WINDOW_MS]. A limit of
+	/// zero or less allows everything (`AccountSettings.addressLimit`).
+	static boolean allow(String address, int limit) {
+		if (limit <= 0) {
+			return true;
+		}
 		long now = System.currentTimeMillis();
 		if (TRIES.size() > 10_000) {
 			TRIES.entrySet().removeIf((e) -> now - e.getValue()[0] > WINDOW_MS);
@@ -32,6 +36,6 @@ final class Throttle {
 			v[1]++;
 			return v;
 		});
-		return w[1] <= LIMIT;
+		return w[1] <= limit;
 	}
 }

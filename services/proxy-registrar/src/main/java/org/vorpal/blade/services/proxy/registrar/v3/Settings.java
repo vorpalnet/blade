@@ -34,6 +34,7 @@ public class Settings extends Configuration implements Serializable {
 	private String allowHeader;
 
 	private Boolean proxyOnUnregistered;
+	private String forwardUnregistered;
 
 	private Integer timeout;
 	private Integer pushWaitSeconds;
@@ -58,6 +59,15 @@ public class Settings extends Configuration implements Serializable {
 
 	public void setProxyOnUnregistered(Boolean proxyOnUnregistered) {
 		this.proxyOnUnregistered = proxyOnUnregistered;
+	}
+
+	@JsonPropertyDescription("A regular expression over the user part of the called request URI, such as +13145550100. A call to an unregistered account that matches is forwarded to its request URI instead of answered 404, so the App Router can send it on, to the PSTN gateway for example. Narrower than proxyOnUnregistered, and the pattern is the list of places a device may call: put the allowed numbers in it, not a catch-all. Blank forwards nothing.")
+	public String getForwardUnregistered() {
+		return forwardUnregistered;
+	}
+
+	public void setForwardUnregistered(String forwardUnregistered) {
+		this.forwardUnregistered = forwardUnregistered;
 	}
 
 	@JsonPropertyDescription("Overall timeout in seconds for forked INVITE requests; outstanding requests are canceled and the caller receives a 408. Unset means no timer.")

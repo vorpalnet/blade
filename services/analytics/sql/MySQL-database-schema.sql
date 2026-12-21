@@ -383,7 +383,7 @@ CREATE TABLE BLADE_MISHEARD_DISMISSAL (
 );
 
 -- ─────────────────────────────────────────────────────────────────────────
--- Vorpal Phone accounts (admin/phone); see migration 017
+-- Vorpal Phone accounts (admin/phone); see migrations 017, 018 (SIP digest) and 019 (photo)
 -- ─────────────────────────────────────────────────────────────────────────
 CREATE TABLE BLADE_PHONE_ACCOUNT (
    ID            VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -391,6 +391,9 @@ CREATE TABLE BLADE_PHONE_ACCOUNT (
    HANDLE        VARCHAR(32) NOT NULL,
    DISPLAY_NAME  VARCHAR(64),
    PASSWORD_HASH VARCHAR(200) NOT NULL,
+   SIP_HA1_MD5   VARCHAR(32),
+   SIP_HA1_SHA256 VARCHAR(64),
+   PHOTO         MEDIUMBLOB,
    VERIFIED      DATETIME(3),
    CREATED       DATETIME(3) NOT NULL,
    FAILED_LOGINS INT NOT NULL DEFAULT 0,
@@ -417,6 +420,7 @@ CREATE TABLE BLADE_PHONE_EMAIL_TOKEN (
    USED          DATETIME(3)
 );
 CREATE INDEX BLADE_PHONE_EMAIL_TOKEN_ACCOUNT ON BLADE_PHONE_EMAIL_TOKEN (ACCOUNT_ID);
+
 
 
 -- ─────────────────────────────────────────────────────────────────────────

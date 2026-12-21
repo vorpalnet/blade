@@ -6,9 +6,12 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +37,7 @@ import javax.ws.rs.core.UriInfo;
 /// Messages (and WhatsApp, Slack, Android's RCS) fetch a link once, on the sender's phone, with no
 /// cookies and no script, and send the card they make to the recipient. So the card can say only
 /// what this server writes into the HTML for that URL: the title (`Conference with Jeff`), and a
-/// picture drawn for the link's choices ([#draw]). A person's browser runs the page's one line of script
+/// picture drawn for the link's choices and the sender's face ([#draw]). A person's browser runs the page's one line of script
 /// and lands on the Vorpal Phone page with the link's `call=` and choices, as the link used to name it
 /// directly.
 ///
@@ -61,7 +64,7 @@ public class LinkPage {
 	@Path("{token}")
 	@Produces("text/html; charset=utf-8")
 	public Response page(@PathParam("token") String token) {
-		String who = owner(token);
+		String who = name(owner(token));
 		MultivaluedMap<String, String> q = uri.getQueryParameters();
 		String title = (who == null) ? "Vorpal Phone" : title(who);
 		String query = query(q);
@@ -93,15 +96,16 @@ public class LinkPage {
 	}
 
 	/// The card's picture ([#draw]), on the icon's purple. Shapes and words carry the choices, never
-	/// colour alone.
+	/// colour alone. Each link has its own token, so a photo taken later never meets a card a
+	/// messaging app already holds: the day-long cache cannot show an old face on a new link.
 	@GET
 	@Path("{token}/card.png")
 	@Produces("image/png")
 	public Response card(@PathParam("token") String token) {
-		String who = owner(token);
-		List<String> extras = (who == null) ? List.of() : extras(uri.getQueryParameters());
+		Accounts.Account a = owner(token);
+		List<String> extras = (a == null) ? List.of() : extras(uri.getQueryParameters());
 		try {
-			BufferedImage img = draw(who != null, extras);
+			BufferedImage img = draw(a != null, extras, face(a));
 			ByteArrayOutputStream out = new ByteArrayOutputStream();
 			ImageIO.write(img, "png", out);
 			return Response.ok(out.toByteArray()).header("Cache-Control", "public, max-age=86400").build();
@@ -111,20 +115,38 @@ public class LinkPage {
 		}
 	}
 
-	/// The link's owner as people see them, or null when the link is unknown or expired.
-	private static String owner(String token) {
+	/// The link's owner, or null when the link is unknown or expired.
+	private static Accounts.Account owner(String token) {
 		AccountSettings cfg = PhoneStartupListener.current().getAccounts();
 		if (!cfg.isEnabled() || token == null || !token.matches("[A-Za-z0-9_-]{1,100}")) {
 			return null;
 		}
 		try {
-			Accounts.Account a = new Accounts(cfg.getDataSource()).linkOwner(token, AccountResource.LINK);
-			if (a == null) {
-				return null;
-			}
-			return (a.displayName == null || a.displayName.isBlank()) ? a.handle : a.displayName.trim();
+			return new Accounts(cfg.getDataSource()).linkOwner(token, AccountResource.LINK);
 		} catch (Exception e) {
 			log.log(Level.WARNING, "call link: could not read the link", e);
+			return null;
+		}
+	}
+
+	/// The owner as people see them, or null with no owner.
+	private static String name(Accounts.Account a) {
+		if (a == null) {
+			return null;
+		}
+		return (a.displayName == null || a.displayName.isBlank()) ? a.handle : a.displayName.trim();
+	}
+
+	/// The owner's photo, or null when they have none: the card then draws the camera.
+	private static BufferedImage face(Accounts.Account a) {
+		if (a == null || !a.hasPhoto) {
+			return null;
+		}
+		try {
+			byte[] jpeg = new Accounts(PhoneStartupListener.current().getAccounts().getDataSource()).photo(a.id);
+			return (jpeg == null) ? null : ImageIO.read(new ByteArrayInputStream(jpeg));
+		} catch (Exception e) {
+			log.log(Level.WARNING, "call link: could not read " + a.handle + "'s photo", e);
 			return null;
 		}
 	}
@@ -166,9 +188,10 @@ public class LinkPage {
 	}
 
 	/// The card's picture, 3 to 1, so Messages draws a short card. It leaves the title to the
-	/// card's own bar beneath it ("Conference with Jeff"): the icon's camera, a label for each
-	/// choice, and "Vorpal Phone · tap to join".
-	static BufferedImage draw(boolean live, List<String> extras) {
+	/// card's own bar beneath it ("Conference with Jeff"): the sender's face in a circle with the
+	/// icon's camera as a badge (or the camera alone, with no photo), a label for each choice, and
+	/// "Vorpal Phone · tap to join".
+	static BufferedImage draw(boolean live, List<String> extras, BufferedImage face) {
 		BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
 		Graphics2D g = img.createGraphics();
 		try {
@@ -178,24 +201,38 @@ public class LinkPage {
 			g.setColor(PURPLE);
 			g.fillRect(0, 0, W, H);
 
-			// The icon's camera (icon.svg's 512 grid), 200 px across, on the left.
-			g.setColor(Color.WHITE);
-			double s = 200.0 / 512, cx = 30, cy = (H - 200) / 2.0;
-			g.fill(new RoundRectangle2D.Double(cx + 120 * s, cy + 176 * s, 196 * s, 160 * s, 68 * s, 68 * s));
-			Path2D lens = new Path2D.Double();
-			lens.moveTo(cx + 332 * s, cy + 232 * s);
-			lens.lineTo(cx + 396 * s, cy + 192 * s);
-			lens.quadTo(cx + 408 * s, cy + 185 * s, cx + 408 * s, cy + 199 * s);
-			lens.lineTo(cx + 408 * s, cy + 313 * s);
-			lens.quadTo(cx + 408 * s, cy + 327 * s, cx + 396 * s, cy + 320 * s);
-			lens.lineTo(cx + 332 * s, cy + 280 * s);
-			lens.closePath();
-			g.fill(lens);
+			int x;
+			if (face == null) {
+				// The icon's camera, 200 px across, on the left.
+				g.setColor(Color.WHITE);
+				camera(g, 30, (H - 200) / 2.0, 200);
+				x = 260;
+			} else {
+				// The face, 300 px across in a white ring, and the camera on a white disc at its lower right.
+				int d = 300, fx = 40, fy = (H - d) / 2;
+				g.setColor(Color.WHITE);
+				g.fillOval(fx - 6, fy - 6, d + 12, d + 12);
+				Shape clip = g.getClip();
+				g.clip(new Ellipse2D.Double(fx, fy, d, d));
+				g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+				g.drawImage(face, fx, fy, d, d, null);
+				g.setClip(clip);
+				int b = 104, bx = fx + d - b + 8, by = fy + d - b + 8;
+				g.setColor(Color.WHITE);
+				g.fillOval(bx, by, b, b);
+				g.setColor(PURPLE);
+				camera(g, bx + 6, by + 4, b - 12);
+				g.setColor(Color.WHITE);
+				x = fx + d + 50;
+			}
 
-			int x = 260, right = W - 40;
+			int right = W - 40;
 			String footer = live ? "Vorpal Phone · tap to join" : "Vorpal Phone";
 			if (extras.isEmpty()) {
 				g.setFont(font(true, 58));
+				while (g.getFontMetrics().stringWidth(footer) > right - x && g.getFont().getSize() > 30) {
+					g.setFont(font(true, g.getFont().getSize() - 2));
+				}
 				FontMetrics fm = g.getFontMetrics();
 				g.drawString(footer, x, (H + fm.getAscent() - fm.getDescent()) / 2);
 				return img;
@@ -234,6 +271,21 @@ public class LinkPage {
 		} finally {
 			g.dispose();
 		}
+	}
+
+	/// The icon's camera (icon.svg's 512 grid), `size` px across from (`cx`, `cy`), in the current colour.
+	private static void camera(Graphics2D g, double cx, double cy, double size) {
+		double s = size / 512;
+		g.fill(new RoundRectangle2D.Double(cx + 120 * s, cy + 176 * s, 196 * s, 160 * s, 68 * s, 68 * s));
+		Path2D lens = new Path2D.Double();
+		lens.moveTo(cx + 332 * s, cy + 232 * s);
+		lens.lineTo(cx + 396 * s, cy + 192 * s);
+		lens.quadTo(cx + 408 * s, cy + 185 * s, cx + 408 * s, cy + 199 * s);
+		lens.lineTo(cx + 408 * s, cy + 313 * s);
+		lens.quadTo(cx + 408 * s, cy + 327 * s, cx + 396 * s, cy + 320 * s);
+		lens.lineTo(cx + 332 * s, cy + 280 * s);
+		lens.closePath();
+		g.fill(lens);
 	}
 
 	/// A small shape before a choice's word: a dot to record, a slashed circle for camera off, two

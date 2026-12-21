@@ -24,6 +24,12 @@ import javax.tools.Diagnostic.Kind;
 import javax.servlet.sip.annotation.SipApplication;
 import javax.servlet.sip.annotation.SipListener;
 import javax.servlet.sip.annotation.SipServlet;
+import javax.servlet.sip.annotation.security.SipConstraint;
+import javax.servlet.sip.annotation.security.SipLogin;
+import javax.servlet.sip.annotation.security.SipMethodConstraint;
+import javax.servlet.sip.annotation.security.SipSecurity;
+import javax.annotation.security.DeclareRoles;
+import java.util.LinkedHashSet;
 
 /// Writes an application's `sip.xml` at compile time from its `@SipApplication`,
 /// `@SipServlet` and `@SipListener` annotations.
@@ -39,6 +45,14 @@ import javax.servlet.sip.annotation.SipServlet;
 ///
 /// `@SipApplicationKey` has no `sip.xml` element; [ApplicationKey] covers it at
 /// run time.
+///
+/// Security goes in too, since with the scan off an annotation the file leaves out is
+/// silently not enforced: `@SipApplication(loginConfig)` becomes `<login-config>`, each
+/// servlet's `@SipSecurity` becomes one `<security-constraint>` per method constraint (plus one
+/// for the servlet-wide constraint when it is not the default), and every role those name or
+/// `@DeclareRoles` declares becomes a `<security-role>`. A `realmName` names a WebLogic security
+/// realm, not a digest realm, and the container refuses to deploy an application naming one the
+/// domain lacks; leave it out for the default realm.
 ///
 /// The parent POM's compiler runs this for every module (`<proc>full</proc>`)
 /// and passes `-Ablade.webinf`, the WAR plugin's staging `WEB-INF`; the file
@@ -98,12 +112,22 @@ public final class SipXmlProcessor extends AbstractProcessor {
 
 		String appName = "";
 		String mainServlet = "";
+		SipLogin login = null;
+		Set<String> roles = new LinkedHashSet<>();
 		if (application != null) {
 			SipApplication app = application.getAnnotation(SipApplication.class);
 			unsupported(application, app, "name", "displayName", "description", "distributable", "proxyTimeout",
-					"sessionTimeout", "mainServlet");
+					"sessionTimeout", "mainServlet", "loginConfig");
 			appName = app.name();
 			mainServlet = app.mainServlet();
+			if (!isDefault(app, "loginConfig")) {
+				login = app.loginConfig();
+				unsupported(application, login, "authMethod", "realmName");
+			}
+			DeclareRoles declared = application.getAnnotation(DeclareRoles.class);
+			if (declared != null) {
+				roles.addAll(List.of(declared.value()));
+			}
 			String displayName = app.displayName().isEmpty() ? appName : app.displayName();
 			if (!displayName.isEmpty()) {
 				element(xml, "javaee:display-name", displayName);
@@ -170,6 +194,45 @@ public final class SipXmlProcessor extends AbstractProcessor {
 			element(xml, "main-servlet", mainServlet);
 			xml.append("\t</servlet-selection>\n");
 		}
+
+		for (int i = 0; i < servlets.size(); i++) {
+			TypeElement servlet = servlets.get(i);
+			DeclareRoles declared = servlet.getAnnotation(DeclareRoles.class);
+			if (declared != null) {
+				roles.addAll(List.of(declared.value()));
+			}
+			SipSecurity security = servlet.getAnnotation(SipSecurity.class);
+			if (security == null) {
+				continue;
+			}
+			SipConstraint all = security.value();
+			if (!isDefault(security, "value")) {
+				constraint(xml, names.get(i), null, all.proxyAuthentication(), all.rolesAllowed(),
+						all.value() == SipSecurity.EmptyRoleSemantic.DENY,
+						all.transportGuarantee());
+				roles.addAll(List.of(all.rolesAllowed()));
+			}
+			for (SipMethodConstraint m : security.sipMethodConstraints()) {
+				constraint(xml, names.get(i), m.value(), m.proxyAuthentication(), m.rolesAllowed(),
+						m.emptyRoleSemantic() == SipSecurity.EmptyRoleSemantic.DENY,
+						m.transportGuarantee());
+				roles.addAll(List.of(m.rolesAllowed()));
+			}
+		}
+		if (login != null) {
+			xml.append("\t<login-config>\n\t");
+			element(xml, "auth-method", login.authMethod());
+			if (!login.realmName().isEmpty()) {
+				xml.append("\t");
+				element(xml, "realm-name", login.realmName());
+			}
+			xml.append("\t</login-config>\n");
+		}
+		for (String role : roles) {
+			xml.append("\t<security-role>\n\t");
+			element(xml, "javaee:role-name", role);
+			xml.append("\t</security-role>\n");
+		}
 		xml.append("</sip-app>\n");
 
 		String webinf = processingEnv.getOptions().get(OPTION);
@@ -185,6 +248,42 @@ public final class SipXmlProcessor extends AbstractProcessor {
 		} catch (IOException e) {
 			processingEnv.getMessager().printMessage(Kind.ERROR, "cannot write " + file + ": " + e);
 		}
+	}
+
+	/// One `<security-constraint>` over `servlet`, for `method` alone or for every method when it is
+	/// null. No roles and `deny` makes an empty `<auth-constraint>`, which refuses everyone; no roles
+	/// and not `deny` leaves it out, which admits everyone.
+	private static void constraint(StringBuilder xml, String servlet, String method, boolean proxy, String[] roles,
+			boolean deny, SipSecurity.TransportGuarantee transport) {
+		xml.append("\t<security-constraint>\n");
+		xml.append("\t\t<resource-collection>\n\t\t");
+		element(xml, "resource-name", servlet + (method == null ? "" : " " + method));
+		xml.append("\t\t");
+		element(xml, "servlet-name", servlet);
+		if (method != null) {
+			xml.append("\t\t");
+			element(xml, "sip-method", method);
+		}
+		xml.append("\t\t</resource-collection>\n");
+		if (proxy) {
+			xml.append("\t\t<proxy-authentication />\n");
+		}
+		if (roles.length > 0) {
+			xml.append("\t\t<auth-constraint>\n");
+			for (String role : roles) {
+				xml.append("\t\t");
+				element(xml, "javaee:role-name", role);
+			}
+			xml.append("\t\t</auth-constraint>\n");
+		} else if (deny) {
+			xml.append("\t\t<auth-constraint />\n");
+		}
+		if (transport == SipSecurity.TransportGuarantee.CONFIDENTIAL) {
+			xml.append("\t\t<user-data-constraint>\n\t\t");
+			element(xml, "javaee:transport-guarantee", "CONFIDENTIAL");
+			xml.append("\t\t</user-data-constraint>\n");
+		}
+		xml.append("\t</security-constraint>\n");
 	}
 
 	/// Fails the compile for any attribute set away from its default that is not

@@ -78,9 +78,17 @@ class AccountRulesTest {
 	void oneAddressGetsALimitedNumberOfTries() {
 		String address = "203.0.113." + System.nanoTime() % 200;
 		for (int i = 0; i < Throttle.LIMIT; i++) {
-			assertTrue(Throttle.allow(address));
+			assertTrue(Throttle.allow(address, Throttle.LIMIT));
 		}
-		assertFalse(Throttle.allow(address));
-		assertTrue(Throttle.allow(address + "1"), "another address is counted on its own");
+		assertFalse(Throttle.allow(address, Throttle.LIMIT));
+		assertTrue(Throttle.allow(address + "1", Throttle.LIMIT), "another address is counted on its own");
+	}
+
+	@Test
+	void aLimitOfZeroAllowsEveryTry() {
+		String address = "198.51.100." + System.nanoTime() % 200;
+		for (int i = 0; i < Throttle.LIMIT * 3; i++) {
+			assertTrue(Throttle.allow(address, 0));
+		}
 	}
 }

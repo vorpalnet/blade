@@ -8,6 +8,11 @@
 		<wls:specification-version>3.1.0</wls:specification-version>
 		<wls:exact-match>false</wls:exact-match>
 	</wls:library-ref>
+	<!-- Digest accounts in realm group sip-user may register and call (PRServlet). -->
+	<wls:security-role-assignment>
+		<wls:role-name>sip-user</wls:role-name>
+		<wls:principal-name>sip-user</wls:principal-name>
+	</wls:security-role-assignment>
 	<wls:session-descriptor>
 		<wls:url-rewriting-enabled>false</wls:url-rewriting-enabled>
 	</wls:session-descriptor>

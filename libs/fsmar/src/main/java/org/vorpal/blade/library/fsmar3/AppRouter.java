@@ -138,10 +138,9 @@ public class AppRouter implements SipApplicationRouter {
 			if (routingState == null) {
 				routingState = new RoutingState(null);
 			}
-			// The config is transient in RoutingState (kept off the wire so a
-			// ROUTE_BACK round-trip doesn't BASE64 the whole config into a Route
-			// URI). Bind the live snapshot on the fresh hop AND re-bind it on
-			// every continuation hop (where the field deserialized to null).
+			// The call's own copy of the config rides in RoutingState: bind the
+			// live config on the first hop only. Later hops keep the copy, so an
+			// edit never changes routing for a call already under way.
 			if (routingState.getConfig() == null) {
 				AppRouterConfiguration current = settingsManager.getCurrent();
 				if (current == null) {

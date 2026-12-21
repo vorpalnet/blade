@@ -72,6 +72,8 @@ in `brand/`, re-sync the inline copies** in `deck-template.html` and `tutorial-t
 | `.tag` `.tag.s` `.tag.m` | small labels; `<span class="dot"></span>` inside |
 | `pre` + `.k .s .n .p .c .b` | code and protocol, with syntax spans |
 | `figure` + `figcaption` | wrap diagrams and code that need a caption |
+| `.stats` + `.stat` (`.v` value, `.l` label) | a row of measured numbers |
+| `pre.ladder` | a SIP or signaling ladder in text; `.sg` / `.md` spans mark signaling and media lines, always named in words too |
 
 Diagrams are hand-authored inline `<svg>` with a `viewBox`, `role="img"` and an
 `aria-label` stating what the picture shows. Label every arrow with the actual message.

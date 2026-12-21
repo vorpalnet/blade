@@ -1,6 +1,14 @@
 package org.vorpal.blade.applications.phone;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +16,11 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.stream.ImageOutputStream;
 import javax.servlet.http.HttpServletRequest;
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
@@ -45,8 +58,9 @@ import org.vorpal.blade.framework.v3.security.JwtIssuer;
 /// ## Guessing
 ///
 /// `loginAttempts` wrong passwords in a row lock the account for `lockMinutes`, and one address
-/// gets [Throttle#LIMIT] tries at signing in, registering or resetting per ten minutes. A wrong
-/// email and a wrong password get the same answer, so the form does not say who has an account.
+/// gets `addressLimit` tries (default [Throttle#LIMIT], 0 for no limit) at signing in, registering
+/// or resetting per ten minutes. A wrong email and a wrong password get the same answer, so the
+/// form does not say who has an account.
 ///
 /// All paths are public in `web.xml`; with `accounts.enabled` off they answer that accounts are off.
 @Path("/account")
@@ -143,7 +157,7 @@ public class AccountResource {
 		try {
 			Accounts store = store(cfg);
 			Accounts.Account a = store.create(email, handle, displayName.isEmpty() ? handle : displayName,
-					Passwords.hash(password));
+					Passwords.hashes(handle, digestRealm(settings), password));
 			log.info("accounts: " + handle + " registered");
 			mailVerification(cfg, store, a);
 			return signedIn(settings, store, a);
@@ -188,8 +202,10 @@ public class AccountResource {
 				return error(Response.Status.UNAUTHORIZED, "That email and password do not match an account.");
 			}
 			store.succeeded(a);
-			if (Passwords.stale(a.passwordHash)) {
-				store.setPassword(a.id, Passwords.hash(password));
+			// The password is in hand only here: renew a hash made with less work, and give an account
+			// made before SIP digest its HA1s so its devices can register.
+			if (Passwords.stale(a.passwordHash) || a.sipHa1Md5 == null) {
+				store.setPassword(a.id, Passwords.hashes(a.handle, digestRealm(settings), password));
 			}
 			return signedIn(settings, store, a);
 		} catch (Exception e) {
@@ -329,6 +345,108 @@ public class AccountResource {
 		}
 	}
 
+	/// `{photo}`: the signed-in person's face, a JPEG or PNG as base64 (a `data:` URL is fine). The
+	/// page takes it at sign-up, or before the first call link, and the link's card shows it
+	/// ([LinkPage#draw]). It is stored as [#photo(byte[])] redraws it: a centred square, 256 px, so
+	/// what the camera wrote into the file (place, time, device) is not kept.
+	@POST
+	@Path("photo")
+	@Consumes(MediaType.APPLICATION_JSON)
+	@Produces(MediaType.APPLICATION_JSON)
+	public Response setPhoto(Map<String, String> req) {
+		Response refused = guard(true);
+		if (refused != null) {
+			return refused;
+		}
+		PhoneSettings settings = PhoneStartupListener.current();
+		String b64 = field(req, "photo");
+		b64 = b64.substring(b64.indexOf(',') + 1); // a data: URL's header, when there is one
+		byte[] jpeg;
+		try {
+			byte[] raw = Base64.getMimeDecoder().decode(b64);
+			jpeg = (raw.length > PHOTO_BYTES) ? null : photo(raw);
+		} catch (IllegalArgumentException | IOException e) {
+			jpeg = null;
+		}
+		if (jpeg == null) {
+			return error(Response.Status.BAD_REQUEST, "That is not a picture this server can read. Try another.");
+		}
+		try {
+			Accounts store = store(settings.getAccounts());
+			Accounts.Account a = store.bySession(cookie());
+			if (a == null) {
+				return error(Response.Status.UNAUTHORIZED, "Sign in first.");
+			}
+			store.setPhoto(a.id, jpeg);
+			a.hasPhoto = true;
+			log.info("accounts: " + a.handle + " set a photo, " + jpeg.length + " bytes");
+			return Response.ok(Map.of("account", view(a, settings))).header("Cache-Control", "no-store").build();
+		} catch (Exception e) {
+			log.log(Level.WARNING, "accounts: could not save a photo", e);
+			return error(Response.Status.SERVICE_UNAVAILABLE, "The account database is not answering.");
+		}
+	}
+
+	/// The signed-in person's own photo, for the page's Account panel. 404 when there is none.
+	@GET
+	@Path("photo")
+	@Produces("image/jpeg")
+	public Response photo() {
+		Response refused = guard(false);
+		if (refused != null) {
+			return refused;
+		}
+		try {
+			Accounts store = store(PhoneStartupListener.current().getAccounts());
+			Accounts.Account a = store.bySession(cookie());
+			if (a == null) {
+				return error(Response.Status.UNAUTHORIZED, "Sign in first.");
+			}
+			byte[] jpeg = a.hasPhoto ? store.photo(a.id) : null;
+			return (jpeg == null) ? Response.status(Response.Status.NOT_FOUND).build()
+					: Response.ok(jpeg).header("Cache-Control", "private, no-cache").build();
+		} catch (Exception e) {
+			log.log(Level.WARNING, "accounts: could not read a photo", e);
+			return error(Response.Status.SERVICE_UNAVAILABLE, "The account database is not answering.");
+		}
+	}
+
+	/// The most a sent picture may weigh before it is redrawn: a phone photo from the library, not
+	/// only the page's own 512 px snapshot.
+	private static final int PHOTO_BYTES = 12 * 1024 * 1024;
+
+	/// A picture redrawn as it is kept: its centred square at 256 px, a JPEG. Null when it is not one
+	/// ImageIO reads.
+	static byte[] photo(byte[] raw) throws IOException {
+		BufferedImage in = ImageIO.read(new ByteArrayInputStream(raw));
+		if (in == null || in.getWidth() < 32 || in.getHeight() < 32) {
+			return null;
+		}
+		int side = Math.min(in.getWidth(), in.getHeight());
+		int x = (in.getWidth() - side) / 2, y = (in.getHeight() - side) / 2;
+		BufferedImage out = new BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB);
+		Graphics2D g = out.createGraphics();
+		try {
+			g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+			g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+			g.drawImage(in, 0, 0, 256, 256, x, y, x + side, y + side, Color.WHITE, null);
+		} finally {
+			g.dispose();
+		}
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		ImageWriter w = ImageIO.getImageWritersByFormatName("jpeg").next();
+		try (ImageOutputStream ios = ImageIO.createImageOutputStream(bytes)) {
+			w.setOutput(ios);
+			ImageWriteParam p = w.getDefaultWriteParam();
+			p.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+			p.setCompressionQuality(0.85f);
+			w.write(null, new IIOImage(out, null, null), p);
+		} finally {
+			w.dispose();
+		}
+		return bytes.toByteArray();
+	}
+
 	/// `{token}` from the link mailed at registration: the address is the person's.
 	@POST
 	@Path("verify")
@@ -436,7 +554,7 @@ public class AccountResource {
 			if (a == null) {
 				return error(Response.Status.BAD_REQUEST, "That link has expired or was used already. Ask for a new one.");
 			}
-			store.setPassword(a.id, Passwords.hash(password));
+			store.setPassword(a.id, Passwords.hashes(a.handle, digestRealm(settings), password));
 			store.endSessions(a.id);
 			store.setVerified(a.id); // the link came to that mailbox, so the address is theirs
 			log.info("accounts: " + a.handle + " reset their password");
@@ -472,7 +590,7 @@ public class AccountResource {
 			if (!Passwords.matches(req.get("current"), a.passwordHash)) {
 				return error(Response.Status.UNAUTHORIZED, "The current password is not right.");
 			}
-			store.setPassword(a.id, Passwords.hash(password));
+			store.setPassword(a.id, Passwords.hashes(a.handle, digestRealm(settings), password));
 			store.endSessions(a.id);
 			return signedIn(settings, store, a);
 		} catch (Exception e) {
@@ -542,6 +660,12 @@ public class AccountResource {
 	/// A stored hash of a password no one has, so an unknown email costs the same time as a known one.
 	private static final String DUMMY = Passwords.hash(Secrets.random());
 
+	/// The SIP digest realm passwords are hashed for: `accounts.digestRealm`, else the AOR domain.
+	static String digestRealm(PhoneSettings settings) {
+		String realm = settings.getAccounts().getDigestRealm();
+		return (realm == null || realm.isBlank()) ? settings.getAorDomain() : realm.trim();
+	}
+
 	/// Refuse when accounts are off, a change comes from another site, or (`throttled`) this
 	/// address has tried too often. Null lets it through.
 	private Response guard(boolean throttled) {
@@ -562,7 +686,7 @@ public class AccountResource {
 				return error(Response.Status.FORBIDDEN, "Requests from another site are refused.");
 			}
 		}
-		if (throttled && !Throttle.allow(clientAddress())) {
+		if (throttled && !Throttle.allow(clientAddress(), PhoneStartupListener.current().getAccounts().getAddressLimit())) {
 			return error(Response.Status.TOO_MANY_REQUESTS, "Too many tries from here. Wait a few minutes.");
 		}
 		return null;
@@ -618,6 +742,7 @@ public class AccountResource {
 		v.put("displayName", a.displayName);
 		v.put("aor", a.handle + "@" + settings.getAorDomain());
 		v.put("verified", a.verified != null);
+		v.put("photo", a.hasPhoto);
 		return v;
 	}
 

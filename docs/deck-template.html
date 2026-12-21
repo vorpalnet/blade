@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <meta charset="utf-8">
 <title>{{TITLE}}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -170,6 +171,16 @@
   .contact a{color:var(--sig);text-decoration:none;border-bottom:1px solid currentColor}
   .meta{display:flex;flex-wrap:wrap;gap:9px 20px;align-items:center;margin-top:24px;
     font-size:12px;color:var(--muted)}
+
+  /* .stats: a row of measured numbers, each .stat a value over its label. */
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+  .stat{background:var(--sunk);border:1px solid var(--hair);border-radius:12px;padding:16px 18px}
+  .stat .v{font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.1;color:var(--ink)}
+  .stat .l{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.35}
+
+  /* pre.ladder: a SIP/signaling ladder drawn in text, smaller so a whole call fits. */
+  pre.ladder{font-size:12px;line-height:1.5;padding:16px 18px;white-space:pre}
+  pre.ladder .sg{color:var(--sig)} pre.ladder .md{color:var(--med)}
 
 </style>
 
