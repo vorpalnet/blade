@@ -16,6 +16,13 @@
 #   --conf=<file>        read build.apps= / ear.<tier>= from a selection conf; a
 #                        ./build.conf in the repo root (gitignored, personal) is
 #                        picked up automatically when present
+#   --libraries=<style>  where the framework and its third-party JARs live, also
+#                        blade.libraries= in the selection conf:
+#                          shared (default)  in the blade-shared-3 shared library,
+#                                            which each WAR references
+#                          war               inside every WAR in dist/, those in
+#                                            the EARs too; no shared library ships
+#                        See libs/shared/README.md.
 # Edit ./build.conf (or a --conf target) with a checkbox tree: ./build.sh --edit.
 # To iterate on one module, run Maven directly, e.g. ./mvnw -pl services/hold package.
 #
@@ -25,7 +32,8 @@
 #
 # Usage:
 #   ./build.sh [platform] [--dev|--prod] [--libs] [--apps=csv] [--no-ears]
-#              [--conf=file] [--edit] [--no-dist] [--no-parallel] [maven-args...]
+#              [--conf=file] [--libraries=shared|war] [--edit] [--no-dist]
+#              [--no-parallel] [maven-args...]
 #
 # Examples:
 #   ./build.sh                              # full shippable set, dev mode
@@ -382,6 +390,22 @@ copy_all_to_dist() {
         done
     done
 
+    # blade.libraries=war: every WAR in dist (those inside the EARs too) gets the
+    # shared library's JARs and drops its library-ref; the library itself
+    # doesn't ship. Runs after the reactor, so a parallel build can't race the
+    # library WAR. See libs/shared/bundle.sh.
+    if [ "$LIBRARIES" = war ]; then
+        local shared_final shared_war
+        shared_final=$(grep -o '<finalName>[^<]*</finalName>' "${SCRIPT_DIR}/libs/shared/pom.xml" | head -1 | sed 's/<[^>]*>//g')
+        shared_war="${SCRIPT_DIR}/libs/shared/target/${shared_final}.war"
+        echo "Bundling the shared library's JARs into each WAR (blade.libraries=war)"
+        shopt -s nullglob
+        "${SCRIPT_DIR}/libs/shared/bundle.sh" war "$shared_war" \
+            "$DISTDIR"/*.ear "$DISTDIR"/{admin,services,test,proto}/*.war || { shopt -u nullglob; return 1; }
+        shopt -u nullglob
+        rm -f "$DISTDIR/lib/${shared_final}.war"
+    fi
+
     [ -n "$CONF_FILE" ] && cp -f "$CONF_FILE" "$DISTDIR/" 2>/dev/null && copied=$((copied + 1))
     cp -f "${PLATFORMS_DIR}/${PLATFORM}.conf" "$DISTDIR/" 2>/dev/null && copied=$((copied + 1))
 
@@ -448,7 +472,7 @@ write_deployment_manifest() {
             blade-shared-*.war)
                 echo "shared-lib|admin+cluster|WebLogic shared library (the framework + 3rd-party JARs)" ;;
             blade-framework.jar)
-                echo "framework|consumer builds|BLADE framework JAR for compiling apps; the runtime copy is in blade-shared-3" ;;
+                echo "framework|consumer builds|BLADE framework JAR for compiling apps; the runtime copy is $([ "$LIBRARIES" = war ] && echo 'in each WAR' || echo 'in blade-shared-3')" ;;
             blade-admin.ear)
                 echo "admin|AdminServer|Admin tier EAR — every admin console in one deployable" ;;
             blade-services.ear)
@@ -606,6 +630,8 @@ LIBS_ONLY=false
 NO_EARS=false
 APPS_CLI=""
 SEL_CONF_CLI=""
+LIBRARIES_CLI=""
+LIBRARIES=shared
 IGNORED_ENV_ARG=""
 
 # Read a key=value from a conf file (ENC(...) secrets are unwrapped). Same shape
@@ -852,6 +878,8 @@ for arg in "$@"; do
         APPS_CLI="${arg#--apps=}"
     elif [[ "$arg" == --conf=* ]]; then
         SEL_CONF_CLI="${arg#--conf=}"
+    elif [[ "$arg" == --libraries=* ]]; then
+        LIBRARIES_CLI="${arg#--libraries=}"
     elif [ "$arg" = "cleanAll" ]; then
         REMOVE_ALL_DIST=true
         MAVEN_ARGS+=("clean")
@@ -1222,6 +1250,17 @@ else
     fi
 fi
 
+# Library style: --libraries= beats blade.libraries= in the selection conf
+# (--conf=FILE, else ./build.conf), which beats the default, shared.
+_libconf="${SEL_CONF_CLI:-}"
+[ -z "$_libconf" ] && [ -f "${SCRIPT_DIR}/build.conf" ] && _libconf="${SCRIPT_DIR}/build.conf"
+[ -n "$_libconf" ] && [ -n "$(read_prop "$_libconf" blade.libraries)" ] && LIBRARIES="$(read_prop "$_libconf" blade.libraries)"
+[ -n "$LIBRARIES_CLI" ] && LIBRARIES="$LIBRARIES_CLI"
+case "$LIBRARIES" in
+    shared|war) ;;
+    *) echo "Error: blade.libraries must be shared or war, not '${LIBRARIES}'"; exit 1 ;;
+esac
+
 INCLUDED_COUNT=$(echo "$INCLUDED_MODULES" | wc -l | tr -d ' ')
 
 # Detect the JDK that will run the build (mvnw uses $JAVA_HOME if set, else
@@ -1302,6 +1341,7 @@ fi
 # Reusable so the same block prints in the header and the post-build summary.
 print_build_info() {
     echo "Build profile: ${PROFILE}"
+    echo "Libraries:     ${LIBRARIES}$([ "$LIBRARIES" = war ] && echo ' (in every WAR; no shared library)' || echo ' (blade-shared-3 shared library)')"
     echo "Platform:      ${PLATFORM} (${PLATFORM_SOURCE})"
     echo "Build number:  ${BUILD_NUM}"
     echo "Build JDK:     ${BUILD_JDK_VERSION:-unknown} (${BUILD_JDK_SOURCE})"

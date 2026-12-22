@@ -24,6 +24,12 @@ personal — picked up automatically by later builds; a team can check in a name
 file and pass `--conf=`). To iterate on a single module, run Maven directly
 (`./mvnw -pl services/hold package -Dblade.java.version=11`, 21 for OCCAS 8.3).
 
+Where the framework and its third-party JARs live is a build setting too:
+`blade.libraries=shared` (the default: the `blade-shared-3` shared library each WAR
+references) or `blade.libraries=war` (inside every WAR in `dist/`; no shared library
+ships). Pass `--libraries=war`, or put `blade.libraries=war` in the selection conf. See
+[libs/shared/README.md](libs/shared/README.md#bundling-into-each-war-instead-bladelibrarieswar).
+
 ---
 
 ## 1. Prerequisites
@@ -117,6 +123,9 @@ way the layout under `<dist>` is:
       /test/       loose test WARs
       /proto/      incubator WARs (no EAR — proto/ is a grab-bag, deployed ad-hoc)
 ```
+
+With `blade.libraries=war`, `lib/` has no `blade-shared-3.war`, and every WAR that
+references it, loose or inside an EAR, carries its JARs instead.
 
 `build.log` (the full build console) travels with the dist so a build can be
 reviewed after the fact. A failed **prod** build removes its release directory; a

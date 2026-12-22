@@ -105,6 +105,51 @@ Failure signatures worth knowing:
 - `ClassCastException: class X cannot be cast to class X`: a WAR is bundling a JAR that also
   lives in the library; restore the skinny-WAR packaging.
 
+## Bundling into each WAR instead (`blade.libraries=war`)
+
+A site that won't deploy a shared library can have every WAR carry the library's contents
+itself. This is a build setting, not a source change:
+
+| Setting | Where the framework and its JARs live | Ships `blade-shared-3.war` |
+|---|---|---|
+| `blade.libraries=shared` (default) | in this library, referenced from each WAR's `weblogic.xml` | yes |
+| `blade.libraries=war` | inside every WAR in `dist/`, each WAR inside an EAR too | no |
+
+Set it with `./build.sh --libraries=war` for one build, or `blade.libraries=war` in the
+selection conf (`./build.conf`, or the file named by `--conf=`). A consumer repository
+states it in its own checked-in config and passes it through.
+
+The build still compiles skinny WARs. With `war`, after the Maven reactor finishes,
+[`bundle.sh`](bundle.sh) rewrites each WAR copied to `dist/` whose `weblogic.xml` references
+`blade-shared-*`:
+
+- every JAR in this library's `WEB-INF/lib` goes into the WAR's `WEB-INF/lib` (a JAR of the
+  same file name already there is kept);
+- the `library-ref` comes out of its `weblogic.xml`, and this library's
+  `prefer-application-packages` and `prefer-application-resources` go into its
+  `container-descriptor`, so the bundled Jackson, slf4j and the rest still win over
+  WebLogic's own copies. A WAR that sets `prefer-web-inf-classes` gets only the resources
+  entry, since that switch already prefers its own classes.
+
+So a bundled WAR runs on exactly what the library would have given it, from the same build:
+the same JARs, multi-release classes already stripped, the same class-loading filter. WARs
+that don't reference the library (the library itself, static-content WARs) are left alone,
+and `target/` keeps the skinny WARs.
+
+What it costs:
+
+- Each bundled WAR grows by the library's size, about 20 MB; the admin EAR goes from about
+  46 MB to about 350 MB, since each of its WARs carries its own copy.
+- Each application loads its own copy of every class, as it already does from a web-app
+  library reference, so memory per application is about the same; disk and deploy time grow.
+- A framework fix reaches an application only when that application is rebuilt and
+  redeployed.
+
+There is no EAR-level variant (one copy in the EAR's `APP-INF/lib`): classes there load once
+for the whole EAR, so every application in it would share the framework's static state,
+`AsyncSipServlet.sipLogger` among it. Under the library and under `war`, each application
+has its own.
+
 ## Related modules
 
 - [Framework library](../framework/README.md): the framework this library carries
