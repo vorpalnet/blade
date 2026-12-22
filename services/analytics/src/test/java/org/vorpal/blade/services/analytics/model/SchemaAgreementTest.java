@@ -285,7 +285,7 @@ class SchemaAgreementTest {
 	/// column disappear, which is the safe direction to fail in.
 	private static final String TYPES = "BIGINT|INT|INTEGER|SMALLINT|TINYINT|DECIMAL|NUMBER|DOUBLE"
 			+ "|VARCHAR|VARCHAR2|CHAR|TEXT|CLOB|JSON|DATETIME|TIMESTAMP|BLOB|DATE"
-			+ "|LONGVARCHAR|NVARCHAR|NCHAR|DATETIME2";
+			+ "|LONGVARCHAR|NVARCHAR|NCHAR|DATETIME2|MEDIUMBLOB|VARBINARY";
 
 	/// A column line: a name, one of the types above, and optionally a width.
 	private static final Pattern COLUMN = Pattern.compile(
