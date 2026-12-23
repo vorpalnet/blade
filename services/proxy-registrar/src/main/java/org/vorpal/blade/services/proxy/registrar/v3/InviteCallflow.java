@@ -37,12 +37,22 @@ public class InviteCallflow extends Callflow implements Serializable {
 
 	@Override
 	public void process(SipServletRequest aliceRequest) throws ServletException, IOException {
+		// The caller's answer to this service's digest challenge is spent here: the container has
+		// already checked it. Forwarded, it reaches the next hop, and a carrier that sees credentials
+		// for a realm not its own refuses the call (403) instead of challenging for its own.
+		aliceRequest.removeHeader("Proxy-Authorization");
 		String accountName = AsyncSipServlet.getAccountName(aliceRequest.getRequestURI());
 		Settings settings = PRServlet.settingsManager.getCurrent();
 		List<URI> contacts = liveContacts(accountName, aliceRequest);
 
-		if (contacts.isEmpty() && (Boolean.TRUE.equals(settings.getProxyOnUnregistered())
-				|| forwards(settings.getForwardUnregistered(), aliceRequest.getRequestURI()))) {
+		if (contacts.isEmpty() && forwards(settings.getForwardUnregistered(), aliceRequest.getRequestURI())) {
+			if (!assertOutsideCaller(aliceRequest, settings)) {
+				sendResponse(aliceRequest.createResponse(403, "Outside calls are not enabled for this account"));
+				return;
+			}
+			contacts = new LinkedList<>();
+			contacts.add(aliceRequest.getRequestURI());
+		} else if (contacts.isEmpty() && Boolean.TRUE.equals(settings.getProxyOnUnregistered())) {
 			contacts = new LinkedList<>();
 			contacts.add(aliceRequest.getRequestURI());
 		}
@@ -75,6 +85,26 @@ public class InviteCallflow extends Callflow implements Serializable {
 		}
 		String user = ((SipURI) called).getUser();
 		return user != null && user.matches(pattern);
+	}
+
+	/// True when the caller may call out: the container authenticated them (a request from a trusted
+	/// host carries no name) and `outsideCallers` lists that name. Then P-Asserted-Identity is set to
+	/// the caller ID it maps to, replacing whatever the caller sent, so the gateway can present it.
+	private boolean assertOutsideCaller(SipServletRequest request, Settings settings) {
+		java.security.Principal principal = request.getUserPrincipal();
+		String name = (principal == null) ? null : principal.getName();
+		String callerId = (name == null || settings.getOutsideCallers() == null) ? null
+				: settings.getOutsideCallers().get(name);
+		sipLogger.fine(request, "InviteCallflow - outside call by " + name + ", caller ID " + callerId);
+		if (callerId == null || callerId.isBlank()) {
+			sipLogger.info(request, "InviteCallflow - outside call refused: " + (name == null
+					? "no authenticated account" : name + " is not in outsideCallers"));
+			return false;
+		}
+		String host = (request.getFrom().getURI() instanceof SipURI from) ? from.getHost() : "invalid";
+		String number = callerId.trim().startsWith("+") ? callerId.trim() : "+" + callerId.trim();
+		request.setHeader("P-Asserted-Identity", "<sip:" + number + "@" + host + ">");
+		return true;
 	}
 
 	/// The account's callable contacts: the live ones, not its push bindings.

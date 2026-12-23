@@ -1,6 +1,7 @@
 package org.vorpal.blade.services.gateway;
 
 import java.io.Serializable;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
@@ -18,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 /// identification (no arrival interface, no source allowlist). The only local-interface
 /// concern that remains is outbound source selection on a multi-homed engine, and it is
 /// optional: see {@link #getOutboundInterface()}.
-@JsonPropertyOrder({ "name", "transport", "registrarDomain", "dialPrefix", "callerId", "outboundInterface", "style" })
+@JsonPropertyOrder({ "name", "transport", "registrarDomain", "dialPrefix", "callerId", "callerIds", "outboundInterface", "style" })
 public class VirtualGateway implements Serializable {
 	private static final long serialVersionUID = 1L;
 
@@ -27,6 +28,7 @@ public class VirtualGateway implements Serializable {
 	private String registrarDomain;
 	private String dialPrefix;
 	private String callerId;
+	private List<String> callerIds;
 	private String outboundInterface;
 	private RegistrationStyle style;
 
@@ -77,6 +79,36 @@ public class VirtualGateway implements Serializable {
 
 	public void setCallerId(String callerId) {
 		this.callerId = callerId;
+	}
+
+	@JsonPropertyDescription("Optional: the other numbers this trunk may present, per call. When the INVITE "
+			+ "carries a P-Asserted-Identity whose user is one of them (proxy-registrar sets it from the caller's "
+			+ "account), that number is the From user instead of callerId. Any other P-Asserted-Identity is "
+			+ "ignored, so a caller can present only the account's own numbers listed here.")
+	public List<String> getCallerIds() {
+		return callerIds;
+	}
+
+	public void setCallerIds(List<String> callerIds) {
+		this.callerIds = callerIds;
+	}
+
+	/// The entry of [#getCallerIds] that `user` names, compared as digits so `+13145550100` matches
+	/// `13145550100`; null when none does.
+	public String presentable(String user) {
+		if (user == null || callerIds == null) {
+			return null;
+		}
+		String digits = user.replaceAll("[^0-9]", "");
+		if (digits.isEmpty()) {
+			return null;
+		}
+		for (String id : callerIds) {
+			if (id != null && id.replaceAll("[^0-9]", "").equals(digits)) {
+				return id.trim();
+			}
+		}
+		return null;
 	}
 
 	@JsonPropertyDescription("Optional, multi-homed engines only: the local SIP interface to originate this trunk's "

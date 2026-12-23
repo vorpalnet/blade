@@ -1,6 +1,7 @@
 package org.vorpal.blade.services.proxy.registrar.v3;
 
 import java.io.Serializable;
+import java.util.Map;
 
 import org.vorpal.blade.framework.v3.configuration.Configuration;
 import org.vorpal.blade.framework.v2.config.FormLayout;
@@ -35,6 +36,7 @@ public class Settings extends Configuration implements Serializable {
 
 	private Boolean proxyOnUnregistered;
 	private String forwardUnregistered;
+	private Map<String, String> outsideCallers;
 
 	private Integer timeout;
 	private Integer pushWaitSeconds;
@@ -61,13 +63,24 @@ public class Settings extends Configuration implements Serializable {
 		this.proxyOnUnregistered = proxyOnUnregistered;
 	}
 
-	@JsonPropertyDescription("A regular expression over the user part of the called request URI, such as +13145550100. A call to an unregistered account that matches is forwarded to its request URI instead of answered 404, so the App Router can send it on, to the PSTN gateway for example. Narrower than proxyOnUnregistered, and the pattern is the list of places a device may call: put the allowed numbers in it, not a catch-all. Blank forwards nothing.")
+	@JsonPropertyDescription("A regular expression over the user part of the called request URI, such as \\+?1?(?!900|976)[2-9][0-9]{9} for US numbers outside the premium-rate exchanges. A call that matches, to no registered account, is forwarded to its request URI instead of answered 404, so the App Router can send it on to the PSTN gateway; only accounts listed in outsideCallers may place it, and others get 403. Blank forwards nothing.")
 	public String getForwardUnregistered() {
 		return forwardUnregistered;
 	}
 
 	public void setForwardUnregistered(String forwardUnregistered) {
 		this.forwardUnregistered = forwardUnregistered;
+	}
+
+	/// The accounts that may call out, each with the number the far end sees. The check rests on the
+	/// name the container authenticated, never on From, which the caller writes.
+	@JsonPropertyDescription("The accounts that may place calls matching forwardUnregistered, by account name (the name the caller authenticated with), each mapped to the caller ID the far end sees, such as 13145550100. The number goes out in P-Asserted-Identity; the PSTN gateway presents it only when it is one of its trunk's callerIds. An account not listed gets 403.")
+	public Map<String, String> getOutsideCallers() {
+		return outsideCallers;
+	}
+
+	public void setOutsideCallers(Map<String, String> outsideCallers) {
+		this.outsideCallers = outsideCallers;
 	}
 
 	@JsonPropertyDescription("Overall timeout in seconds for forked INVITE requests; outstanding requests are canceled and the caller receives a 408. Unset means no timer.")

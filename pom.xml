@@ -806,6 +806,12 @@ fi
 			<activation><property><name>!skip.overload</name></property></activation>
 			<modules><module>libs/overload</module></modules>
 		</profile>
+		<profile>
+			<!-- WebLogic realm providers; MBeanMaker needs the OCCAS 8.3 install. -->
+			<id>security-providers</id>
+			<activation><property><name>!skip.security-providers</name></property></activation>
+			<modules><module>libs/security-providers</module></modules>
+		</profile>
 
 		<!-- Service/test module profiles. Active by default; exclude with -Dskip.<name> -->
 		<profile>

@@ -1,0 +1,64 @@
+<?xml version="1.0" ?>
+<!DOCTYPE MBeanType SYSTEM "commo.dtd">
+
+<!-- The realm settings of the BLADE SIP digest identity asserter. WebLogicMBeanMaker turns
+     this into the provider's MBean; the admin console and WLST edit it like any realm
+     provider, and the values live in config.xml. -->
+<MBeanType
+	Name="BladeDigestIdentityAsserter"
+	DisplayName="BladeDigestIdentityAsserter"
+	Package="org.vorpal.blade.security.digest"
+	Extends="weblogic.management.security.authentication.IdentityAsserter"
+	PersistPolicy="OnUpdate"
+	Description="BLADE SIP digest identity asserter: signed stateless nonces, HA1 read from a configurable SQL query or a properties file.">
+
+	<MBeanAttribute Name="ProviderClassName" Type="java.lang.String" Writeable="false"
+		Preprocessor="weblogic.management.configuration.LegalHelper.checkClassName(value)"
+		Default="&quot;org.vorpal.blade.security.digest.BladeDigestIdentityAsserterProviderImpl&quot;"/>
+
+	<MBeanAttribute Name="Description" Type="java.lang.String" Writeable="false"
+		Default="&quot;BLADE SIP Digest Identity Asserter&quot;"/>
+
+	<MBeanAttribute Name="Version" Type="java.lang.String" Writeable="false"
+		Default="&quot;${revision}&quot;"/>
+
+	<MBeanAttribute Name="SupportedTypes" Type="java.lang.String[]" Writeable="false"
+		Default="new String[] { &quot;Authorization.DIGEST&quot; }"/>
+
+	<MBeanAttribute Name="ActiveTypes" Type="java.lang.String[]"
+		Default="new String[] { &quot;Authorization.DIGEST&quot; }"/>
+
+	<!-- The SIP container passes the Authorization values as a String[], not Base64. -->
+	<MBeanAttribute Name="Base64DecodingRequired" Type="boolean" Writeable="false"
+		Default="false"/>
+
+	<MBeanAttribute Name="DigestRealmName" Type="java.lang.String"
+		Default="&quot;&quot;"
+		Description="The realm in every challenge, e.g. the SIP domain. HA1 values are computed over it, so changing it invalidates every stored HA1."/>
+
+	<MBeanAttribute Name="DigestAlgorithm" Type="java.lang.String"
+		Default="&quot;MD5&quot;"
+		LegalValues="MD5,SHA-256,SHA-512-256"
+		Description="The algorithm the challenge offers and the only one accepted. A SIP challenge carries one algorithm. The HA1 source must hold hashes for it."/>
+
+	<MBeanAttribute Name="NonceLifetime" Type="int"
+		Default="300" Min="10" Max="86400"
+		Description="Seconds a nonce stays valid. An expired nonce draws a challenge with stale=true, which clients answer without asking their users."/>
+
+	<MBeanAttribute Name="NonceSecret" Type="java.lang.String" Encrypted="true"
+		Default="&quot;&quot;"
+		Description="The key that signs nonces. Set it when a client's retry can reach a different server than its first request (a load balancer in front of the engines). Blank: each server makes its own key at start."/>
+
+	<MBeanAttribute Name="DataSourceJndiName" Type="java.lang.String"
+		Default="&quot;&quot;"
+		Description="JNDI name of the data source SQLGetHA1 runs on. Blank: no SQL store."/>
+
+	<MBeanAttribute Name="SQLGetHA1" Type="java.lang.String"
+		Default="&quot;&quot;"
+		Description="Returns the user's HA1 for DigestAlgorithm in its first column; the username is its only ?. No row: the user is unknown to this store."/>
+
+	<MBeanAttribute Name="PropertiesFile" Type="java.lang.String"
+		Default="&quot;&quot;"
+		Description="Path of a username=HA1 properties file, read after the SQL store. For labs and tests. Blank: no file store."/>
+
+</MBeanType>

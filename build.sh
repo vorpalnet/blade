@@ -469,6 +469,8 @@ write_deployment_manifest() {
                 echo "agent|-javaagent|Network agent: loaded by each managed server's start arguments (restart)" ;;
             blade-overload.jar)
                 echo "overload|<domain>/lib|Overload protection collector: read by every server at start (restart)" ;;
+            blade-security-providers.jar)
+                echo "security|mbeantypes/|Realm providers (SIP digest asserter): every server's wlserver/server/lib/mbeantypes (restart)" ;;
             blade-shared-*.war)
                 echo "shared-lib|admin+cluster|WebLogic shared library (the framework + 3rd-party JARs)" ;;
             blade-framework.jar)

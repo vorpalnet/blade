@@ -127,7 +127,7 @@ public class GatewaySipServlet extends B2buaServlet implements CalleeAuthenticat
 	}
 
 	/// BLADE to carrier. Rewrite the outbound dialog onto `vg`: Request-URI to the carrier
-	/// trunk, From to the trunk identity, source pinned to the trunk's outbound interface
+	/// trunk, From to the trunk identity, caller credentials dropped, source pinned to the trunk's outbound interface
 	/// when one is configured.
 	/// `routedNumber` is the number FSMAR put in the `;vgw=` Route's user part, so a
 	/// transition can send a call to a number other than the one dialed
@@ -144,10 +144,22 @@ public class GatewaySipServlet extends B2buaServlet implements CalleeAuthenticat
 		outboundRequest.setRequestURI(sipFactory.createURI(vg.trunkRequestUri(number)));
 		outboundRequest.getSession().setAttribute(TRUNK_ATTR, vg.getName());
 
-		// 2) From -> the trunk identity. From is a system header, so setAddressHeader is
+		// 2) From -> the caller ID: the account's number when callerIds lists it, else the trunk
+		// identity. From is a system header, so setAddressHeader is
 		// refused; the URI of an initial request's From may still be changed in place.
 		// P-Asserted-Identity carries the caller's number too, so it follows From.
-		String identity = (vg.getCallerId() != null) ? vg.getCallerId()
+		// A number the account may present (callerIds) wins over the trunk's own.
+		String asserted = null;
+		try {
+			Address pai = outboundRequest.getAddressHeader("P-Asserted-Identity");
+			if (pai != null && pai.getURI() instanceof SipURI paiUri) {
+				asserted = vg.presentable(paiUri.getUser());
+			}
+		} catch (Exception e) {
+			sipLogger.fine("gateway " + vg.getName() + ": unreadable P-Asserted-Identity: " + e.getMessage());
+		}
+		String identity = (asserted != null) ? asserted
+				: (vg.getCallerId() != null) ? vg.getCallerId()
 				: (vg.getStyle() != null) ? vg.getStyle().outboundIdentity() : null;
 		if (identity != null) {
 			try {
@@ -162,7 +174,12 @@ public class GatewaySipServlet extends B2buaServlet implements CalleeAuthenticat
 			}
 		}
 
-		// 3) Source -> the trunk's outbound interface (multi-homed engines only; unset
+		// 3) No caller credentials on the trunk leg: they answered some other hop's challenge. The
+		// carrier challenges for its own realm, and the gateway answers with the trunk's account.
+		outboundRequest.removeHeader("Authorization");
+		outboundRequest.removeHeader("Proxy-Authorization");
+
+		// 4) Source -> the trunk's outbound interface (multi-homed engines only; unset
 		// means the container's single interface, which its public-address advertises).
 		InetSocketAddress outbound = resolveOutbound(vg);
 		if (outbound != null) {

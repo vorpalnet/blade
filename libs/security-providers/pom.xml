@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.vorpal.blade</groupId>
+		<artifactId>vorpal-blade</artifactId>
+		<version>${revision}</version>
+		<relativePath>../../pom.xml</relativePath>
+	</parent>
+
+	<artifactId>vorpal-blade-library-security</artifactId>
+	<packaging>jar</packaging>
+	<name>BLADE Security Providers</name>
+	<description>WebLogic security realm providers for BLADE: the SIP digest identity asserter.</description>
+
+	<properties>
+		<!-- The OCCAS install MBeanMaker comes from; build.sh resolves the same one. -->
+		<occas.home>${env.MW_HOME}</occas.home>
+	</properties>
+
+	<dependencies>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<build>
+		<finalName>blade-security-providers</finalName>
+		<plugins>
+			<!-- Maven compiles and tests the provider's logic. The WebLogic adapter
+			     implements the MBean interface MBeanMaker generates, so MBeanMaker
+			     compiles it, in the package phase below. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<configuration>
+					<excludes>
+						<exclude>**/*ProviderImpl.java</exclude>
+					</excludes>
+				</configuration>
+			</plugin>
+
+			<!-- The MDF carries the project version into the provider's Version. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-resources-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>mdf</id>
+						<phase>generate-resources</phase>
+						<goals><goal>copy-resources</goal></goals>
+						<configuration>
+							<outputDirectory>${project.build.directory}/mdf</outputDirectory>
+							<resources>
+								<resource>
+									<directory>src/main/mbean</directory>
+									<filtering>true</filtering>
+								</resource>
+							</resources>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- MBeanMaker writes the deliverable jar, so the plain jar is not built. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-jar-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>default-jar</id>
+						<phase>none</phase>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>exec-maven-plugin</artifactId>
+				<executions>
+					<execution>
+						<id>mbeanmaker</id>
+						<phase>package</phase>
+						<goals><goal>exec</goal></goals>
+						<configuration>
+							<executable>bash</executable>
+							<arguments>
+								<argument>${project.basedir}/mbeanmaker.sh</argument>
+								<argument>${occas.home}</argument>
+								<argument>${project.build.directory}/mdf/BladeDigestIdentityAsserter.xml</argument>
+								<argument>${project.basedir}/src/main/java</argument>
+								<argument>${project.build.directory}/mbeanmaker</argument>
+								<argument>${project.build.directory}/${project.build.finalName}.jar</argument>
+							</arguments>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- Copied into each server's mbeantypes folder, never resolved through Maven. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-install-plugin</artifactId>
+				<configuration>
+					<skip>true</skip>
+				</configuration>
+			</plugin>
+		</plugins>
+	</build>
+
+</project>
